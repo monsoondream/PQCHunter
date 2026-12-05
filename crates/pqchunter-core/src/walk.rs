@@ -176,16 +176,18 @@ pub fn reroot(root: Option<&Path>, path: &Path) -> PathBuf {
     }
 }
 
-/// The part of `path` below `root` (a real path, without links), or None when `path` is not
-/// inside it. The root may be named another way in `path`: by a relative path, or through a
-/// link to it; then the nearest parent folder that is really the root is found.
+/// The part of `path` below `root`, or None when `path` is not inside it. The root may be named
+/// another way in `path`: by a relative path, or through a link to it; then the nearest parent
+/// folder that is really the root is found. The root itself may also hold a link (on macOS the
+/// temporary folder `/var` is a link to `/private/var`), so both sides are compared as real paths.
 fn under(root: &Path, path: &Path) -> Option<PathBuf> {
     if let Ok(rest) = path.strip_prefix(root) {
         return Some(rest.to_path_buf());
     }
+    let real_root = fs::canonicalize(root).ok()?;
     let full = std::path::absolute(path).ok()?;
     full.ancestors()
-        .find(|a| fs::canonicalize(a).is_ok_and(|c| c == root))
+        .find(|a| fs::canonicalize(a).is_ok_and(|c| c == real_root))
         .and_then(|a| full.strip_prefix(a).ok().map(Path::to_path_buf))
 }
 
@@ -566,6 +568,13 @@ mod tests {
         assert_eq!(reroot(root, &link.join("etc/ssl/openssl.cnf")), r.join("etc/ssl/openssl.cnf"));
         assert!(exists_in(root, &link.join("etc/ssl/openssl.cnf")));
         fs::remove_file(&link).unwrap();
+        // The root may itself be named through a link (as macOS's /var is), and is still the root.
+        let real = fs::canonicalize(r).unwrap();
+        let named = std::env::temp_dir().join(format!("pqchunter-root-named-by-link-{}", std::process::id()));
+        std::os::unix::fs::symlink(&real, &named).unwrap();
+        assert_eq!(reroot(Some(&named), &real.join("etc/ssl/openssl.cnf")), named.join("etc/ssl/openssl.cnf"));
+        assert!(exists_in(Some(&named), &real.join("etc/ssl/openssl.cnf")));
+        fs::remove_file(&named).unwrap();
         // A path that is not under the root is never read.
         assert_eq!(reroot(root, Path::new("/etc/passwd")), r.join("\0outside-root"));
         // A loop of links gives a name that cannot be opened.
