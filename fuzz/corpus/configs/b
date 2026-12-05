@@ -1,0 +1,2 @@
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Ciphers chacha20-poly1305@openssh.com

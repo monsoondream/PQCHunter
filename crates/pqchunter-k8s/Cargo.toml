@@ -1,0 +1,17 @@
+[package]
+name = "pqchunter-k8s"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Kubernetes static pod manifests, kubelet config, and PKI collector implementing pqchunter_core::Collector"
+
+[dependencies]
+pqchunter-certs = { workspace = true }
+pqchunter-core = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+walkdir = { workspace = true }

@@ -1,0 +1,629 @@
+#![cfg(feature = "full")]
+//! End-to-end tests: run the built `pqchunter-cli` binary on the fixtures in `tests/fixtures`
+//! and check the exit code, the text findings on stderr and the CycloneDX report on stdout.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+/// The shipped rule packs, from the repository root.
+const RULES: &str = "crates/pqchunter-rulepack/rules/vendors";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixture(rel: &str) -> String {
+    root().join("tests/fixtures").join(rel).to_string_lossy().into_owned()
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(root()).output().expect("binary runs")
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn report(o: &Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout).expect("stdout is the CycloneDX JSON report")
+}
+
+/// Values of property `name` over all components.
+fn props(bom: &serde_json::Value, name: &str) -> Vec<String> {
+    bom["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|c| c["properties"].as_array().into_iter().flatten())
+        .filter(|p| p["name"] == name)
+        .map(|p| p["value"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("exit code")
+}
+
+#[test]
+fn nginx_hybrid_is_interim_with_advisory_and_fix() {
+    let o = run(&["nginx", &fixture("nginx/nginx.conf")]);
+    assert_eq!(code(&o), 3);
+    let err = stderr(&o);
+    assert!(err.contains("[MEDIUM] INTERIM ssl_ecdh_curve SecP384r1MLKEM1024:MLKEM1024"), "{err}");
+    assert!(err.contains("nginx.conf:7"));
+    assert!(err.contains("advisory: Action 2: \u{201c}If needing a hybrid key exchange"));
+    assert!(err.contains("fix, CNSA 2.0 target: ML-KEM-1024"));
+    assert!(err.ends_with("Result: INTERIM (exit code 3)\n"));
+    let bom = report(&o);
+    assert_eq!(bom["specVersion"], "1.6");
+    assert!(props(&bom, "pqchunter:verdict").contains(&"interim".to_string()));
+    assert!(props(&bom, "pqchunter:risk_category").contains(&"classical-interim".to_string()));
+    assert!(props(&bom, "pqchunter:fix_target").iter().any(|t| t.contains("ML-KEM-1024")));
+    assert!(props(&bom, "pqchunter:advisory_0").iter().any(|a| a.starts_with("Action 2")));
+}
+
+#[test]
+fn exit_codes_follow_the_worst_verdict() {
+    assert_eq!(code(&run(&["nginx", &fixture("nginx/pass.conf")])), 0);
+    assert_eq!(code(&run(&["nginx", &fixture("nginx/fail.conf")])), 1);
+    assert_eq!(code(&run(&["nginx", &fixture("nginx/notrated.conf")])), 4);
+    assert_eq!(code(&run(&["nginx", "/nonexistent/nginx.conf"])), 2);
+    assert_eq!(code(&run(&["bogus"])), 2);
+    assert_eq!(code(&run(&["--nope", "nginx"])), 2);
+    assert_eq!(code(&run(&[])), 2);
+    assert_eq!(code(&run(&["--help"])), 0);
+}
+
+#[test]
+fn version_prints_the_name_version_and_purpose() {
+    let want = format!("PQCHunter {} — Post-Quantum Cryptographic Discovery, CBOM & CNSA 2.0 Auditor\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V"] {
+        let o = run(&[flag]);
+        assert_eq!(code(&o), 0);
+        assert_eq!(String::from_utf8_lossy(&o.stdout), want);
+    }
+    assert!(String::from_utf8_lossy(&run(&["--help"]).stderr).starts_with(&want));
+}
+
+#[test]
+fn fail_shows_both_fixes() {
+    let o = run(&["nginx", &fixture("nginx/fail.conf")]);
+    let err = stderr(&o);
+    assert!(err.contains("[HIGH] FAIL ssl_ecdh_curve X25519:secp384r1"));
+    assert!(err.contains("Decided by: x25519"));
+    assert!(err.contains("fix, interim (CNSA 1.0): ECDH P-384"));
+    assert!(err.contains("[HIGH] FAIL ssl_ciphers"));
+    assert!(err.contains("[MEDIUM] INTERIM ssl_protocols TLSv1.2 TLSv1.3"));
+}
+
+#[test]
+fn not_rated_says_why() {
+    let err = stderr(&run(&["nginx", &fixture("nginx/notrated.conf")]));
+    assert!(err.contains("[CHECK] NOT RATED ssl_ecdh_curve secp521r1"));
+    assert!(err.contains("does not say whether 'secp521r1'"));
+    assert!(err.contains("worst rated finding: PASS) (exit code 4)"));
+}
+
+#[test]
+fn brief_prints_only_the_result() {
+    let o = run(&["--brief", "nginx", &fixture("nginx/pass.conf")]);
+    assert_eq!(stderr(&o), "Result: PASS (exit code 0)\n");
+}
+
+#[test]
+fn sshd_configs() {
+    let o = run(&["configs", &fixture("sshd/sshd_config")]);
+    assert_eq!(code(&o), 3);
+    let err = stderr(&o);
+    assert!(err.contains("[MEDIUM] INTERIM kexalgorithms ecdh-sha2-nistp384"));
+    assert!(err.contains("[OK] PASS ciphers aes256-gcm@openssh.com,aes256-ctr"));
+    let weak = run(&["configs", &fixture("sshd/weak/sshd_config")]);
+    assert_eq!(code(&weak), 1);
+    assert!(stderr(&weak).contains("[HIGH] FAIL kexalgorithms mlkem768x25519-sha256,curve25519-sha256"));
+}
+
+#[test]
+fn postgres_never_shows_secrets() {
+    let o = run(&["postgres", &fixture("postgres/postgresql.conf")]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("[HIGH] FAIL password_encryption md5"));
+    let all = format!("{}{}", stderr(&o), String::from_utf8_lossy(&o.stdout));
+    assert!(!all.contains("Sup3rArch"), "a secret leaked");
+    assert!(props(&report(&o), "pqchunter:verdict").contains(&"info".to_string()), "ssl_ciphers is INFO under TLS 1.3 only");
+}
+
+#[test]
+fn k8s_docker_and_binary() {
+    assert_eq!(code(&run(&["k8s", &fixture("k8s/apiserver.yaml")])), 0);
+    let docker = run(&["docker", &fixture("docker/daemon.json")]);
+    assert_eq!(code(&docker), 0);
+    assert!(stderr(&docker).contains("NOTHING RATED"));
+    let bin = run(&["binary", env!("CARGO_BIN_EXE_pqchunter-cli")]);
+    assert!([0, 1, 3, 4].contains(&code(&bin)));
+}
+
+#[test]
+fn certificates_three_groups() {
+    let o = run(&["certs", &fixture("certs")]);
+    assert_eq!(code(&o), 1);
+    let err = stderr(&o);
+    for want in [
+        "[HIGH] FAIL CA certificate CN=ed25519 (key Ed25519)",
+        "[HIGH] FAIL CA certificate CN=rsa2048 (key RSA-2048)",
+        "[MEDIUM] INTERIM CA certificate CN=p384-root (key EC P-384)",
+        "[MEDIUM] INTERIM CA certificate CN=rsa3072-root (key RSA-3072)",
+        "[CHECK] NOT RATED CA certificate CN=p521 (key EC P-521)",
+        "[MEDIUM] INTERIM certificate CN=leaf4096 (key RSA-4096)",
+        "signature RSA with SHA-384 by the issuer's key (RSA-3072)",
+        "advisory: Action 3",
+    ] {
+        assert!(err.contains(want), "missing {want}\n{err}");
+    }
+    let deep = run(&["certs", "--max-depth", "1", &fixture("certs")]);
+    assert_eq!(code(&deep), 1);
+    assert!(!stderr(&deep).contains("NOT SCANNED"), "{}", stderr(&deep));
+    assert_eq!(code(&run(&["certs", "--max-depth", "-1", &fixture("certs")])), 2);
+    let one = run(&["certs", &fixture("certs/p384_sha384_root.pem")]);
+    assert_eq!(code(&one), 3);
+}
+
+#[test]
+fn all_lists_each_certificate_once() {
+    let o = run(&["all", "--path", &fixture("certs"), "--path", "tests/fixtures/certs"]);
+    let err = stderr(&o);
+    assert_eq!(err.matches("CN=ed25519").count(), 1, "{err}");
+    assert_eq!(code(&o), 1);
+}
+
+#[test]
+fn rule_packs() {
+    let o = run(&["rulepack", "--rules-dir", RULES, &fixture("sshd/sshd_config")]);
+    // A deny list can find FAIL but never prove PASS, so the Ciphers line is NOT RATED (exit 4).
+    assert_eq!(code(&o), 4, "{}", stderr(&o));
+    assert!(stderr(&o).contains("INTERIM KexAlgorithms ecdh-sha2-nistp384"));
+    assert!(stderr(&o).contains("cannot give PASS"));
+    // Without --rules-dir the built-in packs give the same findings.
+    let built_in = run(&["rulepack", &fixture("sshd/sshd_config")]);
+    assert_eq!((code(&built_in), stderr(&built_in)), (code(&o), stderr(&o)));
+    let empty = run(&["rulepack", "--rules-dir", "crates/pqchunter-rulepack/rules", &fixture("sshd/sshd_config")]);
+    assert_eq!(code(&empty), 2, "a folder with no rule pack is an error");
+    assert!(stderr(&empty).contains("no rule pack"));
+    let missing = run(&["rulepack", "--rules-dir", "no/such/folder", &fixture("sshd/sshd_config")]);
+    assert_eq!(code(&missing), 2, "a missing folder is an error");
+    assert!(stderr(&missing).contains("rules folder no/such/folder does not exist"), "{}", stderr(&missing));
+}
+
+#[test]
+fn output_file_is_written() {
+    let dir = std::env::temp_dir().join(format!("pqchunter-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("r.cdx.json");
+    let o = run(&["--target", "host1", "--output", &file.to_string_lossy(), "nginx", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&o), 0);
+    assert!(o.stdout.is_empty());
+    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(bom["metadata"]["component"]["name"], "host1");
+    let bad = run(&["--output", "/nonexistent/dir/x.json", "nginx", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&bad), 2);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A temp folder for one test, removed at the end.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("pqchunter-e2e-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+
+    fn file(&self, name: &str, body: &str) -> String {
+        let p = self.0.join(name);
+        std::fs::write(&p, body).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn only_not_rated_items() {
+    let t = Temp::new("nr");
+    let f = t.file("nginx.conf", "http { server { ssl_ecdh_curve secp521r1; } }\n");
+    let o = run(&["nginx", &f]);
+    assert_eq!(code(&o), 4);
+    assert!(stderr(&o).ends_with("Result: NOT RATED (cryptography settings were found but could not be rated) (exit code 4)\n"));
+}
+
+#[test]
+fn unreadable_paths_are_counted_in_the_result_line() {
+    let t = Temp::new("unread");
+    let f = t.file("nginx.conf", "http { include missing.conf; server { ssl_protocols TLSv1.3; } }\n");
+    let o = run(&["all", "--path", &f, "--path", "/nonexistent/x.conf"]);
+    let err = stderr(&o);
+    assert!(err.contains("path(s) were not scanned, see pqchunter:error_* in the report"), "{err}");
+    let bom = report(&o);
+    let errors = serde_json::to_string(&bom).unwrap();
+    assert!(errors.contains("missing.conf") && errors.contains("/nonexistent/x.conf"));
+}
+
+#[test]
+fn flags_and_options() {
+    // --relaxed-policy is accepted and changes nothing.
+    assert_eq!(code(&run(&["--relaxed-policy", "nginx", &fixture("nginx/fail.conf")])), 1);
+    // A flag with no subcommand is a usage error.
+    assert_eq!(code(&run(&["--brief"])), 2);
+    // `all` options: rules folder, depth, positional paths.
+    let o = run(&["--brief", "all", "--rules-dir", RULES, "--max-depth", "2", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let depth = run(&["all", "--max-depth", "two", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&depth), 2);
+    assert!(stderr(&depth).contains("--max-depth needs a whole number, not 'two'"));
+    let bad = run(&["all", "--rules-dir", "crates/pqchunter-rulepack/rules", "--path", &fixture("nginx/pass.conf")]);
+    assert!(stderr(&bad).contains("no rule pack"), "{}", stderr(&bad));
+    // In `all`, like any other path that cannot be read, it is listed as not scanned.
+    let missing = run(&["all", "--rules-dir", "no/such/folder", "--path", &fixture("nginx/pass.conf")]);
+    assert!(stderr(&missing).contains("NOT SCANNED no/such/folder"), "{}", stderr(&missing));
+    assert!(stderr(&missing).contains("rules folder no/such/folder does not exist"), "{}", stderr(&missing));
+}
+
+#[test]
+fn host_discovery_runs() {
+    // Without paths each command looks in the usual system places; the result depends on the host.
+    for args in [&["--brief", "nginx"][..], &["--brief", "rulepack", "--rules-dir", RULES], &["--brief", "all", "--max-depth", "1"]] {
+        let o = run(args);
+        assert!([0, 1, 2, 3, 4].contains(&code(&o)), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("Result:"), "{args:?}");
+    }
+}
+
+#[test]
+fn a_lone_certificate_says_what_is_known_and_how_to_rate_it() {
+    let leaf = fixture("certs/rsa4096_leaf_sha384.pem");
+    let o = run(&["--no-system-ca", "certs", &leaf]);
+    assert_eq!(code(&o), 4);
+    let err = stderr(&o);
+    assert!(err.contains("[CHECK] NOT RATED certificate CN=leaf4096 (key RSA-4096)"), "{err}");
+    assert!(err.contains("signature RSA with SHA-384 by the key of CN=rsa3072-root (not found)."), "{err}");
+    assert!(err.contains("cannot be PASS") && err.contains("--ca-path"), "{err}");
+}
+
+#[test]
+fn the_issuer_can_come_from_another_named_file_ca_path_or_the_system_store() {
+    let (leaf, root) = (fixture("certs/rsa4096_leaf_sha384.pem"), fixture("certs/rsa3072_sha384_root.pem"));
+    let from_root = format!("signature RSA with SHA-384 by the issuer's key, from {root} (RSA-3072)");
+    let interim = |o: &Output| {
+        assert_eq!(code(o), 3, "{}", stderr(o));
+        assert!(stderr(o).contains(&from_root), "{}", stderr(o));
+    };
+    // Two files named together are one pool.
+    interim(&run(&["--no-system-ca", "certs", &leaf, &root]));
+    // --ca-path: the issuer is used but not reported.
+    let o = run(&["--no-system-ca", "--ca-path", &root, "certs", &leaf]);
+    interim(&o);
+    assert!(!stderr(&o).contains("CN=rsa3072-root (key"), "trust certificates are not findings");
+    // The system store, as OpenSSL finds it.
+    let o = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
+        .args(["certs", &leaf])
+        .env("SSL_CERT_FILE", &root)
+        .output()
+        .expect("binary runs");
+    interim(&o);
+    // A wrong --ca-path is an error, not a quiet NOT RATED.
+    let o = run(&["--ca-path", "/no/such/ca.pem", "certs", &leaf]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("--ca-path /no/such/ca.pem does not exist"));
+}
+
+#[test]
+fn a_config_with_nothing_to_rate_was_still_scanned() {
+    let t = Temp::new("plain");
+    let f = t.file("nginx.conf", "events {}\nhttp { server { listen 80; } }\n");
+    let o = run(&["--no-system-ca", "all", "--path", &f]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let err = stderr(&o);
+    assert!(err.ends_with("Result: NOTHING RATED (no rated findings) (exit code 0)\n"), "{err}");
+    assert!(!err.contains("Not scanned"), "{err}");
+}
+
+#[test]
+fn all_takes_paths_with_or_without_the_path_flag() {
+    let f = fixture("nginx/nginx.conf");
+    let plain = run(&["--no-system-ca", "all", &f]);
+    let flagged = run(&["--no-system-ca", "all", "--path", &f]);
+    assert_eq!(code(&plain), 3, "{}", stderr(&plain));
+    assert_eq!(stderr(&plain), stderr(&flagged));
+}
+
+#[test]
+fn walk_flags_are_checked_and_used() {
+    let dir = fixture("nginx");
+    let one = run(&["--no-system-ca", "--jobs", "1", "--one-file-system", "all", "--path", &dir]);
+    let many = run(&["--no-system-ca", "--jobs", "16", "all", "--path", &dir]);
+    // One thread or many, the same findings in the same order.
+    assert_ne!(code(&one), 2, "{}", stderr(&one));
+    assert_eq!((code(&one), stderr(&one)), (code(&many), stderr(&many)));
+    let bad = run(&["--jobs", "0", "all"]);
+    assert_eq!(code(&bad), 2);
+    assert!(stderr(&bad).contains("--jobs needs a whole number"));
+}
+
+#[test]
+fn a_file_no_reader_accepts_gets_one_clear_line() {
+    let dir = std::env::temp_dir().join(format!("pqchunter-e2e-unknown-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("notes.txt");
+    std::fs::write(&f, "just some notes\n").unwrap();
+    let out = run(&["--no-system-ca", "all", &f.to_string_lossy()]);
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(code(&out), 2);
+    assert!(stderr(&out).contains("its content is not a configuration file of a supported program"), "{}", stderr(&out));
+}
+
+/// The live OpenSSL check's child step, run on this machine's libssl with the configuration file
+/// `cnf`. None when the machine has no OpenSSL 4, 3 or 1.1 library.
+#[cfg(unix)]
+fn live_probe(cnf: &str) -> Option<String> {
+    live_probe_file(&format!("openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = sysdef\n[sysdef]\n{cnf}"), None)
+}
+
+/// Runs the child with `text` as its whole configuration file; `mode` is the argument after the
+/// probe flag.
+#[cfg(unix)]
+fn live_probe_file(text: &str, mode: Option<&str>) -> Option<String> {
+    let dir = std::env::temp_dir().join(format!("pqchunter-live-{}-{}-{}", std::process::id(), text.len(), mode.is_some()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("openssl.cnf");
+    std::fs::write(&file, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
+        .arg("--internal-libssl-probe")
+        .args(mode)
+        .env_clear()
+        .env("OPENSSL_CONF", &file)
+        .output()
+        .expect("binary runs");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (!text.starts_with("missing")).then_some(text)
+}
+
+/// Lines `key<TAB>value` of one role in the child's output.
+#[cfg(unix)]
+fn role_lines(text: &str, role: &str, key: &str) -> Vec<String> {
+    let start = text.find(&format!("role\t{role}\n")).expect("role is reported");
+    text[start..]
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.starts_with("role\t"))
+        .filter_map(|l| l.strip_prefix(&format!("{key}\t")).map(String::from))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn versions_before_tls_1_2_count_only_when_a_real_handshake_works() {
+    const ROLES: [&str; 4] = ["client", "server", "client (TLS_method)", "server (TLS_method)"];
+    // Security level 1: OpenSSL 3 and later refuse the SHA-1 and MD5+SHA-1 signatures that
+    // TLS 1.0 and 1.1 need, even though their ciphers are still listed.
+    let Some(t) = live_probe("MinProtocol = TLSv1\nCipherString = DEFAULT:@SECLEVEL=1\n") else { return };
+    let three = t.lines().any(|l| l.starts_with("version\tOpenSSL 3") || l.starts_with("version\tOpenSSL 4"));
+    for role in ROLES {
+        let oldest = role_lines(&t, role, "oldest");
+        assert_eq!(oldest.len(), 1, "{role}: {t}");
+        if three {
+            assert_eq!(oldest, ["0303"], "{role}");
+        }
+    }
+    // Security level 0 allows those signatures: a build that still has TLS 1.0 or 1.1 uses them.
+    let t = live_probe("MinProtocol = TLSv1\nCipherString = DEFAULT:@SECLEVEL=0\n").unwrap();
+    for role in ROLES {
+        let oldest = role_lines(&t, role, "oldest");
+        assert!(matches!(oldest.as_slice(), [v] if v.as_str() <= "0303"), "{role}: {oldest:?}");
+        assert!(role_lines(&t, role, "oldest-unknown").is_empty(), "{role}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn live_probe_lists_the_stored_settings_and_what_each_context_accepts() {
+    let Some(t) = live_probe("CipherString = DEFAULT\nNumTickets = 2\nTLS.MinProtocol = TLSv1.2\n") else { return };
+    assert!(t.lines().any(|l| l.starts_with("conf-file\t") && l.ends_with("/openssl.cnf")), "{t}");
+    let commands: Vec<&str> = t.lines().filter_map(|l| l.strip_prefix("command\t")).collect();
+    // The name OpenSSL uses is the part after the first '.'.
+    assert_eq!(commands, ["CipherString\tDEFAULT", "NumTickets\t2", "MinProtocol\tTLSv1.2"]);
+    let client = role_lines(&t, "client", "accept");
+    assert_eq!(client.len(), 3);
+    assert!(client[0].ends_with("\tok") && client[2].ends_with("\tok"), "{client:?}");
+    assert!(client[1].starts_with("1\tunknown setting"), "a server-only setting is unknown to a client: {client:?}");
+    assert!(role_lines(&t, "server", "accept").iter().all(|a| a.ends_with("\tok")));
+    // A file without the chain loads no system default.
+    let t = live_probe_file("[sysdef]\nCipherString = HIGH\n", None).unwrap();
+    assert!(t.contains("stored\tnone\n"), "{t}");
+    assert!(role_lines(&t, "client", "accept").is_empty());
+    // The stop test gives a clear answer on the installed build.
+    let stop = "openssl_conf = i\n[i]\nssl_conf = s\n[s]\nsystem_default = d\n[d]\nNoSuchSettingForThisTest = 1\nMaxProtocol = TLSv1.2\n";
+    let answer = live_probe_file(stop, Some("stop-test")).unwrap();
+    assert!(answer == "stops\tyes\n" || answer == "stops\tno\n", "{answer}");
+}
+
+#[test]
+fn root_reads_absolute_includes_inside_the_image() {
+    let img = std::env::temp_dir().join(format!("pqchunter-root-{}", std::process::id()));
+    std::fs::create_dir_all(img.join("etc/ssh/sshd_config.d")).unwrap();
+    std::fs::write(img.join("etc/ssh/sshd_config"), "Include /etc/ssh/sshd_config.d/*.conf\nCiphers aes256-gcm@openssh.com\n").unwrap();
+    std::fs::write(img.join("etc/ssh/sshd_config.d/10-old.conf"), "Ciphers 3des-cbc\n").unwrap();
+    let main = img.join("etc/ssh/sshd_config");
+    let o = run(&["--root", &img.to_string_lossy(), "configs", &main.to_string_lossy()]);
+    let e = stderr(&o);
+    // The image's included file is read (it comes first, so its value is the one used).
+    assert!(e.contains("FAIL ciphers 3des-cbc") && e.contains("10-old.conf"), "{e}");
+    assert_eq!(code(&o), 1, "{e}");
+    let bad = run(&["--root", &main.to_string_lossy(), "configs", &main.to_string_lossy()]);
+    assert_eq!(code(&bad), 2);
+    assert!(stderr(&bad).contains("is not a folder"));
+    std::fs::remove_dir_all(&img).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn live_openssl_reports_what_its_configuration_really_gives() {
+    // A server-only line changes the server's groups but not the client's.
+    let Some(t) = live_probe("MinProtocol = TLSv1.3\nGroups = secp384r1:x25519\nECDHParameters = secp521r1\n") else { return };
+    assert_eq!(role_lines(&t, "client", "oldest"), ["0304"]);
+    assert_eq!(role_lines(&t, "client", "group"), ["secp384r1", "x25519"]);
+    assert_eq!(role_lines(&t, "server", "group"), ["secp521r1"]);
+    // A context made for both roles gets the server-only line on its client side too.
+    assert_eq!(role_lines(&t, "client (TLS_method)", "group"), ["secp521r1"]);
+    assert_eq!(role_lines(&t, "server (TLS_method)", "group"), ["secp521r1"]);
+    // A strict list is exactly what both roles get.
+    let t = live_probe("MinProtocol = TLSv1.2\nCipherString = ECDHE-ECDSA-AES256-GCM-SHA384\nCiphersuites = TLS_AES_256_GCM_SHA384\nGroups = secp384r1\n").unwrap();
+    for role in ["client", "server", "client (TLS_method)", "server (TLS_method)"] {
+        assert_eq!(role_lines(&t, role, "cipher"), ["13\tTLS_AES_256_GCM_SHA384", "12\tECDHE-ECDSA-AES256-GCM-SHA384"], "{role}");
+        assert_eq!(role_lines(&t, role, "group"), ["secp384r1"], "{role}");
+        assert_eq!(role_lines(&t, role, "oldest"), ["0303"], "{role}");
+    }
+    // A curve OpenSSL allows only up to TLS 1.2 is still found for the server (when the build has it).
+    let t = live_probe("Groups = brainpoolP256r1:secp384r1\nMinProtocol = TLSv1.2\n").unwrap();
+    let brainpool = String::from("brainpoolP256r1");
+    if role_lines(&t, "client", "group").contains(&brainpool) {
+        assert!(role_lines(&t, "server", "group").contains(&brainpool));
+    }
+    // A word whose meaning depends on the build is expanded by the library into real names.
+    let t = live_probe("CipherString = DEFAULT:@SECLEVEL=2\n").unwrap();
+    let ciphers = role_lines(&t, "client", "cipher");
+    assert!(!ciphers.is_empty() && ciphers.iter().all(|c| !c.contains("DEFAULT")), "{ciphers:?}");
+    assert_eq!(role_lines(&t, "server", "groups").len(), 1, "the server's groups are always reported");
+}
+
+#[test]
+fn openssl_live_rates_or_explains_and_can_be_turned_off() {
+    let o = run(&["openssl-live"]);
+    let e = stderr(&o);
+    assert!(e.contains("live OpenSSL") || e.contains("the live check did not run"), "{e}");
+    assert_ne!(code(&o), 2, "{e}");
+    let off = run(&["--no-live-openssl", "all", "--path", "/nonexistent/pqchunter"]);
+    assert!(!stderr(&off).contains("live OpenSSL"));
+    // A folder or option is refused, never silently ignored.
+    for extra in [&["openssl-live", "tests/fixtures"][..], &["openssl-live", "--max-depth", "3"]] {
+        let o = run(extra);
+        assert_eq!(code(&o), 2);
+        assert!(stderr(&o).contains("takes no path or option") && !stderr(&o).contains("live OpenSSL"), "{}", stderr(&o));
+    }
+}
+
+#[test]
+fn every_program_found_is_summed_up_and_unchecked_ones_are_listed() {
+    // A disk image with nginx (read and rated) and Dovecot (known, but no reader for it).
+    let image = std::env::temp_dir().join(format!("pqchunter-e2e-programs-{}", std::process::id()));
+    for (file, text) in [
+        ("etc/nginx/nginx.conf", "events {}\nhttp {\n server {\n  listen 443 ssl;\n  ssl_protocols TLSv1.3;\n }\n}\n"),
+        ("etc/dovecot/dovecot.conf", "ssl = required\n"),
+    ] {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let o = run(&["--root", &image.to_string_lossy(), "all"]);
+    std::fs::remove_dir_all(&image).unwrap();
+    let err = stderr(&o);
+    assert!(err.contains("Programs:\n  nginx: PASS (1 PASS); "), "{err}");
+    assert!(err.contains("Found, not checked (no reader or rule pack for them ran in this scan):\n  Dovecot: /etc/dovecot/dovecot.conf\n"), "{err}");
+    assert!(err.ends_with("1 program(s) were found but not checked, see the program list (pqchunter:not_checked_* in the report)\n"), "{err}");
+    // Not checked does not change the exit code: the one rated setting passes.
+    assert_eq!(code(&o), 0);
+    let system = &report(&o)["metadata"]["component"]["properties"];
+    assert!(system.as_array().unwrap().iter().any(|p| p["name"] == "pqchunter:not_checked_0" && p["value"] == "Dovecot: /etc/dovecot/dovecot.conf"), "{system}");
+}
+
+#[test]
+fn postfix_in_a_disk_image_is_read_with_its_services() {
+    // Port 25 offers TLS with a list every Postfix version reads as TLS 1.0 and newer.
+    let image = std::env::temp_dir().join(format!("pqchunter-e2e-postfix-{}", std::process::id()));
+    for (file, text) in [
+        ("etc/postfix/main.cf", "smtpd_tls_cert_file = /etc/ssl/mail.pem\nsmtpd_tls_security_level = may\nsmtpd_tls_protocols = !SSLv2, !SSLv3\n"),
+        ("etc/postfix/master.cf", "smtp inet n - y - - smtpd\n"),
+    ] {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let o = run(&["--root", &image.to_string_lossy(), "all"]);
+    let named = run(&["all", &image.join("etc/postfix/main.cf").to_string_lossy()]);
+    std::fs::remove_dir_all(&image).unwrap();
+    for o in [&o, &named] {
+        let err = stderr(o);
+        assert!(err.contains("[HIGH] FAIL smtpd_tls_protocols !SSLv2, !SSLv3\n    at: "), "{err}");
+        assert!(err.contains("Programs:\n  Postfix: FAIL (1 FAIL); "), "{err}");
+        assert!(!err.contains("Found, not checked"), "{err}");
+        assert_eq!(code(o), 1);
+    }
+}
+
+#[test]
+fn file_references_in_a_disk_image_are_looked_up_inside_it() {
+    // The image has its own certificate; /etc/hostname exists on this machine but not in the image.
+    let image = std::env::temp_dir().join(format!("pqchunter-e2e-refs-{}", std::process::id()));
+    for (file, text) in [
+        ("etc/nginx/nginx.conf", "events {}\nhttp {\n server {\n  listen 443 ssl;\n  ssl_certificate /etc/ssl/in-image.pem;\n  ssl_trusted_certificate /etc/hostname;\n  ssl_protocols TLSv1.3;\n }\n}\n"),
+        ("etc/ssl/in-image.pem", "not a real certificate"),
+    ] {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let o = run(&["--root", &image.to_string_lossy(), "all"]);
+    std::fs::remove_dir_all(&image).unwrap();
+    let bom = report(&o);
+    let exists = |path: &str| {
+        bom["components"].as_array().unwrap().iter().find(|c| c["description"].as_str().is_some_and(|d| d.contains("Referenced artifact")) && c["name"].as_str().is_some_and(|n| n.ends_with(path)))
+            .and_then(|c| c["properties"].as_array().unwrap().iter().find(|p| p["name"] == "pqchunter:exists_on_disk"))
+            .map(|p| p["value"].clone())
+    };
+    assert_eq!(exists("/etc/ssl/in-image.pem"), Some("true".into()), "{bom}");
+    assert_eq!(exists("/etc/hostname"), Some("false".into()), "{bom}");
+}
+
+#[test]
+fn a_disk_image_named_by_a_relative_path_or_a_link_keeps_its_includes() {
+    // sshd's Include is relative; the weak cipher is only in the included file.
+    let base = std::env::temp_dir().join(format!("pqchunter-e2e-relroot-{}", std::process::id()));
+    let image = base.join("img");
+    for (file, text) in [("etc/ssh/sshd_config", "Include sshd_config.d/*.conf\n"), ("etc/ssh/sshd_config.d/a.conf", "Ciphers 3des-cbc\n")] {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    std::os::unix::fs::symlink(&image, base.join("link")).unwrap();
+    let in_base = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(&base).output().unwrap()
+    };
+    let relative = in_base(&["--root", "img", "configs", "img/etc/ssh/sshd_config"]);
+    let link = in_base(&["--root", "link", "configs", "link/etc/ssh/sshd_config"]);
+    std::fs::remove_dir_all(&base).unwrap();
+    for o in [&relative, &link] {
+        assert_eq!(code(o), 1, "{}", stderr(o));
+        assert!(stderr(o).contains("FAIL ciphers 3des-cbc"), "{}", stderr(o));
+    }
+}
+
+#[test]
+fn a_named_standard_file_is_counted_once_and_a_packs_own_file_counts_as_checked() {
+    let image = std::env::temp_dir().join(format!("pqchunter-e2e-once-{}", std::process::id()));
+    for (file, text) in [
+        ("etc/postfix/main.cf", "smtpd_tls_cert_file = /c.pem\nsmtpd_tls_security_level = may\nsmtpd_tls_protocols = TLSv1\n"),
+        ("etc/postfix/master.cf", "smtp inet n - y - - smtpd\n"),
+    ] {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let main = image.join("etc/postfix/main.cf");
+    let o = run(&["--root", &image.to_string_lossy(), "all", "--path", &main.to_string_lossy()]);
+    std::fs::remove_dir_all(&image).unwrap();
+    assert!(stderr(&o).contains("Postfix: FAIL (1 FAIL); "), "{}", stderr(&o));
+}

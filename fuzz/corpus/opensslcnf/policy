@@ -1,0 +1,26 @@
+openssl_conf = i
+[i]
+providers = p
+ssl_conf = s
+[p]
+default = d
+[d]
+activate = 1
+[s]
+system_default = c
+web = w
+[c]
+CipherString = @SECLEVEL=2:kEECDH:-3DES
+Ciphersuites = TLS_AES_256_GCM_SHA384
+TLS.MinProtocol = TLSv1.2
+DTLS.MinProtocol = DTLSv1.2
+Groups = *?X25519MLKEM768/?secp384r1
+Certificate = /x.pem
+[w]
+Groups = P-384
+[secret]
+password = hunter2
+.include /nonexistent
+.pragma dollarid:on
+x = $y \
+ z

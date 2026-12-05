@@ -1,0 +1,39 @@
+[rulepack]
+id = "vendor.sendmail.tls"
+vendor = "Sendmail MTA"
+schema_version = 1
+capabilities = ["configs", "certificates"]
+
+[discovery]
+max_depth = 2
+paths = [
+  "/etc/mail/sendmail.cf",
+  "/etc/mail/submit.cf",
+  "/etc/sendmail.cf"
+]
+
+[artifact_extraction]
+cert_directives = [
+  "O ServerCertFile",
+  "O ClientCertFile",
+  "O CACertFile",
+  "O CRLFile"
+]
+
+[[checks]]
+id = "sendmail.tls.cipherlist"
+directive = "O CipherList"
+deny_values = ["RC4", "3DES", "DES", "MD5", "EXP", "NULL"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Remove weak or broken ciphers from Sendmail CipherList."
+
+[[checks]]
+id = "sendmail.tls.options"
+directive = "O ServerSSLOptions"
+deny_values = ["SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Disable obsolete SSL/TLS protocol versions in Sendmail."

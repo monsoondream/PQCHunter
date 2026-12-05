@@ -1,0 +1,198 @@
+# Using PQCHunter
+
+## Scan
+
+```sh
+# Everything this build supports, on this machine
+pqchunter-cli --output host.cdx.json all
+
+# One collector at a time
+pqchunter-cli --output certs.cdx.json certs /etc/ssl/certs
+pqchunter-cli --output nginx.cdx.json nginx /etc/nginx/nginx.conf
+pqchunter-cli --output bin.cdx.json binary /usr/sbin/sshd
+pqchunter-cli --output envoy.cdx.json rulepack /etc/envoy/envoy.yaml
+```
+
+**Rule packs.** The shipped rule packs are built into the program, so `all` and `rulepack` use them with no extra option. `--rules-dir <folder>` uses the packs in that folder instead (and only those), for example your own changed copies. A folder that does not exist (or holds no `*.toml` pack) is an error: `rulepack` stops with exit code 2, and `all` lists the folder as NOT SCANNED and scans the rest, as it does for any path it cannot read. The installer also puts a copy of the shipped packs in `~/.local/share/pqchunter/rules/vendors` (as root: `/usr/local/share/pqchunter/rules/vendors`) to read or change.
+
+Without `--output`, the CBOM is printed to the screen.
+
+### Folders and files with any name
+
+```sh
+# Walk a folder (a mounted disk image, a NAS or NFS share, a copied /etc ...)
+pqchunter-cli --output tree.cdx.json all --max-depth 12 --path /mnt/image/etc
+```
+
+- **Files are recognised by their content, not their name.** A file is read as nginx, PostgreSQL, OpenSSH, OpenSSL, MySQL / MariaDB, Docker, Kubernetes or a certificate only when its whole start (up to 64 KiB) follows that program's rules and holds at least one setting only that program uses. `web1.conf`, `db.settings` or `server-options` are found like `nginx.conf`.
+- **A file that only partly fits** (lines of several programs pasted together, a damaged file) is listed as **not scanned**, with the reason. It is never rated, because no program would read it as it is.
+- **An included file is rated once**, as part of the file that includes it, because on its own it would lack the settings around it.
+- **Built for network disks:** folders are listed on several threads, file types come from the folder listing, and each file is opened once with one size check and one read of at most 64 KiB. Files over 16 MiB are not read. Snapshot copies and recycle bins (`.snapshot`, `.zfs`, `.snap`, `#recycle`, `@eaDir`, `$RECYCLE.BIN`), version-control data (`.git`, `.hg`, `.svn`) and `/proc`, `/sys`, `/dev` are skipped. Folders that cannot be listed are reported.
+
+| Option | Meaning |
+|---|---|
+| `--max-depth <n>` | How deep to walk (default 4) |
+| `--jobs <n>` | Folders listed and files read at the same time (default: 2 × CPUs, 4 to 16). Raise it for slow network disks |
+| `--one-file-system` | Stay on the start folder's disk; do not go into other mounted disks |
+
+### Live OpenSSL check
+
+```sh
+# Only the live check
+pqchunter-cli openssl-live
+```
+
+`openssl-live` takes no path or option: it checks only this system's own library and its own configuration. To scan OpenSSL configuration files in a folder (for example copies from other machines), use `all --path <folder>`; those files are read without the library, and this machine's live results are not used for them.
+
+When `all` scans the running system (no `--path`, or `--path /`), or any scan finds an OpenSSL configuration file, PQCHunter also asks the system's own OpenSSL library what a program gets when it sets no TLS settings of its own. OpenSSL reads its own `openssl.cnf`, so words such as `DEFAULT:@SECLEVEL=2` are expanded by the exact build installed. A default client and a default server are checked separately, because some settings apply to servers only:
+
+- **oldest TLS version** a connection can use;
+- **cipher suites** for TLS 1.2 and older, and for TLS 1.3, after OpenSSL removes those its versions or security level rule out;
+- **key exchange groups**: what a client offers, and what a server accepts.
+
+Each is rated with the same tables as configuration files. The report names the library file and its version.
+
+- The check runs in a separate copy of PQCHunter with an empty environment, so `OPENSSL_CONF` or `LD_PRELOAD` in your shell does not change the answer, and a crash or hang in the library cannot stop the scan (it is stopped after 20 seconds and reported).
+- Only the system's `libssl.so.4`, `libssl.so.3` or `libssl.so.1.1` is loaded, through the normal library search. A library inside a scanned folder or disk image is never loaded.
+- Programs that set their own TLS values, start with another `OPENSSL_CONF`, or carry their own copy of OpenSSL are not covered; their own configuration files are rated as usual.
+- It is in the `full` build only (it needs a build that can load libraries).
+
+#### Lines of `openssl.cnf`
+
+Each TLS line of an OpenSSL configuration file (`CipherString`, `Ciphersuites`, `Groups`, `MinProtocol` and the like) gets its own finding.
+
+- **The system's own file** (the one the live check found, or a file it includes): PQCHunter reads the file the way OpenSSL does and checks that the result matches the settings the library itself stored. If they match, each line says which contexts (client, server) really use it and is rated by what those contexts get. A line OpenSSL refuses, skips because a later line has the same name, or never reaches (some versions stop at the first refused line) is INFO with the reason. If the two readings differ, every line is NOT RATED.
+- **Any other file** (a copy, a disk image, another machine's file): the library that would read it is unknown. A line whose own value is FAIL by the tables stays FAIL. Lines that choose no algorithm (`MaxProtocol`, a DTLS version, `ECDHParameters = automatic`, certificate settings) and lines replaced by a later one or never reached are INFO. Every other TLS line is NOT RATED, because whether OpenSSL applies it depends on its version. This machine's live results are not added to the report of such a file.
+- Lines the scanner cannot follow exactly (a relative `.include`, `$variables`, quotes, a line with no `=`) make the file's lines NOT RATED.
+- Signature algorithm lines are NOT RATED: there is no checked table for them yet.
+- Only TLS lines are read into the report. Other sections, which can hold passwords, are never written out.
+
+#### Scanning a disk image: `--root`
+
+```sh
+pqchunter-cli --root /mnt/image configs /mnt/image/etc/ssh/sshd_config
+```
+
+Configuration files often include other files by absolute path (`Include /etc/ssh/sshd_config.d/*.conf`). Without `--root`, such a path is read from this machine. With `--root <folder>`, it is read inside that folder instead, so the image's own included files are used. With `--root`, the live OpenSSL check does not run, since the files do not belong to this machine. `all` with `--root` and no paths scans the root folder.
+
+`binary` reads one program file at a time and gives **INFO** items only: which algorithm identifiers (OIDs) are in the file. It never gives a verdict, because an identifier in a file does not show that the program uses the algorithm.
+
+| Option | Meaning |
+|---|---|
+| `--output <file>` | Write the CycloneDX 1.6 CBOM to this file |
+| `--target <name>` | Name of the scanned device in the report (default `endpoint-host`) |
+| `--brief` | Print only the result line on stderr, not the findings |
+| `--no-live-openssl` | Do not run the live OpenSSL check |
+| `-V`, `--version` | Print the name and version, then stop |
+| `--root <folder>` | Read absolute include paths inside this folder (a mounted disk image); turns off the live check |
+| `--relaxed-policy` | Accepted for old scripts; it changes nothing |
+
+Subcommands: `all`, `openssl-live`, `rulepack`, `binary`, `certs`, `docker`, `k8s`, `nginx`, `postgres`, `configs`. Run `pqchunter-cli` with no arguments to see them all. A subcommand is only available if its feature was compiled in.
+
+Scanning system folders needs read access, so run as root (or Administrator) for a full picture. PQCHunter never reads private keys and never writes passwords or keys to the report.
+
+## Read the results
+
+The findings are printed on stderr (the CBOM goes to stdout or `--output`). Each one says what was found, where, why, which advisory lines it rests on, and how to fix it:
+
+```text
+[HIGH] FAIL ssl_ecdh_curve X25519:secp384r1
+    at: /etc/nginx/nginx.conf:5
+    why: FAIL: a key exchange that neither CNSA 2.0 nor CNSA 1.0 approves is offered. Decided by: x25519. ...
+    advisory: Action 1: "algorithms not approved in CNSA 2.0 or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521 ..."
+    advisory: Action 2: "Removing all weaker elliptic-curve and deprecated DH options ..."
+    fix, CNSA 2.0 target: ML-KEM-1024 (Table I); a hybrid only as RFC 10024 specifies (Action 2).
+    fix, interim (CNSA 1.0): ECDH P-384, or DH / RSA with at least a 3072-bit modulus (Table II; Actions 2 and 6).
+```
+
+A certificate file with more than 3 certificates is shown as counts (e.g. `29 x FAIL: RSA with SHA-256`). How each value is rated, with the full tables: [PQC-classification-method.md](PQC-classification-method.md).
+
+Each finding in the CBOM has these properties:
+
+| Property | Meaning |
+|---|---|
+| `pqchunter:verdict` | `pass` (CNSA 2.0), `interim` (CNSA 1.0), `fail` (neither), `not-rated` (found, cannot be rated exactly) or `info` (inventory only) |
+| `pqchunter:advisory_0`, `_1`, … | The advisory lines the verdict rests on, quoted |
+| `pqchunter:fix_target` / `pqchunter:fix_interim` | The CNSA 2.0 target, and the CNSA 1.0 step (FAIL only) |
+| `pqchunter:best_offered` | For lists of options: the best one offered, when it is better than the verdict |
+| `pqchunter:policy_compliant` | `true` only for PASS; left out for INFO and NOT RATED |
+| `pqchunter:quantum_security_level` | Strength of the algorithm found (0 = classical, 1–5 = NIST level); left out for INFO and NOT RATED |
+| `pqchunter:risk_category` | Which kind of fix is needed (`classical-interim` for INTERIM); left out for INFO and NOT RATED |
+
+## Certificates: how the signer is found
+
+A certificate's signature is only as strong as the **signer's key**, and that key is in a different certificate: the issuer's. To rate the signature, the scanner looks for the issuer in this order, and uses a certificate only if **its key checks the signature** (so the result is exact on any machine):
+
+1. the certificates in the same scanned file or folder;
+2. files and folders given with `--ca-path <file|dir>` (can be repeated), and the other certificate files named in the same command;
+3. the system trust store: `SSL_CERT_FILE` and `SSL_CERT_DIR` (as OpenSSL reads them), else the usual bundle file of the system (for example `/etc/ssl/certs/ca-certificates.crt` on Debian and Ubuntu, `/etc/pki/tls/certs/ca-bundle.crt` on RHEL). Turn this off with `--no-system-ca`.
+
+Issuers found in 2 or 3 are named in the finding (`by the issuer's key, from <file>`) but are not findings themselves.
+
+If no issuer is found, the certificate is **NOT RATED** and the finding says what is known: a classical signature (RSA, ECDSA) is CNSA 1.0 at best, so the certificate **cannot be PASS**. It is INTERIM if the issuer's key is RSA-3072 or larger or EC P-384, and FAIL if weaker. A FAIL key or a weak hash (SHA-256 or older) is still rated FAIL without the issuer.
+
+Typical cases:
+
+```sh
+pqchunter-cli certs /etc/nginx/ssl/fullchain.pem                 # server + middle certificate; the root comes from the system store
+pqchunter-cli certs cert.pem chain.pem                            # one pool: chain.pem rates cert.pem
+pqchunter-cli --ca-path /etc/pki/private-ca.pem certs server.pem  # a private CA that is not in the system store
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Everything rated is PASS, or nothing was rated. The last line then says `NOTHING RATED`, which is **not** a pass |
+| 1 | At least one finding is FAIL |
+| 2 | The scan could not run, or nothing was scanned: wrong usage, rule packs could not be loaded, no path could be scanned, or the report could not be written |
+| 3 | No FAIL and no NOT RATED; the worst finding is INTERIM (CNSA 1.0) |
+| 4 | No FAIL, but a crypto setting was found that cannot be rated exactly: a person must look at it |
+
+**For CI pipelines:** treat exit code 4 as **not passed**. It means "a setting was found that this scan cannot rate exactly", and the `[CHECK]` lines on stderr say why and what to add. For certificates, the usual cause is a missing issuer: scan the chain file too, or add `--ca-path` (see above). If your gate is "CNSA 2.0 only", a NOT RATED certificate with a classical signature can be read as not compliant, because it cannot be PASS.
+
+INFO items never change the exit code. Paths that cannot be scanned (unreadable, not found, or not a program file for `binary`) do not stop the scan: they are listed in the report (`pqchunter:error_*`) and in the last line on stderr, e.g. `Result: PASS (exit code 0); 2 path(s) were not scanned`.
+
+Order when several apply: 2 > 1 > 4 > 3 > 0.
+
+## Programs found
+
+After the findings, a short list shows each program the scan read, with its result (worked out the same way as the exit code), the number of results per verdict, and its files. A program that was read but has nothing rated says `NOTHING RATED`, never PASS:
+
+```text
+Programs:
+  nginx: FAIL (1 FAIL); /etc/nginx/nginx.conf
+  OpenSSH server: NOT RATED (5 NOT RATED); /etc/ssh/sshd_config
+  PostgreSQL: NOT RATED (4 NOT RATED, 2 INFO); /etc/postgresql/16/main/postgresql.conf and 1 more file(s)
+Found, not checked (no reader or rule pack for them ran in this scan):
+  Dovecot: /etc/dovecot/dovecot.conf
+```
+
+On a scan of the whole system (or of a disk image with `--root`), **Found, not checked** lists known programs with cryptography settings whose standard file is on disk, but that no reader or rule pack read, for example Dovecot, Apache or Java. They do not change the exit code; the last line counts them, e.g. `Result: PASS (exit code 0); 1 program(s) were found but not checked`. The same lines are in the CBOM as properties of the scanned system (`pqchunter:program_N`, `pqchunter:not_checked_N`). `--brief` shows only the last line.
+
+## Postfix
+
+Postfix is read from `/etc/postfix/main.cf` and the `master.cf` next to it, on a scan of the whole system, of a disk image with `--root`, or when `main.cf` is named on the command line (`pqchunter all /etc/postfix/main.cf`). A named `main.cf` counts as Postfix's only when it holds a setting the pack names or a Postfix `master.cf` is next to it. Folder walks (`all <folder>`) do not read it. The settings are listed in the rule pack `rules/vendors/postfix.toml`.
+
+What is rated: the SMTP server's protocol lists, `smtpd_tls_protocols` (used when TLS is offered but not required) and `smtpd_tls_mandatory_protocols` (used when TLS is required: security level `encrypt` or stronger, or wrapper mode on port 465). Each `smtpd` service in `master.cf` is followed with its own `-o` changes, read the way the daemon reads its options (they stop at the first word that is not an option, so a filter's `argv=... -oi` is not read). smtpd turns TLS on only when a server certificate is set (`smtpd_tls_cert_file`, `smtpd_tls_dcert_file` or `smtpd_tls_eccert_file`), so a line no service uses, or a service without a certificate, gives INFO, not a verdict. A service with an option the daemon refuses, `master_service_disable`, or only `smtpd_tls_chain_files` / `smtpd_tls_cert_file = none` (these depend on the Postfix version or on client certificate settings) is NOT RATED.
+
+Covered: Postfix 2.10 and later. A list is rated only when every Postfix release from 2.10 on gives the same verdict: FAIL when every release reads it as allowing a version older than TLS 1.2 (for example `!SSLv2, !SSLv3`), INTERIM for TLS 1.2 and newer (for example `!SSLv2, !SSLv3, !TLSv1, !TLSv1.1`), PASS for TLS 1.3 only. Otherwise it is NOT RATED, because releases read the same list differently and a file scan cannot see the version. For example `>=TLSv1.2` means TLS 1.2 and newer from Postfix 3.6, but Postfix 3.5 (RHEL 8 and 9) refuses it and turns TLS off. The reason line says how each release range reads the list. A setting that is not set uses Postfix's built-in default, which allows TLS 1.0 in every release from 2.10 on, so it is FAIL.
+
+The version facts (protocol names per release, built-in defaults, certificate settings) are in `crates/pqchunter-rulepack/rules/vendors/postfix.toml`, each with its source.
+
+Shown but not rated: cipher grades and lists, key exchange groups, the mail client's lists (`smtp_tls_*`, `lmtp_tls_*`, which can change per destination) and the TLS proxy used by postscreen.
+
+## Secrets
+
+PQCHunter may read files that contain passwords or tokens. Values of settings with a known secret name (`password`, `token`, `secret`, `passphrase`, ...) become `[REDACTED]`, inline secrets are masked (`password=[REDACTED]`, `https://user:[REDACTED]@host`), and PEM private keys are removed. File paths are kept.
+
+Collectors record only a short list of cryptography settings per product, so other lines (passwords, PINs, connection strings) never reach a report. Text read from files is shown with control characters escaped.
+
+## Check a report
+
+```sh
+python3 -m pip install jsonschema
+scripts/validate-cbom.py host.cdx.json
+```
+
+This checks the official CycloneDX 1.6 schema, unique `bom-ref` values, dependency links and message labels.

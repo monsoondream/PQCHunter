@@ -1,0 +1,843 @@
+use chrono::Utc;
+use pqchunter_cdx::write_cyclonedx_1_6;
+use pqchunter_core::{Collector, CollectorOutput, ScanContext, Verdict};
+use std::env;
+use std::fs;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+use uuid::Uuid;
+
+mod programs;
+mod route;
+
+#[cfg(feature = "binaries")]
+use pqchunter_binscan::BinaryCollector;
+#[cfg(feature = "certs")]
+use pqchunter_certs::CertsCollector;
+#[cfg(feature = "configs")]
+use pqchunter_configs::ConfigsCollector;
+#[cfg(feature = "docker")]
+use pqchunter_docker::DockerCollector;
+#[cfg(feature = "k8s")]
+use pqchunter_k8s::KubernetesCollector;
+#[cfg(feature = "nginx")]
+use pqchunter_nginx::NginxCollector;
+#[cfg(feature = "postgres")]
+use pqchunter_postgres::PostgresCollector;
+#[cfg(feature = "rulepack")]
+use pqchunter_rulepack::RulePackEvaluator;
+
+/// Exit codes.
+/// 0: everything rated is PASS (or nothing was rated).
+const EXIT_PASS: i32 = 0;
+/// 1: at least one FAIL finding (approved in neither CNSA 2.0 nor CNSA 1.0).
+const EXIT_FAIL: i32 = 1;
+/// 2: the scan could not run or the report could not be written (usage, rule pack or output error).
+const EXIT_ERROR: i32 = 2;
+/// 3: no failures; the worst finding is INTERIM (CNSA 1.0, the advisory's approved fallback).
+const EXIT_INTERIM: i32 = 3;
+/// 4: no failures, but a cryptography setting was found that cannot be rated exactly.
+const EXIT_NOT_RATED: i32 = 4;
+
+/// Exit code from the rated verdicts and NOT RATED items. Order: 2 > 1 > 4 > 3 > 0.
+/// INFO items and unreadable files never change it.
+fn exit_code(outputs: &[CollectorOutput]) -> (i32, Option<Verdict>) {
+    let worst = outputs.iter().filter_map(CollectorOutput::worst_rated_verdict).min();
+    let not_rated = outputs.iter().any(CollectorOutput::has_not_rated);
+    let code = match worst {
+        Some(Verdict::Fail) => EXIT_FAIL,
+        _ if not_rated => EXIT_NOT_RATED,
+        Some(Verdict::Interim) => EXIT_INTERIM,
+        _ => EXIT_PASS,
+    };
+    (code, worst)
+}
+
+/// True when an output holds any item (a finding, a setting, a certificate or a file reference).
+fn has_items(o: &CollectorOutput) -> bool {
+    o.files_read > 0
+        || !(o.crypto_findings.is_empty()
+        && o.config_observations.is_empty()
+        && o.certificates.is_empty()
+        && o.referenced_artifacts.is_empty())
+}
+
+/// In `all`, every collector gets every named path, and most of them cannot read it.
+/// If some collector read the path, the others' errors about that same path are noise and are
+/// dropped. If none read it, one error lists every reason, so the path is still "not scanned".
+fn keep_relevant_errors(path: &str, mut outs: Vec<CollectorOutput>) -> Vec<CollectorOutput> {
+    let canonical = fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).ok();
+    let is_this_path = |e: &pqchunter_core::ScanError| {
+        e.path == path || canonical.as_deref() == Some(e.path.as_str())
+    };
+    let read_by_someone = outs.iter().any(has_items);
+    let mut reasons: Vec<String> = Vec::new();
+    for out in &mut outs {
+        out.errors.retain(|e| {
+            if !is_this_path(e) {
+                return true;
+            }
+            if !read_by_someone {
+                reasons.push(format!("{}: {}", out.collector_id, e.message));
+            }
+            false
+        });
+    }
+    if !read_by_someone && !reasons.is_empty() {
+        outs.push(CollectorOutput {
+            collector_id: String::from("pqchunter-cli"),
+            errors: vec![pqchunter_core::ScanError {
+                path: String::from(path),
+                message: format!("no scanner could read it ({})", reasons.join("; ")),
+            }],
+            ..Default::default()
+        });
+    }
+    outs
+}
+
+/// Streams the CBOM to the output file or stdout through one buffer, without building it in memory first.
+fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], system: &[(String, String)]) -> Result<(), String> {
+    let serial = format!("urn:uuid:{}", Uuid::new_v4());
+    let ts = Utc::now().to_rfc3339();
+    let write = |w: &mut dyn Write| -> io::Result<()> {
+        let mut w = BufWriter::with_capacity(64 * 1024, w);
+        write_cyclonedx_1_6(&mut w, target, outputs, &serial, &ts, env!("CARGO_PKG_VERSION"), system).map_err(io::Error::from)?;
+        w.write_all(b"\n")?;
+        w.flush()
+    };
+    match file {
+        Some(path) => fs::File::create(path)
+            .and_then(|mut f| write(&mut f))
+            .map_err(|e| format!("Failed to write output file {}: {e}", path.display())),
+        None => write(&mut io::stdout().lock()).map_err(|e| format!("Failed to write the CycloneDX report: {e}")),
+    }
+}
+
+/// True when nothing could be read: no target was found, or every target failed to open.
+/// An empty scan must never look like a pass.
+fn nothing_scanned(outputs: &[CollectorOutput]) -> bool {
+    outputs.iter().all(|o| {
+        !o.errors.is_empty()
+            && o.files_read == 0
+            && o.crypto_findings.is_empty()
+            && o.config_observations.is_empty()
+            && o.certificates.is_empty()
+            && o.referenced_artifacts.is_empty()
+    })
+}
+
+/// One plain summary line on stderr, so a pass with skipped files or unchecked programs is never silent.
+fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>, unchecked: usize) {
+    let unreadable: usize = outputs.iter().map(|o| o.errors.len()).sum();
+    // Nothing was rated (INFO items are not rated), so never print PASS.
+    let label = match (code, worst) {
+        (EXIT_NOT_RATED, Some(v)) => format!("NOT RATED (some cryptography settings could not be rated; worst rated finding: {})", v.label()),
+        (EXIT_NOT_RATED, None) => String::from("NOT RATED (cryptography settings were found but could not be rated)"),
+        (_, Some(v)) => String::from(v.label()),
+        (_, None) => String::from("NOTHING RATED (no rated findings)"),
+    };
+    let mut notes = Vec::new();
+    if unreadable > 0 {
+        notes.push(format!("{unreadable} path(s) were not scanned, see pqchunter:error_* in the report"));
+    }
+    if unchecked > 0 {
+        notes.push(format!("{unchecked} program(s) were found but not checked, see the program list (pqchunter:not_checked_* in the report)"));
+    }
+    if notes.is_empty() {
+        eprintln!("Result: {label} (exit code {code})");
+    } else {
+        eprintln!("Result: {label} (exit code {code}); {}", notes.join("; "));
+    }
+}
+
+/// Says why each path was not scanned (the first few), so an empty scan explains itself.
+fn print_unscanned(outputs: &[CollectorOutput]) {
+    const MAX_SHOWN: usize = 10;
+    for error in outputs.iter().flat_map(|o| &o.errors).take(MAX_SHOWN) {
+        eprintln!("Not scanned: {} ({})", report::clean(&error.path), report::clean(&error.message));
+    }
+}
+
+/// The program's name, version and what it does: the first line of the help text and the whole
+/// answer to `--version`.
+const BANNER: &str = concat!(
+    "PQCHunter ",
+    env!("CARGO_PKG_VERSION"),
+    " — Post-Quantum Cryptographic Discovery, CBOM & CNSA 2.0 Auditor"
+);
+
+fn print_usage() {
+    eprintln!(
+        "{BANNER}\n\nUsage:\n  pqchunter-cli [-h|--help] [-V|--version] [--target <name>] [--relaxed-policy] [--brief] [--ca-path <file|dir>]... [--no-system-ca] [--no-live-openssl] [--root <folder>] [--jobs <n>] [--one-file-system] [--output <file.cdx.json>] <subcommand> [args...]\n\nSubcommands:\n  all [--rules-dir <dir>] [--path <path>]... [--max-depth <n>]   (without --rules-dir: the built-in rule packs)\n  openssl-live                                      (requires feature `live-openssl`)\n  rulepack [--rules-dir <dir>] [config-file]...    (requires feature `rulepack`)\n  binary <path-to-binary>...                        (requires feature `binaries`)\n  certs [--max-depth <n>] [cert-path]...            (requires feature `certs`)\n  docker [path]...                                  (requires feature `docker`)\n  k8s [path]...                                     (requires feature `k8s`)\n  nginx [path]...                                   (requires feature `nginx`)\n  postgres [path]...                                (requires feature `postgres`)\n  configs [path]...                                 (requires feature `configs`)"
+    );
+}
+
+fn run_collector_target<C: Collector>(
+    col: &C,
+    ctx: &ScanContext,
+    explicit: &[String],
+) -> Vec<CollectorOutput> {
+    let targets: Vec<String> = if explicit.is_empty() {
+        col.discover(ctx)
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    } else {
+        explicit.to_vec()
+    };
+    targets
+        .into_iter()
+        .map(|t| collect_existing(col, ctx, &t))
+        .collect()
+}
+
+/// Runs the collector on `target`, or records a "not found" error so that a wrong path
+/// can never produce an empty report that looks like a pass.
+fn collect_existing<C: Collector>(col: &C, ctx: &ScanContext, target: &str) -> CollectorOutput {
+    if std::path::Path::new(target).exists() {
+        return col.collect_from_path(ctx, target);
+    }
+    CollectorOutput {
+        collector_id: String::from(col.id()),
+        errors: vec![pqchunter_core::ScanError {
+            path: String::from(target),
+            message: String::from("not found"),
+        }],
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "rulepack")]
+type RulePacks = RulePackEvaluator;
+#[cfg(not(feature = "rulepack"))]
+type RulePacks = ();
+
+/// Loads the rule packs: the folder given with `--rules-dir`, or else the built-in packs. A
+/// folder that is missing or cannot be read is a scan error, never silent.
+fn load_rule_packs(dir: Option<&std::path::Path>, outputs: &mut Vec<CollectorOutput>) -> Option<RulePacks> {
+    #[cfg(feature = "rulepack")]
+    match dir.map(RulePackEvaluator::from_directory) {
+        None => Some(RulePackEvaluator::built_in()),
+        Some(Ok(ev)) => Some(ev),
+        Some(Err(message)) => {
+            let path = dir.map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            outputs.push(CollectorOutput {
+                collector_id: String::from("pqchunter-rulepack"),
+                errors: vec![pqchunter_core::ScanError { path, message }],
+                ..Default::default()
+            });
+            None
+        }
+    }
+    #[cfg(not(feature = "rulepack"))]
+    {
+        let _ = (dir, outputs);
+        None
+    }
+}
+
+/// Rule packs that know a program's standard file places (v2): read them on the scanned system
+/// or inside the disk image.
+fn standard_program_files(ctx: &ScanContext, packs: Option<&RulePacks>) -> Vec<CollectorOutput> {
+    #[cfg(feature = "rulepack")]
+    return packs.map(|ev| ev.scan_standard_files(ctx)).unwrap_or_default();
+    #[cfg(not(feature = "rulepack"))]
+    {
+        let _ = (ctx, packs);
+        Vec::new()
+    }
+}
+
+/// Runs every compiled-in collector on `explicit` paths, or on what each one discovers.
+fn run_every_collector(ctx: &ScanContext, packs: Option<&RulePacks>, explicit: &[String]) -> Vec<CollectorOutput> {
+    let mut outputs = Vec::new();
+    #[cfg(feature = "rulepack")]
+    if let Some(ev) = packs {
+        let targets: Vec<PathBuf> = if explicit.is_empty() {
+            ev.discover_candidates(ctx)
+        } else {
+            explicit.iter().map(PathBuf::from).collect()
+        };
+        outputs.extend(targets.iter().map(|t| ev.evaluate_config_file(ctx, t)));
+    }
+    #[cfg(not(feature = "rulepack"))]
+    let _ = packs;
+    #[cfg(feature = "binaries")]
+    outputs.extend(run_collector_target(&BinaryCollector, ctx, explicit));
+    #[cfg(feature = "certs")]
+    outputs.extend(run_collector_target(&CertsCollector, ctx, explicit));
+    #[cfg(feature = "docker")]
+    outputs.extend(run_collector_target(&DockerCollector, ctx, explicit));
+    #[cfg(feature = "k8s")]
+    outputs.extend(run_collector_target(&KubernetesCollector, ctx, explicit));
+    #[cfg(feature = "nginx")]
+    outputs.extend(run_collector_target(&NginxCollector, ctx, explicit));
+    #[cfg(feature = "postgres")]
+    outputs.extend(run_collector_target(&PostgresCollector, ctx, explicit));
+    #[cfg(feature = "configs")]
+    outputs.extend(run_collector_target(&ConfigsCollector, ctx, explicit));
+    outputs
+}
+
+/// A named file that no configuration reader accepts: a program file (binary scanner) or a file a
+/// rule pack reads; otherwise one clear "not scanned" line.
+fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str) -> Vec<CollectorOutput> {
+    #[cfg_attr(not(any(feature = "rulepack", feature = "binaries")), allow(unused_mut))]
+    let mut outs: Vec<CollectorOutput> = Vec::new();
+    #[cfg(feature = "rulepack")]
+    if let Some(ev) = packs {
+        outs.push(ev.evaluate_config_file(ctx, Path::new(path)));
+        outs.extend(ev.named_file(Path::new(path)));
+    }
+    #[cfg(not(feature = "rulepack"))]
+    let _ = packs;
+    #[cfg(feature = "binaries")]
+    outs.push(BinaryCollector.collect_from_path(ctx, path));
+    #[cfg(not(feature = "binaries"))]
+    let _ = ctx;
+    if outs.iter().any(has_items) {
+        return keep_relevant_errors(path, outs);
+    }
+    let why = if Path::new(path).exists() {
+        "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
+         MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned"
+    } else {
+        "no such file or folder"
+    };
+    vec![CollectorOutput {
+        collector_id: String::from("pqchunter-cli"),
+        errors: vec![pqchunter_core::ScanError { path: String::from(path), message: String::from(why) }],
+        ..Default::default()
+    }]
+}
+
+fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOutput> {
+    if outputs.is_empty() {
+        return Vec::new();
+    }
+    let mut merged = CollectorOutput {
+        collector_id: String::from("pqchunter-combined"),
+        ..Default::default()
+    };
+    for out in outputs.drain(..) {
+        merged.crypto_findings.extend(out.crypto_findings);
+        merged.config_observations.extend(out.config_observations);
+        merged.certificates.extend(out.certificates);
+        merged.referenced_artifacts.extend(out.referenced_artifacts);
+        merged.errors.extend(out.errors);
+        merged.files_read += out.files_read;
+    }
+    // Two collectors can read the same file (e.g. certs and k8s on a pki folder): list it once.
+    // Collectors may name one file by a relative or an absolute path: compare the real path.
+    let mut real: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut canonical = |p: &str| -> String {
+        real.entry(p.to_string())
+            .or_insert_with(|| fs::canonicalize(p).map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned()))
+            .clone()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    merged.certificates.retain(|c| seen.insert((canonical(&c.source_file), c.serial_hex.clone(), c.issuer.clone())));
+    let mut seen = std::collections::BTreeSet::new();
+    merged.referenced_artifacts.retain(|a| seen.insert((a.path.clone(), a.role.clone())));
+    let mut seen = std::collections::BTreeSet::new();
+    merged
+        .config_observations
+        .retain(|o| seen.insert((canonical(&o.source_file), o.line, o.directive.clone(), o.value.clone(), o.risk.verdict.label())));
+    vec![merged]
+}
+
+mod report;
+
+/// The value of `--jobs`: 1 to 256 threads for listing folders and reading files.
+fn parse_jobs(value: &str) -> usize {
+    match value.parse::<usize>() {
+        Ok(n) if (1..=256).contains(&n) => n,
+        _ => {
+            eprintln!("Error: --jobs needs a whole number from 1 to 256, not '{value}'.");
+            process::exit(EXIT_ERROR);
+        }
+    }
+}
+
+/// The value of `--max-depth`; anything but a whole number is a usage error.
+fn parse_depth(value: &str) -> usize {
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("Error: --max-depth needs a whole number, not '{value}'.");
+        process::exit(EXIT_ERROR);
+    })
+}
+
+/// The live OpenSSL check, ready to run once when first asked for; `None` when this build lacks it.
+fn live_source() -> Option<std::sync::Arc<pqchunter_core::live::LiveSource>> {
+    #[cfg(feature = "live-openssl")]
+    match env::current_exe() {
+        Ok(exe) => Some(std::sync::Arc::new(pqchunter_core::live::LiveSource::new(move || pqchunter_libssl::live_check(&exe)))),
+        Err(e) => {
+            eprintln!("Live OpenSSL check skipped: this program's own path is not known ({e}).");
+            None
+        }
+    }
+    #[cfg(not(feature = "live-openssl"))]
+    None
+}
+
+/// Adds the live check's rows to the report when it ran during this scan.
+/// Adds the live OpenSSL rows when they describe what was scanned: the running system, or a
+/// scanned file that is this system's own OpenSSL configuration. A copy of some other machine's
+/// file only starts the check to find out; this machine's rows are not added to its report.
+fn push_live_rows(ctx: &ScanContext, whole_system: bool, outputs: &mut Vec<CollectorOutput>) {
+    let Some(source) = ctx.live_openssl.as_ref() else { return };
+    if let Some(live) = source.ran().filter(|_| whole_system || source.linked()) {
+        outputs.push(live.rows.clone());
+    }
+}
+
+/// True when the scan is of the running system: no folder named, or the root folder `/`.
+fn scans_running_system(paths: &[String]) -> bool {
+    paths.is_empty() || paths.iter().any(|p| Path::new(p).canonicalize().is_ok_and(|c| c == Path::new("/")))
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    #[cfg(feature = "live-openssl")]
+    if args.first().map(String::as_str) == Some(pqchunter_libssl::PROBE_ARG) {
+        process::exit(pqchunter_libssl::probe_main(args.get(1).map(String::as_str)));
+    }
+    if args.is_empty() {
+        print_usage();
+        process::exit(EXIT_ERROR);
+    }
+
+    let mut ctx = ScanContext::default();
+    let mut output_file: Option<PathBuf> = None;
+    let mut brief = false;
+    let mut live = true;
+    let mut idx = 0usize;
+
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "-h" | "--help" => {
+                print_usage();
+                return;
+            }
+            "-V" | "--version" => {
+                println!("{BANNER}");
+                return;
+            }
+            "--target" if idx + 1 < args.len() => {
+                ctx.target_name = args[idx + 1].clone();
+                idx += 2;
+            }
+            "--brief" => {
+                brief = true;
+                idx += 1;
+            }
+            "--relaxed-policy" => {
+                ctx.strict_policy = false;
+                idx += 1;
+            }
+            "--ca-path" if idx + 1 < args.len() => {
+                let p = PathBuf::from(&args[idx + 1]);
+                if !p.exists() {
+                    eprintln!("Error: --ca-path {} does not exist.", p.display());
+                    process::exit(EXIT_ERROR);
+                }
+                ctx.trust_paths.push(p);
+                idx += 2;
+            }
+            "--no-system-ca" => {
+                ctx.system_trust = false;
+                idx += 1;
+            }
+            "--no-live-openssl" => {
+                live = false;
+                idx += 1;
+            }
+            "--root" if idx + 1 < args.len() => {
+                // The real path, without links, so every path found inside it can be matched
+                // against it and none is read from outside it.
+                let p = PathBuf::from(&args[idx + 1]);
+                let Some(p) = std::fs::canonicalize(&p).ok().filter(|c| c.is_dir()) else {
+                    eprintln!("Error: --root {} is not a folder.", p.display());
+                    process::exit(EXIT_ERROR);
+                };
+                ctx.root = Some(p);
+                idx += 2;
+            }
+            "--one-file-system" => {
+                ctx.one_file_system = true;
+                idx += 1;
+            }
+            "--jobs" if idx + 1 < args.len() => {
+                ctx.jobs = parse_jobs(&args[idx + 1]);
+                idx += 2;
+            }
+            "--output" if idx + 1 < args.len() => {
+                output_file = Some(PathBuf::from(&args[idx + 1]));
+                idx += 2;
+            }
+            flag if flag.starts_with("--") => {
+                eprintln!("Unknown global flag: {flag}");
+                print_usage();
+                process::exit(EXIT_ERROR);
+            }
+            _ => break,
+        }
+    }
+
+    if idx >= args.len() {
+        print_usage();
+        process::exit(EXIT_ERROR);
+    }
+
+    // An image's files are not this system's: the installed library says nothing about them.
+    if live && ctx.root.is_none() {
+        ctx.live_openssl = live_source();
+    }
+    let subcmd = args[idx].as_str();
+    let rest = &args[idx + 1..];
+    // Certificate files named together are one pool: an issuer in one file rates a certificate in another.
+    #[cfg(feature = "certs")]
+    ctx.trust_paths.extend(rest.iter().map(PathBuf::from).filter(|p| p.is_file() && pqchunter_certs::trust::is_cert_file_name(p)));
+    let mut outputs: Vec<CollectorOutput> = Vec::new();
+    // `all` merges its outputs into one, so it takes the per-program summary before that.
+    let mut found: Option<Vec<programs::Program>> = None;
+    let mut unchecked: Vec<(&str, String)> = Vec::new();
+
+    match subcmd {
+        "all" => {
+            let mut rules_dir: Option<PathBuf> = None;
+            let mut paths: Vec<String> = Vec::new();
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--rules-dir" if i + 1 < rest.len() => {
+                        rules_dir = Some(PathBuf::from(&rest[i + 1]));
+                        i += 2;
+                    }
+                    "--path" if i + 1 < rest.len() => {
+                        paths.push(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--max-depth" if i + 1 < rest.len() => {
+                        ctx.max_depth = parse_depth(&rest[i + 1]);
+                        i += 2;
+                    }
+                    other => {
+                        paths.push(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+
+            if paths.is_empty() {
+                paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
+            }
+            let packs = load_rule_packs(rules_dir.as_deref(), &mut outputs);
+            let whole_system = ctx.root.is_none() && scans_running_system(&paths);
+            if whole_system {
+                // Otherwise it runs when a scanned OpenSSL configuration file first asks for it.
+                if let Some(source) = &ctx.live_openssl {
+                    source.get();
+                }
+            }
+            if paths.is_empty() {
+                outputs.extend(run_every_collector(&ctx, packs.as_ref(), &[]));
+            } else {
+                let readers = route::Readers::compiled();
+                let mut files: Vec<(PathBuf, route::Ident)> = Vec::new();
+                for path in &paths {
+                    let p = Path::new(path);
+                    if p.is_dir() {
+                        outputs.extend(route::walk_folder(&ctx, &readers, p));
+                    } else if let Some(ident) = readers.file(p) {
+                        files.push((p.to_path_buf(), ident));
+                    } else {
+                        outputs.extend(unidentified_file(&ctx, packs.as_ref(), path));
+                    }
+                }
+                outputs.extend(route::scan_files(&ctx, &readers, files));
+            }
+            if whole_system || ctx.root.is_some() {
+                // A standard file already read because it was named is not read twice.
+                let real = |p: &PathBuf| std::fs::canonicalize(p).ok();
+                let done: std::collections::BTreeSet<PathBuf> = outputs.iter().flat_map(|o| &o.read_files).filter_map(real).collect();
+                let fresh = |o: &CollectorOutput| !o.read_files.first().and_then(real).is_some_and(|p| done.contains(&p));
+                outputs.extend(standard_program_files(&ctx, packs.as_ref()).into_iter().filter(fresh));
+            }
+            push_live_rows(&ctx, whole_system, &mut outputs);
+            let list = programs::summarize(&outputs);
+            // Standard file places say something only about a whole system or a disk image.
+            if whole_system || ctx.root.is_some() {
+                unchecked = programs::not_checked(ctx.root.as_deref(), &list);
+            }
+            found = Some(list);
+            outputs = merge_collector_outputs(outputs);
+        }
+        "openssl-live" => {
+            // It checks this system's own library only, so a path or option would be silently
+            // ignored and the user would think those files were checked.
+            if let Some(arg) = rest.first() {
+                eprintln!(
+                    "Error: `openssl-live` takes no path or option (got `{arg}`): it checks only this system's own OpenSSL library and configuration. To scan OpenSSL configuration files in a folder, use `all --path <folder>`."
+                );
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(not(feature = "live-openssl"))]
+            {
+                eprintln!("Error: `openssl-live` requires feature `live-openssl`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "live-openssl")]
+            {
+                let Some(source) = ctx.live_openssl.clone().or_else(live_source) else { process::exit(EXIT_ERROR) };
+                outputs.push(source.get().rows.clone());
+            }
+        }
+        "rulepack" => {
+            #[cfg(not(feature = "rulepack"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `rulepack` requires feature `rulepack`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "rulepack")]
+            {
+                let mut rules_dir: Option<PathBuf> = None;
+                let mut files: Vec<PathBuf> = Vec::new();
+                let mut i = 0;
+                while i < rest.len() {
+                    if rest[i] == "--rules-dir" && i + 1 < rest.len() {
+                        rules_dir = Some(PathBuf::from(&rest[i + 1]));
+                        i += 2;
+                    } else {
+                        files.push(PathBuf::from(&rest[i]));
+                        i += 1;
+                    }
+                }
+                let ev = rules_dir.as_deref().map_or_else(|| Ok(RulePackEvaluator::built_in()), RulePackEvaluator::from_directory).unwrap_or_else(|e| {
+                    eprintln!("Rulepack error: {e}");
+                    process::exit(EXIT_ERROR);
+                });
+                if files.is_empty() {
+                    outputs.extend(ev.scan_standard_files(&ctx));
+                }
+                let targets = if files.is_empty() {
+                    ev.discover_candidates(&ctx)
+                } else {
+                    files
+                };
+                for t in targets {
+                    outputs.push(ev.evaluate_config_file(&ctx, &t));
+                    outputs.extend(ev.named_file(&t));
+                }
+            }
+        }
+        "binary" => {
+            #[cfg(not(feature = "binaries"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `binary` requires feature `binaries`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "binaries")]
+            outputs.extend(rest.iter().map(|path| BinaryCollector.scan_named_file(path)));
+        }
+        "certs" => {
+            #[cfg(not(feature = "certs"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `certs` requires feature `certs`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "certs")]
+            {
+                let mut paths: Vec<String> = Vec::new();
+                let mut i = 0;
+                while i < rest.len() {
+                    if rest[i] == "--max-depth" && i + 1 < rest.len() {
+                        ctx.max_depth = parse_depth(&rest[i + 1]);
+                        i += 2;
+                    } else {
+                        paths.push(rest[i].clone());
+                        i += 1;
+                    }
+                }
+                outputs.extend(run_collector_target(&CertsCollector, &ctx, &paths));
+            }
+        }
+        "docker" => {
+            #[cfg(not(feature = "docker"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `docker` requires feature `docker`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "docker")]
+            outputs.extend(run_collector_target(&DockerCollector, &ctx, rest));
+        }
+        "k8s" => {
+            #[cfg(not(feature = "k8s"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `k8s` requires feature `k8s`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "k8s")]
+            outputs.extend(run_collector_target(&KubernetesCollector, &ctx, rest));
+        }
+        "nginx" => {
+            #[cfg(not(feature = "nginx"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `nginx` requires feature `nginx`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "nginx")]
+            outputs.extend(run_collector_target(&NginxCollector, &ctx, rest));
+        }
+        "postgres" => {
+            #[cfg(not(feature = "postgres"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `postgres` requires feature `postgres`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "postgres")]
+            outputs.extend(run_collector_target(&PostgresCollector, &ctx, rest));
+        }
+        "configs" => {
+            #[cfg(not(feature = "configs"))]
+            {
+                let _ = rest;
+                eprintln!("Error: `configs` requires feature `configs`.");
+                process::exit(EXIT_ERROR);
+            }
+            #[cfg(feature = "configs")]
+            outputs.extend(run_collector_target(&ConfigsCollector, &ctx, rest));
+        }
+        _ => {
+            eprintln!("Unknown subcommand: {subcmd}");
+            print_usage();
+            process::exit(EXIT_ERROR);
+        }
+    }
+
+    // `all` and `openssl-live` add the live rows themselves.
+    if !matches!(subcmd, "all" | "openssl-live") {
+        push_live_rows(&ctx, false, &mut outputs);
+    }
+    // With a disk image, whether a named file exists is answered inside the image only, never
+    // from this machine's files.
+    if let Some(root) = ctx.root.as_deref() {
+        for a in outputs.iter_mut().flat_map(|o| o.referenced_artifacts.iter_mut()) {
+            a.exists_on_disk = pqchunter_core::walk::exists_in(Some(root), Path::new(&a.path));
+        }
+    }
+    let found = found.unwrap_or_else(|| programs::summarize(&outputs));
+    let system = programs::properties(&found, &unchecked);
+    if let Err(err) = write_report(output_file.as_deref(), &ctx.target_name, &outputs, &system) {
+        eprintln!("{}", report::clean(&err));
+        process::exit(EXIT_ERROR);
+    }
+    if let Some(path) = &output_file {
+        eprintln!("[OK] Wrote CycloneDX 1.6 CBOM to {}", path.display());
+    }
+
+    if nothing_scanned(&outputs) {
+        print_unscanned(&outputs);
+        eprintln!("Result: nothing was scanned; exit code {EXIT_ERROR}");
+        process::exit(EXIT_ERROR);
+    }
+    let (code, worst) = exit_code(&outputs);
+    if !brief {
+        // One write of the whole text; a failed write to stderr is not worth failing the scan for.
+        let mut text = report::render(&outputs);
+        text.push_str(&programs::render(&found, &unchecked));
+        let _ = io::stderr().lock().write_all(text.as_bytes());
+    }
+    print_summary(&outputs, code, worst, unchecked.len());
+    process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pqchunter_core::{ConfigObservation, RiskAssessment};
+
+    #[test]
+    fn merging_nothing_gives_nothing() {
+        assert!(merge_collector_outputs(Vec::new()).is_empty());
+    }
+
+    fn output_with(verdicts: &[Verdict]) -> CollectorOutput {
+        let mut out = CollectorOutput::default();
+        for &verdict in verdicts {
+            let risk = RiskAssessment { verdict, ..RiskAssessment::info("x") };
+            out.config_observations.push(ConfigObservation {
+                source_file: String::from("f"),
+                line: None,
+                directive: String::from("d"),
+                value: String::from("v"),
+                risk,
+            });
+        }
+        out
+    }
+
+    fn code(verdicts: &[Verdict]) -> i32 {
+        exit_code(&[output_with(verdicts)]).0
+    }
+
+    #[test]
+    fn exit_codes_follow_worst_rated_verdict() {
+        assert_eq!(code(&[]), EXIT_PASS);
+        assert_eq!(code(&[Verdict::Pass]), EXIT_PASS);
+        assert_eq!(code(&[Verdict::Info, Verdict::Info]), EXIT_PASS);
+        assert_eq!(code(&[Verdict::Pass, Verdict::Interim]), EXIT_INTERIM);
+        assert_eq!(code(&[Verdict::Interim, Verdict::Fail]), EXIT_FAIL);
+        assert_eq!(code(&[Verdict::Info, Verdict::Fail, Verdict::Pass]), EXIT_FAIL);
+    }
+
+    #[test]
+    fn not_rated_settings_never_exit_zero() {
+        assert_eq!(code(&[Verdict::NotRated]), EXIT_NOT_RATED);
+        assert_eq!(code(&[Verdict::Pass, Verdict::NotRated]), EXIT_NOT_RATED);
+        assert_eq!(code(&[Verdict::Interim, Verdict::NotRated]), EXIT_NOT_RATED);
+        assert_eq!(code(&[Verdict::Fail, Verdict::NotRated]), EXIT_FAIL);
+        assert_eq!(code(&[Verdict::Fail, Verdict::NotRated]), EXIT_FAIL);
+    }
+
+    #[test]
+    fn errors_about_a_path_another_scanner_read_are_dropped() {
+        let err = |id: &str| CollectorOutput {
+            collector_id: id.into(),
+            errors: vec![pqchunter_core::ScanError { path: "f.conf".into(), message: "bad".into() }],
+            ..Default::default()
+        };
+        let kept = keep_relevant_errors("f.conf", vec![err("a"), output_with(&[Verdict::Pass])]);
+        assert_eq!(kept.iter().map(|o| o.errors.len()).sum::<usize>(), 0);
+        let none = keep_relevant_errors("f.conf", vec![err("a"), err("b")]);
+        let all: Vec<_> = none.iter().flat_map(|o| &o.errors).collect();
+        assert_eq!(all.len(), 1);
+        assert!(all[0].message.contains("a: bad; b: bad"));
+    }
+
+    #[test]
+    fn empty_or_unreadable_scan_is_an_error() {
+        assert!(nothing_scanned(&[]));
+        let mut unreadable = CollectorOutput::default();
+        unreadable.errors.push(pqchunter_core::ScanError { path: "p".into(), message: "denied".into() });
+        assert!(nothing_scanned(&[unreadable.clone()]));
+        assert!(!nothing_scanned(&[unreadable, output_with(&[Verdict::Info])]));
+        assert!(!nothing_scanned(&[CollectorOutput::default()]));
+    }
+
+    #[test]
+    fn worst_verdict_spans_all_outputs() {
+        let outs = [output_with(&[Verdict::Pass]), output_with(&[Verdict::Fail])];
+        assert_eq!(exit_code(&outs).0, EXIT_FAIL);
+    }
+}

@@ -1,0 +1,53 @@
+[package]
+name = "pqchunter-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "PQCHunter — Post-Quantum Cryptographic Discovery, CBOM & CNSA 2.0 Auditor"
+readme = "../../README.md"
+keywords = ["pqc", "cbom", "cyclonedx", "post-quantum", "security"]
+categories = ["command-line-utilities", "cryptography"]
+
+[features]
+default = ["full"]
+# Build tiers (use with --no-default-features):
+#   micro: smallest agent, binary scanning only      (profile: release-micro)
+#   slim : static host/firmware agent                (profile: release)
+#   full : every collector and rule pack             (profile: release)
+micro = ["binaries"]
+slim = ["binaries", "certs", "configs", "rulepack"]
+full = ["rulepack", "binaries", "certs", "docker", "k8s", "nginx", "postgres", "configs", "live-openssl"]
+rulepack = ["dep:pqchunter-rulepack"]
+binaries = ["dep:pqchunter-binscan"]
+certs = ["dep:pqchunter-certs"]
+docker = ["dep:pqchunter-docker"]
+k8s = ["dep:pqchunter-k8s"]
+nginx = ["dep:pqchunter-nginx"]
+postgres = ["dep:pqchunter-postgres"]
+configs = ["dep:pqchunter-configs"]
+# Asks the system's own libssl what programs get by default (needs a build that can load libraries).
+live-openssl = ["dep:pqchunter-libssl"]
+
+[dependencies]
+chrono = { workspace = true }
+pqchunter-cdx = { workspace = true }
+pqchunter-core = { workspace = true }
+pqchunter-rulepack = { workspace = true, optional = true }
+pqchunter-binscan = { workspace = true, optional = true }
+pqchunter-certs = { workspace = true, optional = true }
+pqchunter-docker = { workspace = true, optional = true }
+pqchunter-k8s = { workspace = true, optional = true }
+pqchunter-nginx = { workspace = true, optional = true }
+pqchunter-postgres = { workspace = true, optional = true }
+pqchunter-configs = { workspace = true, optional = true }
+pqchunter-libssl = { workspace = true, optional = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Reads the live OpenSSL check's peak memory in a test; already part of the build through other crates.
+libc = { version = "0.2", default-features = false }

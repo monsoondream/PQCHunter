@@ -1,0 +1,13 @@
+[package]
+name = "pqchunter-rulepack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Declarative TOML vendor rule pack evaluator for pqchunter-core"
+
+[dependencies]
+pqchunter-core = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }

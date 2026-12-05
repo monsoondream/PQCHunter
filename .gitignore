@@ -1,0 +1,16 @@
+
+docs/references/
+docs/LLD.md
+
+# Build output
+/target/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Scan reports can contain host names, paths and certificate subjects
+*.cdx.json
+
+# Release archives made by scripts/build-release.sh
+/dist/

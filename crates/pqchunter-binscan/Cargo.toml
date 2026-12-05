@@ -1,0 +1,14 @@
+[package]
+name = "pqchunter-binscan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Binary constant and DER OID scanner producing pqchunter-core findings"
+
+[dependencies]
+aho-corasick = { workspace = true }
+memmap2 = { workspace = true }
+object = { workspace = true }
+pqchunter-core = { workspace = true }

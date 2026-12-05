@@ -1,0 +1,1 @@
+{ "tlsverify": true, "hosts": ["tcp://0.0.0.0:2376"] }

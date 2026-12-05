@@ -1,0 +1,38 @@
+[rulepack]
+id = "vendor.haproxy.tls"
+vendor = "HAProxy"
+schema_version = 1
+capabilities = ["configs", "certificates"]
+
+[discovery]
+max_depth = 3
+paths = [
+  "/etc/haproxy/haproxy.cfg",
+  "/usr/local/etc/haproxy.cfg",
+  "/opt/homebrew/etc/haproxy.cfg"
+]
+
+[artifact_extraction]
+cert_directives = [
+  "ca-file",
+  "crl-file",
+  "crt"
+]
+
+[[checks]]
+id = "haproxy.tls.ciphers"
+directive = "ssl-default-bind-ciphers"
+deny_values = ["RC4", "3DES", "DES", "MD5", "SHA1"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Disallow weak ciphers in HAProxy default bind cipher list."
+
+[[checks]]
+id = "haproxy.tls.curves"
+directive = "curves"
+kind = "key-exchange"
+default_category = "tls-and-key-establishment-hardening"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Configure post-quantum ML-KEM-1024 key exchange groups in HAProxy."

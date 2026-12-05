@@ -1,0 +1,3 @@
+# Keep every file byte-exact on every system (no CRLF on Windows checkouts): the scripts,
+# rule packs and test files must read the same everywhere.
+* -text

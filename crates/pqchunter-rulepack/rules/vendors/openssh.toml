@@ -1,0 +1,42 @@
+[rulepack]
+id = "vendor.openssh"
+vendor = "OpenSSH"
+schema_version = 1
+capabilities = ["configs", "certificates"]
+# sshd_config(5): "for each keyword, the first obtained value will be used".
+line_wins = "first"
+list_dialect = "openssh"
+
+[discovery]
+max_depth = 2
+paths = [
+  "/etc/ssh/sshd_config",
+  "/etc/ssh/ssh_config",
+  "/usr/local/etc/ssh/sshd_config",
+  "C:\\ProgramData\\ssh\\sshd_config"
+]
+
+[artifact_extraction]
+cert_directives = [
+  "HostKey",
+  "TrustedUserCAKeys",
+  "RevokedKeys"
+]
+
+[[checks]]
+id = "openssh.kex.pqc"
+directive = "KexAlgorithms"
+kind = "key-exchange"
+default_category = "tls-and-key-establishment-hardening"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "OpenSSH KexAlgorithms should enable post-quantum key exchange (target ML-KEM-1024 for CNSA 2.0)."
+
+[[checks]]
+id = "openssh.ciphers.weak"
+directive = "Ciphers"
+deny_values = ["3des-cbc", "aes128-cbc", "aes192-cbc", "arcfour", "arcfour128", "arcfour256", "blowfish-cbc", "cast128-cbc"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Remove legacy CBC/3DES/RC4 SSH ciphers."

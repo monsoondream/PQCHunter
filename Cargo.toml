@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+exclude = ["fuzz"]
+members = [
+    "crates/pqchunter-core",
+    "crates/pqchunter-binscan",
+    "crates/pqchunter-certs",
+    "crates/pqchunter-rulepack",
+    "crates/pqchunter-docker",
+    "crates/pqchunter-k8s",
+    "crates/pqchunter-nginx",
+    "crates/pqchunter-postgres",
+    "crates/pqchunter-configs",
+    "crates/pqchunter-libssl",
+    "crates/pqchunter-cdx",
+    "crates/pqchunter-cli",
+    "crates/pqchunter-bench",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.89"
+repository = "https://github.com/monsoondream/PQCHunter"
+
+[workspace.dependencies]
+aho-corasick = "1.1"
+chrono = { version = "0.4", features = ["serde"] }
+memmap2 = "0.9"
+object = { version = "0.36", default-features = false, features = ["read_core", "elf", "macho", "pe"] }
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2.5"
+x509-parser = "0.18"
+
+# The crates of this workspace. Publishing needs a version next to the path; keep it equal to
+# the version in [workspace.package] above.
+pqchunter-core = { path = "crates/pqchunter-core", version = "0.0.1" }
+pqchunter-binscan = { path = "crates/pqchunter-binscan", version = "0.0.1" }
+pqchunter-certs = { path = "crates/pqchunter-certs", version = "0.0.1" }
+pqchunter-rulepack = { path = "crates/pqchunter-rulepack", version = "0.0.1" }
+pqchunter-docker = { path = "crates/pqchunter-docker", version = "0.0.1" }
+pqchunter-k8s = { path = "crates/pqchunter-k8s", version = "0.0.1" }
+pqchunter-nginx = { path = "crates/pqchunter-nginx", version = "0.0.1" }
+pqchunter-postgres = { path = "crates/pqchunter-postgres", version = "0.0.1" }
+pqchunter-configs = { path = "crates/pqchunter-configs", version = "0.0.1" }
+pqchunter-libssl = { path = "crates/pqchunter-libssl", version = "0.0.1" }
+pqchunter-cdx = { path = "crates/pqchunter-cdx", version = "0.0.1" }
+
+# Default release build: tuned for scan speed (used by the `full` and `slim` builds).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Smallest binary (used by the `micro` build): cargo build --profile release-micro
+[profile.release-micro]
+inherits = "release"
+opt-level = "z"

@@ -1,0 +1,100 @@
+# Checks every pull request and every push to main: the same list AGENTS.md asks for
+# before a commit, plus tests on macOS and a build on Windows.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Tests and lints (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal -c clippy && rustup default "$RUST_VERSION"
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Clippy (full build)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (micro build)
+        run: cargo clippy -p pqchunter-cli --no-default-features --features micro --locked -- -D warnings
+      - name: Clippy (slim build)
+        run: cargo clippy -p pqchunter-cli --no-default-features --features slim --locked -- -D warnings
+      # The fuzz tests are a separate folder the workspace runs skip; this only compiles them.
+      - name: Fuzz tests compile
+        run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
+      - name: Fuzz tests clippy
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh
+
+  macos:
+    name: Tests (macOS)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  windows:
+    name: Build (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$env:RUST_VERSION" --profile minimal; rustup default "$env:RUST_VERSION"
+      - name: Build
+        run: cargo build -p pqchunter-cli --locked
+
+  # Builds and packs every release target exactly as release.yml does, so a broken target
+  # shows up on a normal push, not first at release time. Nothing is signed or published.
+  release-build:
+    name: Release build check (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (macOS and Windows; Linux builds bring their own in a container)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: Build and pack (with a smoke scan)
+        shell: bash
+        run: scripts/build-release.sh "${{ matrix.target }}" "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" dist

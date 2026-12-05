@@ -1,0 +1,223 @@
+# Postfix mail server (rule pack v2: facts only).
+#
+# How Postfix reads main.cf and master.cf, and which protocol setting each SMTP server service
+# uses, is the "postfix" layout in the engine. This file holds the facts: the settings, the kind
+# of value each one holds, how each Postfix release reads a protocol list, the built-in defaults
+# and the certificate settings. Checked against Postfix's own manual pages and source code.
+#
+# Covered: Postfix 2.10 and later (the first [[postfix.releases]] entry), built with OpenSSL
+# 1.0.1 or later, the first OpenSSL with TLS 1.1 and 1.2. Older Postfix releases are not covered.
+#
+# Rated: only the SMTP server's protocol lists. Every other setting below is shown, not rated.
+
+[rulepack]
+id = "vendor.postfix.tls"
+vendor = "Postfix"
+schema_version = 2
+layout = "postfix"
+docs = [
+  "https://www.postfix.org/postconf.5.html#smtpd_tls_protocols",
+  "https://www.postfix.org/postconf.5.html#smtpd_tls_mandatory_protocols",
+  "https://www.postfix.org/postconf.5.html#smtpd_tls_security_level",
+  "https://www.postfix.org/master.5.html",
+  "https://www.postfix.org/TLS_README.html",
+]
+
+[discovery]
+main = "/etc/postfix/main.cf"
+
+# Protocol names Postfix knows, oldest first, with their TLS version numbers (tls_misc.c).
+[[postfix.protocols]]
+name = "SSLv2"
+wire = 0x0002
+
+[[postfix.protocols]]
+name = "SSLv3"
+wire = 0x0300
+
+[[postfix.protocols]]
+name = "TLSv1"
+wire = 0x0301
+
+[[postfix.protocols]]
+name = "TLSv1.1"
+wire = 0x0302
+
+[[postfix.protocols]]
+name = "TLSv1.2"
+wire = 0x0303
+
+[[postfix.protocols]]
+name = "TLSv1.3"
+wire = 0x0304
+
+# How each release range reads a protocol list. A name the range does not know makes Postfix
+# refuse the list ("Invalid TLS protocol list") and turn TLS off.
+[[postfix.releases]]
+from = "2.10"
+to = "3.3"
+names = ["SSLv2", "SSLv3", "TLSv1", "TLSv1.1", "TLSv1.2"]
+source = "https://github.com/vdukhovni/postfix/blob/v2.10.0/postfix/src/tls/tls_misc.c"
+
+# TLSv1.3 from 3.4 (postconf(5): "!TLSv1.3" since Postfix 3.4; some 3.0-3.3 patch releases also
+# know it, which only makes those read more lists, never fewer).
+[[postfix.releases]]
+from = "3.4"
+to = "3.5"
+names = ["SSLv2", "SSLv3", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"]
+source = "https://www.postfix.org/postconf.5.html#smtpd_tls_protocols"
+
+# ">=version" and "<=version" from 3.6. Seen in containers: Postfix 3.5 turns TLS off for
+# ">=TLSv1.2", Postfix 3.7 and 3.11 allow TLS 1.2 and newer.
+[[postfix.releases]]
+from = "3.6"
+names = ["SSLv2", "SSLv3", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"]
+bounds = true
+source = "https://www.postfix.org/postconf.5.html#smtpd_tls_protocols"
+
+# Server certificate settings (smtpd.c: without one, "No server certs available. TLS won't be
+# enabled"). One newer than the oldest release covered may be unknown to the Postfix that runs.
+[[postfix.certificates]]
+name = "smtpd_tls_cert_file"
+since = "2.2"
+
+[[postfix.certificates]]
+name = "smtpd_tls_dcert_file"
+since = "2.2"
+
+[[postfix.certificates]]
+name = "smtpd_tls_eccert_file"
+since = "2.6"
+
+[[postfix.certificates]]
+name = "smtpd_tls_chain_files"
+since = "3.4"
+
+# postconf(5): the SMTP server uses this list when TLS is offered but not required.
+[[settings]]
+names = ["smtpd_tls_protocols"]
+value = "postfix-protocols"
+used = "smtpd-opportunistic"
+# Built-in defaults (mail_params.h). postconf -d on 16 Linux distributions (Ubuntu, Debian, Kali,
+# CentOS Stream, Rocky, UBI, Arch; Postfix 3.5 to 3.11) gave exactly these.
+defaults = [
+  { from = "2.10", to = "3.0", value = "", source = "https://github.com/vdukhovni/postfix/blob/v3.0.0/postfix/src/global/mail_params.h" },
+  { from = "3.1", to = "3.5", value = "!SSLv2, !SSLv3", source = "https://github.com/vdukhovni/postfix/blob/v3.1.0/postfix/src/global/mail_params.h" },
+  { from = "3.6", value = ">=TLSv1", source = "https://github.com/vdukhovni/postfix/blob/v3.6.0/postfix/src/global/mail_params.h" },
+]
+
+# postconf(5): the SMTP server uses this list when TLS is required (security level encrypt or
+# stronger, or wrapper mode on port 465).
+[[settings]]
+names = ["smtpd_tls_mandatory_protocols"]
+value = "postfix-protocols"
+used = "smtpd-mandatory"
+defaults = [
+  { from = "2.10", to = "3.0", value = "!SSLv2", source = "https://github.com/vdukhovni/postfix/blob/v3.0.0/postfix/src/global/mail_params.h" },
+  { from = "3.1", to = "3.5", value = "!SSLv2, !SSLv3", source = "https://github.com/vdukhovni/postfix/blob/v3.1.0/postfix/src/global/mail_params.h" },
+  { from = "3.6", value = ">=TLSv1", source = "https://github.com/vdukhovni/postfix/blob/v3.6.0/postfix/src/global/mail_params.h" },
+]
+
+[[settings]]
+names = [
+  "smtpd_tls_ciphers",
+  "smtpd_tls_mandatory_ciphers",
+  "smtpd_tls_exclude_ciphers",
+  "smtpd_tls_mandatory_exclude_ciphers",
+  "tls_high_cipherlist",
+  "tls_medium_cipherlist",
+]
+value = "not-rated"
+why = "a Postfix cipher grade or OpenSSL cipher list: what it allows depends on the OpenSSL version and its own configuration, which a file scan cannot see, so it is not rated."
+
+[[settings]]
+names = ["tls_eecdh_auto_curves", "tls_ffdhe_auto_groups", "smtpd_tls_eecdh_grade"]
+value = "not-rated"
+why = "key exchange groups for Postfix: Postfix drops names the OpenSSL library does not know, and the library is not seen by a file scan, so it is not rated."
+
+[[settings]]
+names = [
+  "smtp_tls_protocols",
+  "smtp_tls_mandatory_protocols",
+  "lmtp_tls_protocols",
+  "lmtp_tls_mandatory_protocols",
+]
+value = "not-rated"
+why = "the Postfix mail client's protocol list: which list is used can change per destination (policy tables), which this pack does not read, so it is not rated."
+
+[[settings]]
+names = ["tlsproxy_tls_protocols", "tlsproxy_tls_mandatory_protocols"]
+value = "not-rated"
+why = "the Postfix TLS proxy (used by postscreen) is not followed by this pack yet, so it is not rated."
+
+# Samples: each must give exactly these rows, in this order (tested on every build).
+
+# Debian's own main.cf: TLS offered, protocol list left to Postfix's built-in default, which
+# allows TLS 1.0 in every release covered.
+[[samples]]
+main = """
+smtpd_tls_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+smtpd_tls_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+smtpd_tls_security_level=may
+smtp_tls_security_level=may
+"""
+master = """
+smtp      inet  n       -       y       -       -       smtpd
+pickup    unix  n       -       y       60      1       pickup
+"""
+expect = ["smtpd_tls_protocols: FAIL"]
+
+# A server certificate is set (smtpd turns TLS on only with one). Port 25 offers TLS with a list
+# every Postfix release reads as TLS 1.0 and newer; port 587 requires TLS with a list only Postfix
+# 3.6 and later read; port 465 requires TLS 1.2 and newer in a form every release covered reads.
+[[samples]]
+main = """
+smtpd_tls_cert_file = /etc/ssl/certs/mail.pem
+smtpd_tls_security_level = may
+smtpd_tls_protocols = !SSLv2, !SSLv3
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_mandatory_ciphers = high
+"""
+master = """
+smtp       inet  n  -  y  -  -  smtpd
+submission inet  n  -  y  -  -  smtpd
+  -o syslog_name=postfix/submission
+  -o smtpd_tls_security_level=encrypt
+smtps      inet  n  -  y  -  -  smtpd
+  -o smtpd_tls_wrappermode=yes
+  -o smtpd_tls_mandatory_protocols=!SSLv2,!SSLv3,!TLSv1,!TLSv1.1
+"""
+expect = [
+  "smtpd_tls_protocols: FAIL",
+  "smtpd_tls_mandatory_protocols: NOT RATED",
+  "smtpd_tls_mandatory_protocols: INTERIM",
+  "smtpd_tls_mandatory_ciphers: NOT RATED",
+]
+
+# Port 465 (wrapper mode) with its own list; the main.cf list for required TLS is then not used
+# by any service, and an earlier line for the same setting is not used either.
+[[samples]]
+main = """
+smtpd_tls_cert_file = /etc/ssl/certs/mail.pem
+smtpd_tls_mandatory_protocols = TLSv1.2
+smtpd_tls_mandatory_protocols = TLSv1.3
+"""
+master = """
+smtps inet n - y - - smtpd -o smtpd_tls_wrappermode=yes -o smtpd_tls_mandatory_protocols=SSLv3,TLSv1
+"""
+expect = [
+  "smtpd_tls_mandatory_protocols: INFO",
+  "smtpd_tls_mandatory_protocols: FAIL",
+  "smtpd_tls_mandatory_protocols: INFO",
+]
+
+# TLS offered but no server certificate: smtpd does not turn TLS on, so the list is not used.
+[[samples]]
+main = "smtpd_tls_security_level = may\nsmtpd_tls_protocols = TLSv1\n"
+master = "smtp inet n - y - - smtpd\n"
+expect = ["smtpd_tls_protocols: INFO"]
+
+# No master.cf: which services use the list is not known.
+[[samples]]
+main = "smtpd_tls_protocols = TLSv1\n"
+expect = ["smtpd_tls_protocols: NOT RATED"]

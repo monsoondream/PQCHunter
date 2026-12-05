@@ -1,0 +1,15 @@
+[package]
+name = "pqchunter-docker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Docker daemon.json, certs.d, and trust path collector implementing pqchunter_core::Collector"
+
+[dependencies]
+pqchunter-core = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+walkdir = { workspace = true }

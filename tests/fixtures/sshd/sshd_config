@@ -1,0 +1,6 @@
+KexAlgorithms ecdh-sha2-nistp384
+Ciphers aes256-gcm@openssh.com,aes256-ctr
+MACs hmac-sha2-512-etm@openssh.com
+HostKeyAlgorithms ecdsa-sha2-nistp384
+PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384
+PasswordAuthentication no

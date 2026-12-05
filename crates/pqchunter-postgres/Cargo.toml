@@ -1,0 +1,11 @@
+[package]
+name = "pqchunter-postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "PostgreSQL configuration and pg_hba.conf collector implementing pqchunter_core::Collector"
+
+[dependencies]
+pqchunter-core = { workspace = true }

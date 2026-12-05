@@ -1,0 +1,43 @@
+[rulepack]
+id = "vendor.mysql.mariadb"
+vendor = "MySQL / MariaDB"
+schema_version = 1
+capabilities = ["configs", "certificates"]
+
+[discovery]
+max_depth = 2
+paths = [
+  "/etc/mysql/my.cnf",
+  "/etc/mysql/mariadb.cnf",
+  "/etc/mysql/mysql.conf.d/mysqld.cnf",
+  "/etc/mysql/mariadb.conf.d/50-server.cnf",
+  "/etc/my.cnf"
+]
+
+[artifact_extraction]
+cert_directives = [
+  "ssl-cert",
+  "ssl_cert",
+  "ssl-ca",
+  "ssl_ca",
+  "ssl-crl",
+  "ssl_crl"
+]
+
+[[checks]]
+id = "mysql.tls_version"
+directive = "tls_version"
+deny_values = ["TLSv1.0", "TLSv1.1"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Disallow TLS 1.0/1.1 in MySQL/MariaDB tls_version."
+
+[[checks]]
+id = "mysql.require_secure_transport"
+directive = "require_secure_transport"
+deny_values = ["OFF", "0"]
+default_category = "tls-and-key-establishment-hardening"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Enforce encrypted database transport (require_secure_transport=ON)."

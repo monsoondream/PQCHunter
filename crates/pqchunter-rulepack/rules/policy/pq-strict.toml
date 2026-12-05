@@ -1,0 +1,55 @@
+# Post-quantum strict policy profile ("pq-strict").
+# Source: CNSA 2.0 table in CNSS Policy 15 (March 2025), as restated in the
+# Dec 2026 post-quantum cybersecurity advisory.
+# Human-readable form of the shared policy table in pqchunter-core; keep in sync.
+
+[policy]
+name = "pq-strict"
+schema_version = 1
+cbom_format = "CycloneDX 1.6"
+source_urls = [
+  "https://www.cnss.gov/CNSS/issuances/Policies.cfm",
+  "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF",
+]
+
+# Approved for any use.
+[approved_algorithms]
+key_establishment = ["ML-KEM-1024"]
+digital_signatures = ["ML-DSA-87"]
+symmetric = ["AES-256"]
+hashes = ["SHA-384", "SHA-512"]
+
+# Approved only for the stated use. Anywhere else: not compliant.
+# If the use cannot be confirmed: not compliant, "needs review".
+[[restricted_algorithms]]
+names = ["LMS", "XMSS"]
+allowed_use = "firmware-and-software-signing"
+note = "All parameters approved; LMS SHA-256/192 recommended. Multi-tree HSS / XMSS^MT: needs review."
+
+[[restricted_algorithms]]
+names = ["SHA3-384", "SHA3-512"]
+allowed_use = "internal-hardware-functions"
+note = "E.g. boot-up integrity checks only."
+
+# Hybrids (classical + ML-KEM-1024, e.g. SecP384r1MLKEM1024) are an interim
+# solution: policy_compliant = false, category "hybrid-pqc-interim".
+[interim]
+hybrid_key_establishment = ["SecP384r1MLKEM1024"]  # any classical + ML-KEM-1024 hybrid
+hybrid_spec_url = "https://datatracker.ietf.org/doc/rfc10024/"
+
+# Never compliant, whatever the NIST security level.
+[not_approved]
+pqc = ["ML-KEM-512", "ML-KEM-768", "ML-DSA-44", "ML-DSA-65", "SLH-DSA", "sntrup761", "Kyber (draft)"]
+other = ["SHA-256", "AES-128", "AES-192", "SHA-3 outside internal hardware functions"]
+
+[oids]
+ml_kem_1024 = "2.16.840.1.101.3.4.4.3"
+ml_dsa_87 = "2.16.840.1.101.3.4.3.19"
+sha_384 = "2.16.840.1.101.3.4.2.2"
+sha_512 = "2.16.840.1.101.3.4.2.3"
+sha3_384 = "2.16.840.1.101.3.4.2.9"
+sha3_512 = "2.16.840.1.101.3.4.2.10"
+hss_lms = "1.2.840.113549.1.9.16.3.17"
+# Classical algorithms share this arc (.1 - .16); never prefix-match it.
+sig_arc_classical = "2.16.840.1.101.3.4.3.1-16"
+slh_dsa_range = "2.16.840.1.101.3.4.3.20-31"

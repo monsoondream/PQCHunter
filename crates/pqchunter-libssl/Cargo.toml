@@ -1,0 +1,17 @@
+[package]
+name = "pqchunter-libssl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Live check of the installed OpenSSL: asks the system's libssl what programs get by default"
+
+[dependencies]
+pqchunter-core = { workspace = true }
+# Reads openssl.cnf as OpenSSL does, to know whether the scanner's own user could read all of it.
+pqchunter-configs = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Only for loading the system's libssl (dlopen); already part of the build through other crates.
+libc = { version = "0.2", default-features = false }

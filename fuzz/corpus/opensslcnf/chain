@@ -1,0 +1,13 @@
+openssl_conf = init
+[init]
+ssl_conf = ssl
+[ssl]
+system_default = sd
+[sd]
+CipherString = DEFAULT:@SECLEVEL=2
+Groups = secp384r1:x25519
+NumTickets = 2
+TLS.MinProtocol = TLSv1.2
+DTLS.MinProtocol = DTLSv1.2
+Ciphersuites = TLS_AES_256_GCM_SHA384
+Groups = secp384r1

@@ -1,0 +1,19 @@
+[package]
+name = "pqchunter-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Slim core domain model, Collector trait, and PQC/CNSA 2.0 risk primitives"
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+serde = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Only for opening files without blocking on pipes; already part of the build through other crates.
+libc = { version = "0.2", default-features = false }

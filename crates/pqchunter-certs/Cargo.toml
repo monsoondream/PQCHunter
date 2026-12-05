@@ -1,0 +1,12 @@
+[package]
+name = "pqchunter-certs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "X.509 certificate store scanner producing pqchunter-core CertRecord findings"
+
+[dependencies]
+pqchunter-core = { workspace = true }
+x509-parser = { workspace = true, features = ["verify"] }

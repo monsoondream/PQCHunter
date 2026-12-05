@@ -1,0 +1,76 @@
+# Development guide
+
+## Build and test
+
+To build, you need Rust 1.89 or newer. CI uses Rust 1.100.1.
+
+```sh
+cargo check --workspace
+cargo test --workspace                       # unit tests and end-to-end tests
+cargo clippy --workspace --all-targets -- -D warnings
+# The fuzz tests are a separate folder that the commands above skip. These only compile and
+# lint them (a few seconds, AFL not needed); run them before every commit.
+cargo check --manifest-path fuzz/Cargo.toml --bins
+cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
+```
+
+End-to-end tests (`crates/pqchunter-cli/tests/e2e.rs`) run the built binary on the files in `tests/fixtures` and check exit codes, the printed findings and the CBOM. `crates/pqchunter-cli/tests/classification_doc.rs` checks that the tables in `docs/guides/PQC-classification-method.md` match the code; if it fails, paste `target/pqc-classification.json` into the guide.
+
+**Coverage** (goal: 100% of lines):
+
+```sh
+cargo install cargo-llvm-cov && rustup component add llvm-tools-preview
+cargo llvm-cov --workspace --summary-only
+```
+
+**Benchmarks** (Criterion; inputs are made in a temp folder):
+
+```sh
+cargo bench -p pqchunter-bench
+```
+
+**Fuzzing** (AFL++ through `cargo afl`; targets in `fuzz/src/bin`, seeds in `fuzz/corpus`):
+
+```sh
+cargo install cargo-afl && cargo afl config --build --update
+scripts/fuzz.sh 600            # every target for 600 s, in parallel; exit 1 if a target crashed or did not run
+scripts/fuzz.sh 3600 certs     # one target
+scripts/fuzz.sh 60             # short check (about a minute in all) after changing a reader
+```
+
+Crashing inputs are in `fuzz/out/<target>/default/crashes/`. Rerun one with `fuzz/target/release/<target> < <file>`. Besides crashes, the targets check that every rated finding quotes the advisory and has the right fix, and that no report holds a private key. The `identify` target runs every reader's grammar check on any text, then reads the file under a meaningless name with the reader that accepts it (files are recognised by content, not name).
+
+Build tiers (`micro`, `slim`, `full`) and their commands: [install guide, section 4](install.md#4-build-from-source).
+
+## Project layout
+
+| Crate | What it does |
+|---|---|
+| `pqchunter-core` | Shared types (`RiskAssessment`, `Verdict`, …), the `Collector` trait and the shared policy rules. Small and `no_std` + `alloc` ready |
+| `pqchunter-binscan` | Binary scanner (ELF, PE, Mach-O, fat Mach-O): lists algorithm identifiers (OIDs) found in one program file, as INFO only |
+| `pqchunter-certs` | Certificate scanner (PEM/DER) |
+| `pqchunter-rulepack` | Rule-pack engine, and the shipped packs in its `rules/vendors/*.toml` (built into the program) |
+| `pqchunter-nginx`, `pqchunter-postgres`, `pqchunter-configs`, `pqchunter-docker`, `pqchunter-k8s` | Product collectors |
+| `pqchunter-cdx` | CycloneDX 1.6 CBOM writer |
+| `pqchunter-cli` | Command-line tool; every collector is a Cargo feature |
+| `pqchunter-bench` | Benchmarks only |
+| `fuzz/` (own workspace) | AFL++ fuzz targets |
+
+## Add support for a product
+
+| You want to… | Do this | Read |
+|---|---|---|
+| Add a product with simple text settings | Write a TOML rule pack in `crates/pqchunter-rulepack/rules/vendors/`, following the existing packs, and add it to the built-in list at the top of `crates/pqchunter-rulepack/src/lib.rs` (a test fails until you do) | The existing packs in that folder |
+| Add a new file format, library syntax or binary format | Write a shared Rust module (proposed model) | Open an issue first to agree on the design |
+| Check a pull request | Follow the project rules | [CONTRIBUTING](../CONTRIBUTING.md) |
+
+Rule-pack fields that decide whether a check can be rated: `line_wins` (`first` or `last`: which line the product uses when a setting is written twice), `list_dialect` (`openssl` for OpenSSL group lists, the default; `openssh`) and, per check, `kind` (`key-exchange` uses the shared advisory table; `deny-tokens` can find FAIL but never PASS).
+
+Rules that always apply:
+- Never record passwords, tokens or private keys.
+- No government, agency or country names in code names.
+- Link external documents by URL only.
+- Ship sample files with expected verdicts.
+- Every rated verdict names the advisory lines it rests on (`pqchunter-core/src/advisory.rs`); a name the advisory does not decide is NOT RATED.
+
+**Linux distributions** (Docker): `scripts/distro-check.sh <pqchunter-cli> <out-folder> [image]...` installs OpenSSL, OpenSSH, nginx, PostgreSQL, Postfix and Apache in each image (Ubuntu, Debian, Kali, CentOS Stream, Rocky Linux, RHEL UBI, Arch by default), then scans the whole system and the test fixtures and runs the live check. Build the binary against an old glibc first (for example inside `rockylinux/rockylinux:8`) so it runs on every image.

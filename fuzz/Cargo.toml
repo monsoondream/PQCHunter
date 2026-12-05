@@ -1,0 +1,27 @@
+[package]
+name = "pqchunter-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "AFL++ fuzz targets for pqchunter (see docs/guides/fuzzing.md)"
+
+# Separate from the main workspace: built only with `cargo afl build`.
+[workspace]
+
+[dependencies]
+afl = "0.19"
+pqchunter-core = { path = "../crates/pqchunter-core" }
+pqchunter-cdx = { path = "../crates/pqchunter-cdx" }
+pqchunter-certs = { path = "../crates/pqchunter-certs" }
+pqchunter-nginx = { path = "../crates/pqchunter-nginx" }
+pqchunter-postgres = { path = "../crates/pqchunter-postgres" }
+pqchunter-configs = { path = "../crates/pqchunter-configs" }
+pqchunter-docker = { path = "../crates/pqchunter-docker" }
+pqchunter-k8s = { path = "../crates/pqchunter-k8s" }
+pqchunter-rulepack = { path = "../crates/pqchunter-rulepack" }
+pqchunter-binscan = { path = "../crates/pqchunter-binscan" }
+pqchunter-libssl = { path = "../crates/pqchunter-libssl" }
+
+[profile.release]
+debug = true
+panic = "abort"

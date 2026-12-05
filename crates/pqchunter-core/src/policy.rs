@@ -1,0 +1,1314 @@
+//! Shared policy rules. `no_std` + `alloc` compatible.
+//!
+//! The reference advisory is followed strictly: PASS = CNSA 2.0 (Table I), INTERIM = CNSA 1.0
+//! (Table II), FAIL = approved in neither (Action 1). Every table entry names the advisory line
+//! it rests on. Where the advisory itself does not decide, the entry is `Unclear`: such an entry
+//! never gives a verdict of its own, but a FAIL elsewhere in the same list is still exact.
+//!
+//! Exact or not rated: a list gets a verdict only when the result does not depend on a
+//! program's built-in list, or when it is FAIL whatever the built-in list holds.
+
+use crate::advisory::{self as adv, Advice, Rule};
+use crate::model::{RiskAssessment, RiskCategory, Verdict};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// Separators used by OpenSSL lists (`:`, `/`), SSH lists (`,`) and spaces.
+pub const SEPARATORS: [char; 5] = [':', ',', '/', ' ', '\t'];
+
+pub(crate) fn contains_ignore_case(hay: &str, needle: &str) -> bool {
+    let n = needle.len();
+    n <= hay.len() && hay.as_bytes().windows(n).any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// How the advisory grades one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    Is(Verdict),
+    /// The advisory does not decide it; the text says why.
+    Unclear(&'static str),
+}
+
+/// One checked name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub name: &'static str,
+    pub grade: Grade,
+    /// Quantum security level (NIST category), for the report only.
+    pub level: u8,
+    /// The advisory lines this grade rests on.
+    pub rules: &'static [&'static Rule],
+    /// Extra plain text shown when this entry decides the verdict.
+    pub note: &'static str,
+}
+
+const fn is(name: &'static str, v: Verdict, level: u8, rules: &'static [&'static Rule], note: &'static str) -> Entry {
+    Entry { name, grade: Grade::Is(v), level, rules, note }
+}
+
+const fn unclear(name: &'static str, why: &'static str, rules: &'static [&'static Rule]) -> Entry {
+    Entry { name, grade: Grade::Unclear(why), level: 0, rules, note: "" }
+}
+
+/// Marks an empty slot in a name index.
+const EMPTY: u16 = u16::MAX;
+/// Largest table a topic may have: list rating keeps one bit per entry in `Offered`.
+pub const MAX_TABLE: usize = 256;
+
+/// FNV-1a hash of a name with ASCII case ignored, so one index serves exact and case-blind lookups.
+pub const fn name_hash(name: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    let mut i = 0;
+    while i < name.len() {
+        h = (h ^ name[i].to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    h
+}
+
+/// Slots for a table of `n` names: a power of two, at least twice `n`, so probes stay short.
+pub const fn index_len(n: usize) -> usize {
+    (n * 2).next_power_of_two()
+}
+
+/// Builds a name index at compile time (open addressing, linear probing). Slot = row number.
+/// Entries are placed in table order, so a lookup finds the first matching row, as a scan would.
+pub const fn build_index<const N: usize>(table: &[Entry]) -> [u16; N] {
+    assert!(N.is_power_of_two() && N >= table.len() * 2 && table.len() <= MAX_TABLE);
+    let mut slots = [EMPTY; N];
+    let mut i = 0;
+    while i < table.len() {
+        let mut p = name_hash(table[i].name.as_bytes()) as usize & (N - 1);
+        while slots[p] != EMPTY {
+            p = (p + 1) & (N - 1);
+        }
+        slots[p] = i as u16;
+        i += 1;
+    }
+    slots
+}
+
+/// The compile-time name index of a table, for `Topic::index`.
+#[macro_export]
+macro_rules! name_index {
+    ($table:expr) => {{
+        const INDEX: [u16; $crate::policy::index_len($table.len())] = $crate::policy::build_index($table);
+        &INDEX
+    }};
+}
+
+/// A kind of setting: its table, what each verdict means, and the fix.
+pub struct Topic {
+    pub table: &'static [Entry],
+    /// `name_index!(table)`: finds a name in O(1) with no heap memory.
+    pub index: &'static [u16],
+    pub describe: fn(Verdict) -> (RiskCategory, &'static str),
+    pub advice: Advice,
+    /// Advisory lines that apply to every verdict of this topic.
+    pub extra: &'static [&'static Rule],
+}
+
+impl Topic {
+    /// Row number of the first entry whose name passes `same`, looked up by hash.
+    fn probe(&self, name: &str, same: impl Fn(&str) -> bool) -> Option<usize> {
+        let mask = self.index.len() - 1;
+        let mut p = name_hash(name.as_bytes()) as usize & mask;
+        loop {
+            let row = *self.index.get(p)?;
+            if row == EMPTY {
+                return None;
+            }
+            if same(self.table[usize::from(row)].name) {
+                return Some(usize::from(row));
+            }
+            p = (p + 1) & mask;
+        }
+    }
+
+    /// Row number of a name, matched the way the program matches it (see `find`).
+    pub fn position(&self, name: &str, dialect: ListDialect) -> Option<usize> {
+        match dialect {
+            ListDialect::OpenSslGroups => self.probe(name, |n| n.eq_ignore_ascii_case(name)),
+            _ => self.probe(name, |n| n == name),
+        }
+    }
+
+    /// Finds a name, ignoring case (as OpenSSL does for group names).
+    pub fn lookup(&self, name: &str) -> Option<&'static Entry> {
+        self.find(name, ListDialect::OpenSslGroups)
+    }
+
+    /// Finds a name as the program would: OpenSSL group names ignore case; OpenSSL cipher names,
+    /// TLS 1.3 suite names and OpenSSH names do not (a wrongly cased name is dropped or refused).
+    pub fn find(&self, name: &str, dialect: ListDialect) -> Option<&'static Entry> {
+        let table: &'static [Entry] = self.table;
+        self.position(name, dialect).map(|i| &table[i])
+    }
+}
+
+/// How a list is written. It decides which marks mean what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListDialect {
+    /// OpenSSL / BoringSSL groups: `*` key share, `?` optional, `-` remove, `DEFAULT`.
+    OpenSslGroups,
+    /// OpenSSH: a `+`, `-` or `^` before the whole list adds to, removes from or goes before the built-in list.
+    OpenSsh,
+    /// OpenSSL TLS 1.2 cipher strings: `!` / `-` remove, `+` moves, `@` sorts or sets the level, words such as `HIGH`.
+    OpenSslCiphers,
+    /// A plain list of names with no marks (e.g. TLS 1.3 cipher suites).
+    Plain,
+    /// Go `crypto/tls` cipher suite names (Kubernetes `--tls-cipher-suites`, `tlsCipherSuites`):
+    /// exact, case-sensitive names; TLS 1.3 names have no effect because Go does not let TLS 1.3
+    /// suites be configured.
+    GoSuites,
+}
+
+/// Why a list was not rated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unrated<'a> {
+    /// The result depends on the program's built-in list or on a word it expands.
+    BuiltinList(&'a str),
+    /// A name that is not in the checked table.
+    UnknownName(&'a str),
+    /// The advisory does not decide this entry.
+    Unclear(&'static Entry),
+    /// No name could be read.
+    Empty,
+}
+
+impl Unrated<'_> {
+    /// Plain reason, for a `NOT RATED` message.
+    pub fn reason(self) -> String {
+        match self {
+            Self::BuiltinList(t) => format!(
+                "the entry '{t}' adds to, removes from or expands the program's built-in list (or is a name \
+                 this library build may not have), which a file scan cannot read exactly, and no entry written \
+                 here is FAIL. To get a rating, write every name in full."
+            ),
+            Self::UnknownName(t) => format!(
+                "'{t}' is not in the scanner's checked list of names, so this setting is not rated. \
+                 If it is a real algorithm, please report it so it can be added from its standard."
+            ),
+            Self::Unclear(e) => match e.grade {
+                Grade::Unclear(why) => format!(
+                    "the advisory does not say whether '{}' is allowed: {why} No other entry is FAIL, so this setting is not rated.",
+                    e.name
+                ),
+                Grade::Is(_) => String::new(),
+            },
+            Self::Empty => String::from("no name could be read from this setting, so it is not rated."),
+        }
+    }
+}
+
+/// Words that stand for a built-in list in OpenSSL, nginx and other programs.
+const BUILTIN_WORDS: [&str; 6] = ["DEFAULT", "auto", "ALL", "HIGH", "MEDIUM", "COMPLEMENTOFDEFAULT"];
+
+/// One list entry, as the program reads it.
+enum Tok<'a> {
+    /// Offered for sure (unless removed later).
+    Add(&'a str),
+    /// Removes an exact name.
+    Remove(&'a str),
+    /// Removes an exact name for good: a later entry cannot add it back (OpenSSL `!NAME`).
+    Ban(&'a str),
+    /// Adds names the scanner cannot list (built-in list, alias, optional name).
+    Grow(&'a str),
+    /// Removes names the scanner cannot list (alias, security level).
+    Shrink(&'a str),
+    /// Changes only the order.
+    Order,
+}
+
+fn is_builtin_word(t: &str) -> bool {
+    BUILTIN_WORDS.iter().any(|w| t.eq_ignore_ascii_case(w))
+}
+
+fn openssl_group_tok(raw: &str) -> Tok<'_> {
+    let t = raw.strip_prefix('*').unwrap_or(raw);
+    match t.as_bytes().first() {
+        Some(b'?') => Tok::Grow(raw),
+        Some(b'-') => Tok::Remove(&t[1..]),
+        _ if is_builtin_word(t) || t.contains(['*', '?', '!', '+', '^', '@']) => Tok::Grow(raw),
+        _ => Tok::Add(t),
+    }
+}
+
+fn openssl_cipher_tok<'a>(raw: &'a str, topic: &Topic) -> Tok<'a> {
+    let known = |t: &str| topic.find(t, ListDialect::OpenSslCiphers).is_some();
+    match raw.as_bytes().first() {
+        Some(b'!') if known(&raw[1..]) => Tok::Ban(&raw[1..]),
+        Some(b'-') if known(&raw[1..]) => Tok::Remove(&raw[1..]),
+        Some(b'!' | b'-') => Tok::Shrink(raw),
+        Some(b'+') => Tok::Order,
+        Some(b'@') if raw.eq_ignore_ascii_case("@STRENGTH") => Tok::Order,
+        Some(b'@') => Tok::Shrink(raw),
+        _ if known(raw) => Tok::Add(raw),
+        _ => Tok::Grow(raw),
+    }
+}
+
+fn plain_tok(raw: &str) -> Tok<'_> {
+    if raw.contains(['*', '?', '!', '+', '^', '@', '-']) && !raw.contains("-sha") || is_builtin_word(raw) {
+        Tok::Grow(raw)
+    } else {
+        Tok::Add(raw)
+    }
+}
+
+/// Reads a list into entries. OpenSSH marks apply to the whole list.
+fn tokens<'a>(value: &'a str, dialect: ListDialect, topic: &Topic) -> Vec<Tok<'a>> {
+    let value = value.trim();
+    let (ssh_mark, body) = match (dialect, value.as_bytes().first()) {
+        (ListDialect::OpenSsh, Some(b'+' | b'-' | b'^')) => (Some(&value[..1]), &value[1..]),
+        _ => (None, value),
+    };
+    let mut out: Vec<Tok<'a>> = Vec::new();
+    if let Some(mark) = ssh_mark {
+        out.push(Tok::Grow(mark));
+    }
+    for raw in body.split(SEPARATORS).filter(|t| !t.is_empty()) {
+        out.push(match dialect {
+            ListDialect::OpenSsh if ssh_mark == Some("-") => Tok::Remove(raw),
+            ListDialect::OpenSsh if raw.contains(['*', '?', '!']) => Tok::Grow(raw),
+            ListDialect::OpenSsh => Tok::Add(raw),
+            ListDialect::OpenSslGroups => openssl_group_tok(raw),
+            ListDialect::OpenSslCiphers => openssl_cipher_tok(raw, topic),
+            ListDialect::Plain => plain_tok(raw),
+            ListDialect::GoSuites if GO_TLS13_NAMES.contains(&raw) => Tok::Order,
+            ListDialect::GoSuites => Tok::Add(raw),
+        });
+    }
+    out
+}
+
+/// Result of rating a list: the weakest and best entries offered.
+#[derive(Debug, Clone, Copy)]
+pub struct ListRange {
+    pub worst: &'static Entry,
+    pub best: &'static Entry,
+    /// The program's built-in list adds more entries; the verdict is FAIL whatever they are.
+    pub partial: bool,
+}
+
+fn verdict_of(e: &Entry) -> Option<(Verdict, u8)> {
+    match e.grade {
+        Grade::Is(v) => Some((v, e.level)),
+        Grade::Unclear(_) => None,
+    }
+}
+
+/// A set of table rows, one bit each: add, remove and test are O(1) and need no heap memory.
+#[derive(Clone, Copy, Default)]
+struct Rows([u64; MAX_TABLE / 64]);
+
+impl Rows {
+    fn set(&mut self, i: usize, on: bool) {
+        let bit = 1u64 << (i % 64);
+        if on {
+            self.0[i / 64] |= bit;
+        } else {
+            self.0[i / 64] &= !bit;
+        }
+    }
+    fn has(&self, i: usize) -> bool {
+        self.0[i / 64] & (1u64 << (i % 64)) != 0
+    }
+    /// The set rows in table order; skips empty words and jumps from one set bit to the next.
+    fn iter(self) -> impl Iterator<Item = usize> {
+        self.0.into_iter().enumerate().flat_map(|(w, mut bits)| {
+            core::iter::from_fn(move || {
+                let low = bits.trailing_zeros() as usize;
+                bits &= bits.wrapping_sub(1);
+                (low < 64).then_some(w * 64 + low)
+            })
+        })
+    }
+}
+
+/// Rates a list exactly, or says why it cannot. Each list entry costs O(1).
+/// When several offered entries are equally weak, the first in the table is named.
+pub fn rate_list<'a>(value: &'a str, dialect: ListDialect, topic: &Topic) -> Result<ListRange, Unrated<'a>> {
+    let (mut offered, mut banned) = (Rows::default(), Rows::default());
+    let (mut grow, mut shrink) = (None, None);
+    for tok in tokens(value, dialect, topic) {
+        match tok {
+            Tok::Add(name) => {
+                let i = topic.position(name, dialect).ok_or(Unrated::UnknownName(name))?;
+                offered.set(i, !banned.has(i));
+            }
+            Tok::Remove(name) | Tok::Ban(name) => {
+                if let Some(i) = topic.position(name, dialect) {
+                    offered.set(i, false);
+                    banned.set(i, banned.has(i) || matches!(tok, Tok::Ban(_)));
+                }
+            }
+            Tok::Grow(t) => grow = grow.or(Some(t)),
+            Tok::Shrink(t) => shrink = shrink.or(Some(t)),
+            Tok::Order => {}
+        }
+    }
+    let table: &'static [Entry] = topic.table;
+    let offered = || offered.iter().map(|i| &table[i]);
+    let rated = || offered().filter(|e| verdict_of(e).is_some());
+    let worst = rated().min_by_key(|e| verdict_of(e));
+    let best = rated().max_by_key(|e| verdict_of(e));
+    let unclear = offered().find(|e| verdict_of(e).is_none());
+    let fails = worst.is_some_and(|w| verdict_of(w).is_some_and(|(v, _)| v == Verdict::Fail));
+    match (grow, shrink, worst, best) {
+        // Entries may be added and removed: nothing is certain.
+        (Some(t), Some(_), ..) => Err(Unrated::BuiltinList(t)),
+        // Entries can only be removed: exact when every entry written has the same verdict.
+        (None, Some(t), Some(w), Some(b)) => {
+            let same = verdict_of(w).map(|x| x.0) == verdict_of(b).map(|x| x.0);
+            match unclear {
+                None if same => Ok(ListRange { worst: w, best: w, partial: false }),
+                _ => Err(Unrated::BuiltinList(t)),
+            }
+        }
+        // Entries can only be added: a FAIL entry written here is offered whatever is added.
+        (Some(_), None, Some(w), _) if fails => Ok(ListRange { worst: w, best: w, partial: true }),
+        (Some(t), ..) | (None, Some(t), ..) => Err(Unrated::BuiltinList(t)),
+        (None, None, Some(w), Some(b)) => match unclear {
+            Some(u) if !fails => Err(Unrated::Unclear(u)),
+            _ => Ok(ListRange { worst: w, best: b, partial: false }),
+        },
+        (None, None, ..) => Err(unclear.map_or(Unrated::Empty, Unrated::Unclear)),
+    }
+}
+
+/// Rates a list and writes the message: what decided it, the advisory lines, and the fix.
+pub fn classify_list(value: &str, dialect: ListDialect, topic: &Topic) -> RiskAssessment {
+    let r = match rate_list(value, dialect, topic) {
+        Ok(r) => r,
+        Err(why) => {
+            let rules: &[&Rule] = match why {
+                Unrated::Unclear(e) => e.rules,
+                _ => &[],
+            };
+            return RiskAssessment::not_rated(&why.reason()).citing(rules);
+        }
+    };
+    let (verdict, level) = verdict_of(r.worst).unwrap_or((Verdict::Fail, 0));
+    let (category, what) = (topic.describe)(verdict);
+    let mut text = format!("{what} Decided by: {}.", r.worst.name);
+    if !r.worst.note.is_empty() {
+        text.push(' ');
+        text.push_str(r.worst.note);
+    }
+    let best = verdict_of(r.best).filter(|(v, _)| *v > verdict);
+    if let Some((bv, _)) = best {
+        text.push_str(&format!(" Best offered: {} ({}) for peers that support it.", bv.label(), r.best.name));
+    }
+    if r.partial {
+        text.push_str(" The rest of the list comes from the program's built-in list; it cannot make this better.");
+    }
+    let mut rules: Vec<&Rule> = r.worst.rules.to_vec();
+    rules.extend(topic.extra.iter().copied().filter(|x| !r.worst.rules.contains(x)));
+    let mut risk = RiskAssessment::rated(verdict, category, level, &text).advised(&rules, topic.advice);
+    risk.best_offered = best.map(|b| b.0);
+    risk
+}
+
+// ---------------------------------------------------------------- key exchange
+
+const P521_WHY: &str = "Table II lists Curve P-384 only, but Action 1 leaves P-384 and P-521 out of the curves to flag.";
+const FFDHE_WHY: &str = "Table II names the RFC 3526 groups (at least 3072 bits); the ffdhe groups come from RFC 7919.";
+const HYBRID_NOTE: &str = "A hybrid of ML-KEM-1024 (Table I) and P-384 (Table II). The advisory says only how to \
+    configure a hybrid (RFC 10024), not whether it counts as CNSA 2.0; INTERIM follows decision D2.";
+const MLKEM_LOW: &str = "Only ML-KEM-1024 is approved; this is a smaller parameter set or uses a curve that is not approved.";
+const NOT_APPROVED: &str = "Approved in neither CNSA 2.0 nor CNSA 1.0.";
+
+const R_MLKEM: &[&Rule] = &[&adv::T1_MLKEM];
+const R_HYBRID: &[&Rule] = &[&adv::A2_HYBRID, &adv::T1_MLKEM, &adv::T2_ECDH];
+const R_HYBRID_FLAGGED: &[&Rule] = &[&adv::A2_HYBRID, &adv::T1_MLKEM, &adv::A1_NOT_APPROVED];
+const R_FLAG: &[&Rule] = &[&adv::A1_NOT_APPROVED, &adv::A2_REMOVE];
+const R_ECDH: &[&Rule] = &[&adv::T2_ECDH];
+const R_ECDH_FLAG: &[&Rule] = &[&adv::T2_ECDH, &adv::A1_NOT_APPROVED];
+const R_DH: &[&Rule] = &[&adv::T2_DH];
+const R_DH_SHA2: &[&Rule] = &[&adv::T2_DH, &adv::T1_SHA];
+const R_ECDH_SHA: &[&Rule] = &[&adv::T2_ECDH, &adv::T2_SHA];
+const R_SHA: &[&Rule] = &[&adv::T2_SHA];
+
+/// Key exchange names, checked against: IANA "TLS Supported Groups" (tls-parameters-8, 5 Dec 2026)
+/// plus the OpenSSL aliases P-256/P-384/P-521/prime256v1; `ssh -Q kex` (OpenSSH 9.6) and sshd_config(5).
+const KEX_TABLE: &[Entry] = &[
+    is("MLKEM1024", Verdict::Pass, 5, R_MLKEM, ""),
+    is("SecP384r1MLKEM1024", Verdict::Interim, 5, R_HYBRID, HYBRID_NOTE),
+    unclear("MLKEM1024X448", "a hybrid of ML-KEM-1024 (Table I) and X448, a curve Action 1 flags.", R_HYBRID_FLAGGED),
+    is("MLKEM768", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("MLKEM512", Verdict::Fail, 1, R_MLKEM, MLKEM_LOW),
+    is("X25519MLKEM768", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("SecP256r1MLKEM768", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("curveSM2MLKEM768", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("SecP256r1MLKEM512", Verdict::Fail, 1, R_MLKEM, MLKEM_LOW),
+    is("MLKEM512X25519", Verdict::Fail, 1, R_MLKEM, MLKEM_LOW),
+    is("mlkem768x25519-sha256", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("mlkem768nistp256-sha256", Verdict::Fail, 3, R_MLKEM, MLKEM_LOW),
+    is("X25519Kyber768Draft00", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("SecP256r1Kyber768Draft00", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sntrup761x25519-sha512", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sntrup761x25519-sha512@openssh.com", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    // The name OpenSSH 8.0 to 8.4 used for an earlier NTRU Prime with X25519 (OpenSSH's kex.h).
+    is("sntrup4591761x25519-sha512@tinyssh.org", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    // TLS groups (IANA values 1-44 and 256-260) and OpenSSL aliases.
+    is("secp384r1", Verdict::Interim, 0, R_ECDH, ""),
+    is("P-384", Verdict::Interim, 0, R_ECDH, ""),
+    unclear("secp521r1", P521_WHY, R_ECDH_FLAG),
+    unclear("P-521", P521_WHY, R_ECDH_FLAG),
+    is("x25519", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("x448", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp256r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("P-256", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("prime256v1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp256k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp224r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp224k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp192r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp192k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp160r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp160r2", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("secp160k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect163k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect163r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect163r2", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect193r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect193r2", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect233k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect233r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect239k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect283k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect283r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect409k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect409r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect571k1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("sect571r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP256r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP384r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP512r1", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP256r1tls13", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP384r1tls13", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("brainpoolP512r1tls13", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC256A", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC256B", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC256C", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC256D", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC512A", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC512B", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("GC512C", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("curveSM2", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("ffdhe2048", Verdict::Fail, 0, R_DH, "A 2048-bit group; Table II needs at least 3072 bits."),
+    unclear("ffdhe3072", FFDHE_WHY, R_DH),
+    unclear("ffdhe4096", FFDHE_WHY, R_DH),
+    unclear("ffdhe6144", FFDHE_WHY, R_DH),
+    unclear("ffdhe8192", FFDHE_WHY, R_DH),
+    // SSH key exchange (RFC 8268 groups 16 and 18 are the RFC 3526 4096- and 8192-bit groups).
+    is("ecdh-sha2-nistp384", Verdict::Interim, 0, R_ECDH_SHA, "ECDH P-384 with SHA-384."),
+    unclear("ecdh-sha2-nistp521", P521_WHY, R_ECDH_FLAG),
+    is("diffie-hellman-group16-sha512", Verdict::Interim, 0, R_DH_SHA2, "The RFC 3526 4096-bit group with SHA-512 (Table I)."),
+    is("diffie-hellman-group18-sha512", Verdict::Interim, 0, R_DH_SHA2, "The RFC 3526 8192-bit group with SHA-512 (Table I)."),
+    is("diffie-hellman-group14-sha256", Verdict::Fail, 0, R_DH, "A 2048-bit group; Table II needs at least 3072 bits."),
+    is("diffie-hellman-group14-sha1", Verdict::Fail, 0, R_DH, "A 2048-bit group with SHA-1."),
+    is("diffie-hellman-group1-sha1", Verdict::Fail, 0, R_DH, "A 1024-bit group with SHA-1."),
+    is("diffie-hellman-group-exchange-sha256", Verdict::Fail, 0, R_SHA, "Uses SHA-256, which neither table approves."),
+    is("diffie-hellman-group-exchange-sha1", Verdict::Fail, 0, R_SHA, "Uses SHA-1."),
+    is("curve25519-sha256", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("curve25519-sha256@libssh.org", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+    is("ecdh-sha2-nistp256", Verdict::Fail, 0, R_FLAG, NOT_APPROVED),
+];
+
+fn describe_kex(v: Verdict) -> (RiskCategory, &'static str) {
+    match v {
+        Verdict::Pass => (RiskCategory::PolicyApprovedPrimitive, "every key exchange offered is CNSA 2.0 (ML-KEM-1024)."),
+        Verdict::Interim => (
+            RiskCategory::ClassicalInterim,
+            "the weakest key exchange offered is CNSA 1.0: the approved classical fallback, not quantum-resistant.",
+        ),
+        _ => (
+            RiskCategory::TlsAndKeyEstablishmentHardening,
+            "a key exchange that neither CNSA 2.0 nor CNSA 1.0 approves is offered.",
+        ),
+    }
+}
+
+/// Key exchange: TLS groups, SSH KexAlgorithms.
+pub const KEY_EXCHANGE: Topic = Topic {
+    table: KEX_TABLE,
+    index: crate::name_index!(KEX_TABLE),
+    describe: describe_kex,
+    advice: adv::FIX_KEY_EXCHANGE,
+    extra: &[],
+};
+
+/// Classifies a key exchange list. The weakest entry decides, because a peer may pick it (§3.1 rule 9).
+pub fn classify_key_exchange_groups(value: &str, dialect: ListDialect) -> RiskAssessment {
+    classify_list(value, dialect, &KEY_EXCHANGE)
+}
+
+/// Verdict of one key exchange name, `None` when it is not in the checked table or the advisory does not decide it.
+pub fn lookup_key_exchange(name: &str) -> Option<(Verdict, u8)> {
+    KEY_EXCHANGE.lookup(name).and_then(verdict_of)
+}
+
+// ---------------------------------------------------------------- TLS 1.2 cipher suites
+
+const R_TLS12: &[&Rule] = &[&adv::T2_AES, &adv::T2_SHA];
+
+const fn tls12(name: &'static str, v: Verdict) -> Entry {
+    is(name, v, 0, R_TLS12, "")
+}
+
+/// Every TLS 1.2 (and older) cipher name of OpenSSL 3.0.13 (`openssl ciphers -v
+/// 'ALL:COMPLEMENTOFALL:@SECLEVEL=0'`), and the older names of earlier OpenSSL releases. INTERIM when key exchange is ECDHE, DHE or RSA, authentication
+/// RSA or ECDSA, encryption AES-256, and the hash SHA-384 (Table II); FAIL otherwise.
+const TLS12_TABLE: &[Entry] = &[
+    tls12("AES256-GCM-SHA384", Verdict::Interim),
+    tls12("DHE-RSA-AES256-GCM-SHA384", Verdict::Interim),
+    tls12("ECDHE-ECDSA-AES256-GCM-SHA384", Verdict::Interim),
+    tls12("ECDHE-ECDSA-AES256-SHA384", Verdict::Interim),
+    tls12("ECDHE-RSA-AES256-GCM-SHA384", Verdict::Interim),
+    tls12("ECDHE-RSA-AES256-SHA384", Verdict::Interim),
+    tls12("ADH-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("ADH-AES128-SHA", Verdict::Fail),
+    tls12("ADH-AES128-SHA256", Verdict::Fail),
+    tls12("ADH-AES256-GCM-SHA384", Verdict::Fail),
+    tls12("ADH-AES256-SHA", Verdict::Fail),
+    tls12("ADH-AES256-SHA256", Verdict::Fail),
+    tls12("ADH-CAMELLIA128-SHA", Verdict::Fail),
+    tls12("ADH-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("ADH-CAMELLIA256-SHA", Verdict::Fail),
+    tls12("ADH-CAMELLIA256-SHA256", Verdict::Fail),
+    tls12("AECDH-AES128-SHA", Verdict::Fail),
+    tls12("AECDH-AES256-SHA", Verdict::Fail),
+    tls12("AECDH-NULL-SHA", Verdict::Fail),
+    tls12("AES128-CCM", Verdict::Fail),
+    tls12("AES128-CCM8", Verdict::Fail),
+    tls12("AES128-GCM-SHA256", Verdict::Fail),
+    tls12("AES128-SHA", Verdict::Fail),
+    tls12("AES128-SHA256", Verdict::Fail),
+    tls12("AES256-CCM", Verdict::Fail),
+    tls12("AES256-CCM8", Verdict::Fail),
+    tls12("AES256-SHA", Verdict::Fail),
+    tls12("AES256-SHA256", Verdict::Fail),
+    tls12("ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("CAMELLIA128-SHA", Verdict::Fail),
+    tls12("CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("CAMELLIA256-SHA", Verdict::Fail),
+    tls12("CAMELLIA256-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-AES128-SHA", Verdict::Fail),
+    tls12("DHE-DSS-AES128-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-AES256-GCM-SHA384", Verdict::Fail),
+    tls12("DHE-DSS-AES256-SHA", Verdict::Fail),
+    tls12("DHE-DSS-AES256-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("DHE-DSS-CAMELLIA128-SHA", Verdict::Fail),
+    tls12("DHE-DSS-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("DHE-DSS-CAMELLIA256-SHA", Verdict::Fail),
+    tls12("DHE-DSS-CAMELLIA256-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-AES128-CBC-SHA", Verdict::Fail),
+    tls12("DHE-PSK-AES128-CBC-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-AES128-CCM", Verdict::Fail),
+    tls12("DHE-PSK-AES128-CCM8", Verdict::Fail),
+    tls12("DHE-PSK-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-AES256-CBC-SHA", Verdict::Fail),
+    tls12("DHE-PSK-AES256-CBC-SHA384", Verdict::Fail),
+    tls12("DHE-PSK-AES256-CCM", Verdict::Fail),
+    tls12("DHE-PSK-AES256-CCM8", Verdict::Fail),
+    tls12("DHE-PSK-AES256-GCM-SHA384", Verdict::Fail),
+    tls12("DHE-PSK-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("DHE-PSK-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("DHE-PSK-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("DHE-PSK-NULL-SHA", Verdict::Fail),
+    tls12("DHE-PSK-NULL-SHA256", Verdict::Fail),
+    tls12("DHE-PSK-NULL-SHA384", Verdict::Fail),
+    tls12("DHE-RSA-AES128-CCM", Verdict::Fail),
+    tls12("DHE-RSA-AES128-CCM8", Verdict::Fail),
+    tls12("DHE-RSA-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-AES128-SHA", Verdict::Fail),
+    tls12("DHE-RSA-AES128-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-AES256-CCM", Verdict::Fail),
+    tls12("DHE-RSA-AES256-CCM8", Verdict::Fail),
+    tls12("DHE-RSA-AES256-SHA", Verdict::Fail),
+    tls12("DHE-RSA-AES256-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("DHE-RSA-CAMELLIA128-SHA", Verdict::Fail),
+    tls12("DHE-RSA-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-CAMELLIA256-SHA", Verdict::Fail),
+    tls12("DHE-RSA-CAMELLIA256-SHA256", Verdict::Fail),
+    tls12("DHE-RSA-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("ECDHE-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("ECDHE-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES128-CCM", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES128-CCM8", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES128-SHA", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES128-SHA256", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES256-CCM", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES256-CCM8", Verdict::Fail),
+    tls12("ECDHE-ECDSA-AES256-SHA", Verdict::Fail),
+    tls12("ECDHE-ECDSA-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("ECDHE-ECDSA-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("ECDHE-ECDSA-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("ECDHE-ECDSA-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("ECDHE-ECDSA-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("ECDHE-ECDSA-NULL-SHA", Verdict::Fail),
+    tls12("ECDHE-PSK-AES128-CBC-SHA", Verdict::Fail),
+    tls12("ECDHE-PSK-AES128-CBC-SHA256", Verdict::Fail),
+    tls12("ECDHE-PSK-AES256-CBC-SHA", Verdict::Fail),
+    tls12("ECDHE-PSK-AES256-CBC-SHA384", Verdict::Fail),
+    tls12("ECDHE-PSK-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("ECDHE-PSK-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("ECDHE-PSK-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("ECDHE-PSK-NULL-SHA", Verdict::Fail),
+    tls12("ECDHE-PSK-NULL-SHA256", Verdict::Fail),
+    tls12("ECDHE-PSK-NULL-SHA384", Verdict::Fail),
+    tls12("ECDHE-RSA-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("ECDHE-RSA-AES128-SHA", Verdict::Fail),
+    tls12("ECDHE-RSA-AES128-SHA256", Verdict::Fail),
+    tls12("ECDHE-RSA-AES256-SHA", Verdict::Fail),
+    tls12("ECDHE-RSA-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("ECDHE-RSA-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("ECDHE-RSA-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("ECDHE-RSA-NULL-SHA", Verdict::Fail),
+    tls12("NULL-MD5", Verdict::Fail),
+    tls12("NULL-SHA", Verdict::Fail),
+    tls12("NULL-SHA256", Verdict::Fail),
+    tls12("PSK-AES128-CBC-SHA", Verdict::Fail),
+    tls12("PSK-AES128-CBC-SHA256", Verdict::Fail),
+    tls12("PSK-AES128-CCM", Verdict::Fail),
+    tls12("PSK-AES128-CCM8", Verdict::Fail),
+    tls12("PSK-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("PSK-AES256-CBC-SHA", Verdict::Fail),
+    tls12("PSK-AES256-CBC-SHA384", Verdict::Fail),
+    tls12("PSK-AES256-CCM", Verdict::Fail),
+    tls12("PSK-AES256-CCM8", Verdict::Fail),
+    tls12("PSK-AES256-GCM-SHA384", Verdict::Fail),
+    tls12("PSK-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("PSK-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("PSK-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("PSK-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("PSK-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("PSK-NULL-SHA", Verdict::Fail),
+    tls12("PSK-NULL-SHA256", Verdict::Fail),
+    tls12("PSK-NULL-SHA384", Verdict::Fail),
+    tls12("RSA-PSK-AES128-CBC-SHA", Verdict::Fail),
+    tls12("RSA-PSK-AES128-CBC-SHA256", Verdict::Fail),
+    tls12("RSA-PSK-AES128-GCM-SHA256", Verdict::Fail),
+    tls12("RSA-PSK-AES256-CBC-SHA", Verdict::Fail),
+    tls12("RSA-PSK-AES256-CBC-SHA384", Verdict::Fail),
+    tls12("RSA-PSK-AES256-GCM-SHA384", Verdict::Fail),
+    tls12("RSA-PSK-ARIA128-GCM-SHA256", Verdict::Fail),
+    tls12("RSA-PSK-ARIA256-GCM-SHA384", Verdict::Fail),
+    tls12("RSA-PSK-CAMELLIA128-SHA256", Verdict::Fail),
+    tls12("RSA-PSK-CAMELLIA256-SHA384", Verdict::Fail),
+    tls12("RSA-PSK-CHACHA20-POLY1305", Verdict::Fail),
+    tls12("RSA-PSK-NULL-SHA", Verdict::Fail),
+    tls12("RSA-PSK-NULL-SHA256", Verdict::Fail),
+    tls12("RSA-PSK-NULL-SHA384", Verdict::Fail),
+    tls12("SRP-AES-128-CBC-SHA", Verdict::Fail),
+    tls12("SRP-AES-256-CBC-SHA", Verdict::Fail),
+    tls12("SRP-DSS-AES-128-CBC-SHA", Verdict::Fail),
+    tls12("SRP-DSS-AES-256-CBC-SHA", Verdict::Fail),
+    tls12("SRP-RSA-AES-128-CBC-SHA", Verdict::Fail),
+    tls12("SRP-RSA-AES-256-CBC-SHA", Verdict::Fail),
+    // Older names, from the cipher tables of the OpenSSL 0.9.8, 1.0.2 and 1.1.1 manuals (ciphers(1)).
+    // None of them uses AES-256 with SHA-384 (or it is signed with DSA). A configuration that asks for
+    // one is FAIL, even though a newer OpenSSL build may skip the name.
+    is("DES-CBC-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DES-CBC3-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES128-GCM-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES128-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES256-GCM-SHA384", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-AES256-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-CAMELLIA128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-CAMELLIA256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-DSS-SEED-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-AES128-GCM-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-AES128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-AES128-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-AES256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-AES256-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-CAMELLIA128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-CAMELLIA256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DH-RSA-SEED-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DHE-DSS-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DHE-DSS-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DHE-DSS-SEED-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DHE-RSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("DHE-RSA-SEED-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-AES128-GCM-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-AES128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-AES128-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-AES256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-NULL-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-ECDSA-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-AES128-GCM-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-AES128-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-AES128-SHA256", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-AES256-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-NULL-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDH-RSA-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDHE-ECDSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDHE-ECDSA-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDHE-RSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("ECDHE-RSA-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EDH-DSS-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EDH-DSS-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EDH-RSA-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EDH-RSA-DES-CBC3-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-EDH-DSS-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-EDH-RSA-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-RC2-CBC-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-RC2-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP-RC4-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP1024-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP1024-DHE-DSS-DES-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP1024-DHE-DSS-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("EXP1024-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST2001-GOST89-GOST89", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST2001-NULL-GOST94", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST2012-GOST8912-GOST8912", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST2012-NULL-GOST12", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST94-GOST89-GOST89", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("GOST94-NULL-GOST94", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("IDEA-CBC-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("IDEA-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("PSK-3DES-EDE-CBC-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("PSK-RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("RC2-CBC-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("RC2-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("RC4-MD5", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("RC4-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    is("SEED-SHA", Verdict::Fail, 0, R_TLS12, OLD_NAME),
+    // Static (not ephemeral) DH or ECDH with AES-256 and SHA-384.
+    unclear("DH-RSA-AES256-GCM-SHA384", STATIC_DH_WHY, R_TLS12),
+    unclear("ECDH-ECDSA-AES256-GCM-SHA384", STATIC_DH_WHY, R_TLS12),
+    unclear("ECDH-ECDSA-AES256-SHA384", STATIC_DH_WHY, R_TLS12),
+    unclear("ECDH-RSA-AES256-GCM-SHA384", STATIC_DH_WHY, R_TLS12),
+    unclear("ECDH-RSA-AES256-SHA384", STATIC_DH_WHY, R_TLS12),
+];
+
+/// The configuration asks for the name, so it is FAIL even where a newer OpenSSL build would skip it.
+const OLD_NAME: &str = "An older OpenSSL name; the configuration asks for it even if a newer build skips it.";
+const STATIC_DH_WHY: &str = "static (not ephemeral) DH or ECDH key exchange with AES-256 and SHA-384: Table II lists \
+     ECDH and DH key establishment but does not say whether the static form counts.";
+
+fn describe_tls12(v: Verdict) -> (RiskCategory, &'static str) {
+    match v {
+        Verdict::Interim | Verdict::Pass => (
+            RiskCategory::ClassicalInterim,
+            "every TLS 1.2 cipher suite listed uses only AES-256 and SHA-384 (CNSA 1.0). The key exchange size \
+             comes from the groups, DH parameters and certificate, which are rated on their own.",
+        ),
+        _ => (
+            RiskCategory::ResidualOrWeakCryptoTriage,
+            "a TLS 1.2 cipher suite that does not use AES-256 with SHA-384 is listed.",
+        ),
+    }
+}
+
+/// TLS 1.2 cipher strings (`ssl_ciphers`, `SSLCipherSuite`, `CipherString`).
+pub const TLS12_CIPHERS: Topic = Topic {
+    table: TLS12_TABLE,
+    index: crate::name_index!(TLS12_TABLE),
+    describe: describe_tls12,
+    advice: adv::FIX_TLS12_CIPHERS,
+    extra: &[&adv::A2_TLS12],
+};
+
+/// Classifies an OpenSSL TLS 1.2 cipher string.
+pub fn classify_tls12_ciphers(value: &str) -> RiskAssessment {
+    classify_list(value, ListDialect::OpenSslCiphers, &TLS12_CIPHERS)
+}
+
+// ---------------------------------------------------------------- TLS 1.3 cipher suites
+
+const R_SUITE_PASS: &[&Rule] = &[&adv::T1_AES, &adv::T1_SHA];
+const R_SUITE_FAIL: &[&Rule] = &[&adv::T1_AES];
+
+/// RFC 8446 B.4 names (OpenSSL uses the same).
+const TLS13_TABLE: &[Entry] = &[
+    is("TLS_AES_256_GCM_SHA384", Verdict::Pass, 0, R_SUITE_PASS, ""),
+    is("TLS_AES_128_GCM_SHA256", Verdict::Fail, 0, R_SUITE_FAIL, "AES-128 with SHA-256."),
+    is("TLS_CHACHA20_POLY1305_SHA256", Verdict::Fail, 0, R_SUITE_FAIL, "ChaCha20 is not AES-256."),
+    is("TLS_AES_128_CCM_SHA256", Verdict::Fail, 0, R_SUITE_FAIL, "AES-128 with SHA-256."),
+    is("TLS_AES_128_CCM_8_SHA256", Verdict::Fail, 0, R_SUITE_FAIL, "AES-128 with SHA-256."),
+];
+
+fn describe_tls13(v: Verdict) -> (RiskCategory, &'static str) {
+    match v {
+        Verdict::Pass => (RiskCategory::PolicyApprovedPrimitive, "only TLS_AES_256_GCM_SHA384 (AES-256, SHA-384) is offered for TLS 1.3."),
+        _ => (RiskCategory::ResidualOrWeakCryptoTriage, "a TLS 1.3 cipher suite without AES-256 is offered."),
+    }
+}
+
+/// Go's TLS 1.3 suite names. Go accepts them in a suite list but they change nothing there.
+const GO_TLS13_NAMES: [&str; 3] = ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"];
+
+const fn same_str(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A Go name for the suite OpenSSL calls `openssl`: same grade, advisory lines and note. Checked
+/// when compiling: a name missing from `TLS12_TABLE` stops the build.
+const fn go_name(name: &'static str, openssl: &'static str) -> Entry {
+    let mut i = 0;
+    while i < TLS12_TABLE.len() {
+        let row = &TLS12_TABLE[i];
+        if same_str(row.name, openssl) {
+            return Entry { name, grade: row.grade, level: row.level, rules: row.rules, note: row.note };
+        }
+        i += 1;
+    }
+    panic!("a Go cipher suite maps to a name that is not in TLS12_TABLE");
+}
+
+/// Every TLS 1.2 suite name in Go's `crypto/tls` (Go 1.22: `tls.CipherSuites()` and
+/// `tls.InsecureCipherSuites()`), mapped to OpenSSL's name for the same suite (`openssl ciphers
+/// -stdname`). RC4 and 3DES suites, which OpenSSL 3.0 no longer has, are FAIL by the same rule as
+/// `TLS12_TABLE` (AES-256 is required).
+const GO_TLS12_TABLE: &[Entry] = &[
+    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "ECDHE-ECDSA-AES128-SHA"),
+    go_name("TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA", "ECDHE-ECDSA-AES256-SHA"),
+    go_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "ECDHE-RSA-AES128-SHA"),
+    go_name("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", "ECDHE-RSA-AES256-SHA"),
+    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256"),
+    go_name("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384"),
+    go_name("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "ECDHE-RSA-AES128-GCM-SHA256"),
+    go_name("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "ECDHE-RSA-AES256-GCM-SHA384"),
+    go_name("TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-RSA-CHACHA20-POLY1305"),
+    go_name("TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-ECDSA-CHACHA20-POLY1305"),
+    go_name("TLS_RSA_WITH_AES_128_CBC_SHA", "AES128-SHA"),
+    go_name("TLS_RSA_WITH_AES_256_CBC_SHA", "AES256-SHA"),
+    go_name("TLS_RSA_WITH_AES_128_CBC_SHA256", "AES128-SHA256"),
+    go_name("TLS_RSA_WITH_AES_128_GCM_SHA256", "AES128-GCM-SHA256"),
+    go_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384"),
+    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "ECDHE-ECDSA-AES128-SHA256"),
+    go_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", "ECDHE-RSA-AES128-SHA256"),
+    tls12("TLS_RSA_WITH_RC4_128_SHA", Verdict::Fail),
+    tls12("TLS_RSA_WITH_3DES_EDE_CBC_SHA", Verdict::Fail),
+    tls12("TLS_ECDHE_ECDSA_WITH_RC4_128_SHA", Verdict::Fail),
+    tls12("TLS_ECDHE_RSA_WITH_RC4_128_SHA", Verdict::Fail),
+    tls12("TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA", Verdict::Fail),
+];
+
+fn describe_go_tls12(v: Verdict) -> (RiskCategory, &'static str) {
+    match v {
+        Verdict::Interim | Verdict::Pass => (
+            RiskCategory::ClassicalInterim,
+            "every TLS 1.2 cipher suite listed uses only AES-256 and SHA-384 (CNSA 1.0). This covers the suites \
+             only: the ECDHE group is Go's built-in choice, which this setting does not change.",
+        ),
+        _ => describe_tls12(v),
+    }
+}
+
+/// TLS 1.2 cipher suites named the Go way (Kubernetes components and other Go programs).
+pub const GO_TLS12_SUITES: Topic = Topic {
+    table: GO_TLS12_TABLE,
+    index: crate::name_index!(GO_TLS12_TABLE),
+    describe: describe_go_tls12,
+    advice: adv::FIX_TLS12_CIPHERS,
+    extra: &[&adv::A2_TLS12],
+};
+
+/// TLS 1.3 cipher suites (OpenSSL `Ciphersuites`).
+pub const TLS13_SUITES: Topic = Topic {
+    table: TLS13_TABLE,
+    index: crate::name_index!(TLS13_TABLE),
+    describe: describe_tls13,
+    advice: adv::FIX_CIPHER,
+    extra: &[],
+};
+
+// ---------------------------------------------------------------- TLS versions
+
+/// TLS protocol versions, oldest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TlsVersion {
+    Ssl2,
+    Ssl3,
+    Tls10,
+    Tls11,
+    Tls12,
+    Tls13,
+}
+
+/// Rating when `oldest` is the oldest TLS version a setting allows (Action 2).
+/// `what` names the setting, e.g. "This nginx server allows".
+pub fn classify_oldest_tls(oldest: TlsVersion, what: &str) -> RiskAssessment {
+    let (verdict, category, rule, text) = match oldest {
+        TlsVersion::Tls13 => (Verdict::Pass, RiskCategory::PolicyApprovedPrimitive, &adv::A2_TLS13, format!("{what} TLS 1.3 only.")),
+        TlsVersion::Tls12 => (
+            Verdict::Interim,
+            RiskCategory::ClassicalInterim,
+            &adv::A2_TLS12,
+            format!(
+                "{what} TLS 1.2. The advisory allows TLS 1.2 only where TLS 1.3 is not possible, and only with \
+                 CNSA 1.0 algorithms (see the cipher suite and group settings)."
+            ),
+        ),
+        _ => (
+            Verdict::Fail,
+            RiskCategory::ResidualOrWeakCryptoTriage,
+            &adv::A2_TLS13,
+            format!("{what} SSL 2, SSL 3, TLS 1.0 or TLS 1.1, which the advisory does not allow."),
+        ),
+    };
+    RiskAssessment::rated(verdict, category, 0, &text).advised(&[rule], adv::FIX_TLS_VERSION)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tls(v: &str) -> RiskAssessment {
+        classify_key_exchange_groups(v, ListDialect::OpenSslGroups)
+    }
+
+    fn verdict(v: &str) -> Verdict {
+        tls(v).verdict
+    }
+
+    fn ssh(v: &str) -> Verdict {
+        classify_key_exchange_groups(v, ListDialect::OpenSsh).verdict
+    }
+
+    #[test]
+    fn older_openssl_cipher_names_are_rated() {
+        let v = |s: &str| classify_tls12_ciphers(s).verdict;
+        // The configuration asks for these, so they are FAIL even where a newer build skips them.
+        for n in ["RC4-MD5", "EXP-RC4-MD5", "DES-CBC3-SHA", "EDH-RSA-DES-CBC3-SHA", "IDEA-CBC-SHA", "GOST94-GOST89-GOST89"] {
+            let r = classify_tls12_ciphers(n);
+            assert_eq!(r.verdict, Verdict::Fail, "{n}");
+            assert!(r.rationale.contains("older OpenSSL name"), "{n}: {}", r.rationale);
+        }
+        assert_eq!(v("AES256-GCM-SHA384:DES-CBC3-SHA"), Verdict::Fail);
+        // The advisory does not say whether static DH or ECDH counts: not rated.
+        assert_eq!(v("ECDH-RSA-AES256-GCM-SHA384"), Verdict::NotRated);
+        assert_eq!(v("DH-DSS-AES256-GCM-SHA384"), Verdict::Fail);
+        assert_eq!(v("AES128-SHA:DES-CBC3-SHA"), Verdict::Fail);
+        let names: std::collections::HashSet<&str> = TLS12_TABLE.iter().map(|e| e.name).collect();
+        assert_eq!(names.len(), TLS12_TABLE.len(), "a name is listed twice");
+    }
+
+    #[test]
+    fn three_groups_follow_the_advisory() {
+        let r = tls("MLKEM1024");
+        assert_eq!(r.verdict, Verdict::Pass);
+        assert!(r.policy_compliant && r.fix.is_none());
+        assert!(r.advisory[0].starts_with("Table I (CNSA 2.0), ML-KEM"));
+        assert_eq!(verdict("secp384r1"), Verdict::Interim);
+        assert_eq!(verdict("X25519MLKEM768"), Verdict::Fail);
+        assert_eq!(verdict("MLKEM768"), Verdict::Fail);
+        assert_eq!(verdict("X25519"), Verdict::Fail);
+        assert_eq!(ssh("mlkem768x25519-sha256"), Verdict::Fail);
+        assert_eq!(ssh("ecdh-sha2-nistp384,diffie-hellman-group16-sha512"), Verdict::Interim);
+    }
+
+    #[test]
+    fn hybrid_is_interim_and_says_why() {
+        let r = tls("SecP384r1MLKEM1024:MLKEM1024");
+        assert_eq!(r.verdict, Verdict::Interim);
+        assert_eq!(r.best_offered, Some(Verdict::Pass));
+        assert!(r.rationale.contains("decision D2"));
+        assert!(r.advisory.iter().any(|a| a.contains("RFC 10024")));
+        let fix = r.fix.expect("interim has a fix");
+        assert!(fix.target.contains("ML-KEM-1024") && fix.interim.is_none());
+    }
+
+    #[test]
+    fn fail_names_the_line_and_both_fixes() {
+        let r = tls("MLKEM1024:X25519");
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.contains("Decided by: x25519"));
+        assert!(r.advisory.iter().any(|a| a.starts_with("Action 1")));
+        let fix = r.fix.unwrap();
+        assert!(fix.interim.unwrap().contains("P-384"));
+    }
+
+    #[test]
+    fn unclear_entries_rate_only_with_a_fail() {
+        let r = tls("secp521r1");
+        assert_eq!(r.verdict, Verdict::NotRated);
+        assert!(r.rationale.contains("does not say whether 'secp521r1'"));
+        assert_eq!(verdict("secp521r1:X25519"), Verdict::Fail);
+        assert_eq!(verdict("secp384r1:ffdhe3072"), Verdict::NotRated);
+    }
+
+    #[test]
+    fn builtin_lists_are_rated_only_when_fail_is_certain() {
+        assert_eq!(verdict("DEFAULT:X25519"), Verdict::Fail);
+        assert_eq!(verdict("DEFAULT:-X25519"), Verdict::NotRated);
+        assert_eq!(verdict("X25519:-X25519:MLKEM1024"), Verdict::Pass);
+        assert_eq!(verdict("?MLKEM1024:MLKEM1024"), Verdict::NotRated);
+        assert_eq!(verdict("auto"), Verdict::NotRated);
+        assert_eq!(verdict(""), Verdict::NotRated);
+        assert_eq!(ssh("+diffie-hellman-group14-sha256"), Verdict::Fail);
+        assert_eq!(ssh("+ecdh-sha2-nistp384"), Verdict::NotRated);
+        assert_eq!(ssh("-diffie-hellman-group1-sha1,ecdh-sha2-nistp384"), Verdict::NotRated);
+        assert_eq!(ssh("^mlkem768x25519-sha256"), Verdict::Fail);
+        // An OpenSSH wildcard may match names the scanner cannot list.
+        assert_eq!(ssh("ecdh-sha2-nistp384,curve25519*"), Verdict::NotRated);
+        assert_eq!(ssh("diffie-hellman-group1-sha1,curve25519*"), Verdict::Fail);
+    }
+
+    #[test]
+    fn unknown_names_are_not_rated() {
+        assert!(tls("bikel1").rationale.contains("'bikel1' is not in the scanner's checked list"));
+        assert_eq!(verdict("X25519:bikel1"), Verdict::NotRated);
+    }
+
+    #[test]
+    fn key_share_mark_is_read_only_in_openssl_lists() {
+        assert_eq!(verdict("*MLKEM1024"), Verdict::Pass);
+        assert_eq!(verdict("*X25519MLKEM768 / *X25519"), Verdict::Fail);
+    }
+
+    #[test]
+    fn tls12_cipher_strings() {
+        let c = |v| classify_tls12_ciphers(v).verdict;
+        assert_eq!(c("ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"), Verdict::Interim);
+        assert_eq!(c("ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256"), Verdict::Fail);
+        // Mozilla "intermediate" style: plain names, so exact.
+        assert_eq!(c("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305"), Verdict::Fail);
+        // Removals of plain names are exact; alias removals only keep a verdict all entries share.
+        assert_eq!(c("ECDHE-RSA-AES256-GCM-SHA384:AES128-SHA:!AES128-SHA"), Verdict::Interim);
+        assert_eq!(c("ECDHE-RSA-AES256-GCM-SHA384:!aNULL:!MD5"), Verdict::Interim);
+        assert_eq!(c("ECDHE-RSA-AES256-GCM-SHA384:AES128-SHA:!aNULL"), Verdict::NotRated);
+        // Aliases: FAIL only when a FAIL name written here stays.
+        assert_eq!(c("HIGH:!aNULL:!MD5"), Verdict::NotRated);
+        assert_eq!(c("HIGH:AES128-SHA"), Verdict::Fail);
+        // An older name (3DES, RC4) is FAIL: the configuration asks for it, even if a newer build skips it.
+        assert_eq!(c("DES-CBC3-SHA"), Verdict::Fail);
+        // A name in no OpenSSL table is not known: not rated.
+        assert_eq!(c("NO-SUCH-CIPHER"), Verdict::NotRated);
+        assert_eq!(c("@SECLEVEL=2:ECDHE-RSA-AES256-GCM-SHA384"), Verdict::Interim);
+    }
+
+    #[test]
+    fn openssl_bang_removes_for_good_and_minus_does_not() {
+        // Checked with `openssl ciphers -s -tls1_2` (OpenSSL 3.0.13).
+        let c = |v| classify_tls12_ciphers(v).verdict;
+        assert_eq!(c("!AES128-SHA:AES128-SHA:AES256-GCM-SHA384"), Verdict::Interim);
+        assert_eq!(c("AES256-GCM-SHA384:-AES128-SHA:AES128-SHA"), Verdict::Fail);
+    }
+
+    /// The index must answer exactly as a scan of the table would, for every name and case.
+    pub(crate) fn index_matches_a_scan(topic: &Topic) {
+        for e in topic.table {
+            for name in [e.name.to_string(), e.name.to_ascii_lowercase(), e.name.to_ascii_uppercase(), format!("{}x", e.name)] {
+                let exact = topic.table.iter().find(|t| t.name == name);
+                let blind = topic.table.iter().find(|t| t.name.eq_ignore_ascii_case(&name));
+                assert!(core::ptr::eq(topic.find(&name, ListDialect::Plain).map_or(core::ptr::null(), |x| x), exact.map_or(core::ptr::null(), |x| x)), "{name}");
+                assert!(core::ptr::eq(topic.lookup(&name).map_or(core::ptr::null(), |x| x), blind.map_or(core::ptr::null(), |x| x)), "{name}");
+            }
+        }
+        assert!(topic.find("", ListDialect::Plain).is_none());
+    }
+
+    /// The index and the Go rows are built while compiling; built again here, they must be the same.
+    #[test]
+    fn compile_time_tables_match_a_build_at_run_time() {
+        assert_eq!(index_len(155), 512);
+        assert_eq!(&build_index::<512>(TLS12_TABLE)[..], TLS12_CIPHERS.index);
+        let row = go_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384");
+        assert_eq!((row.name, row.grade), ("TLS_RSA_WITH_AES_256_GCM_SHA384", Grade::Is(Verdict::Interim)));
+        assert!(!same_str("abc", "abd") && !same_str("ab", "abc") && same_str("", ""));
+        // Removing a name the table does not hold changes nothing (OpenSSH `-` list).
+        assert_eq!(classify_list("-no-such-name", ListDialect::OpenSsh, &KEY_EXCHANGE).verdict, Verdict::NotRated);
+    }
+
+    #[test]
+    fn name_index_answers_like_a_table_scan() {
+        for topic in [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES] {
+            index_matches_a_scan(topic);
+        }
+    }
+
+    #[test]
+    fn go_suite_lists() {
+        let c = |v| classify_list(v, ListDialect::GoSuites, &GO_TLS12_SUITES);
+        let ok = c("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384");
+        assert_eq!(ok.verdict, Verdict::Interim);
+        assert!(ok.rationale.contains("Go's built-in choice"), "{}", ok.rationale);
+        // TLS 1.3 names change nothing; a weak suite fails, also one OpenSSL 3.0 no longer has.
+        assert_eq!(c("TLS_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384").verdict, Verdict::Interim);
+        assert_eq!(c("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_RSA_WITH_AES_128_CBC_SHA").verdict, Verdict::Fail);
+        assert_eq!(c("TLS_RSA_WITH_RC4_128_SHA").verdict, Verdict::Fail);
+        // Names are exact (Go and Kubernetes match them case for case); unknown names are not rated.
+        assert_eq!(c("tls_ecdhe_rsa_with_aes_256_gcm_sha384").verdict, Verdict::NotRated);
+        assert_eq!(c("TLS_AES_128_GCM_SHA256").verdict, Verdict::NotRated);
+        // Every Go name has the grade of the same suite in the OpenSSL table.
+        for (go, openssl) in [("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384"), ("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "ECDHE-RSA-AES128-SHA")] {
+            assert_eq!(GO_TLS12_SUITES.lookup(go).unwrap().grade, TLS12_CIPHERS.lookup(openssl).unwrap().grade);
+        }
+        assert_eq!(GO_TLS12_TABLE.len(), 22, "Go 1.22 has 10 + 12 TLS 1.2 suite names");
+    }
+
+    /// Each Go name must pair with OpenSSL's name for the same suite, as `openssl ciphers -stdname`
+    /// prints them (skipped where OpenSSL is not installed).
+    #[test]
+    fn go_names_pair_with_openssl_names() {
+        let Ok(out) = std::process::Command::new("openssl").args(["ciphers", "-stdname", "ALL:COMPLEMENTOFALL:@SECLEVEL=0"]).output() else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let pairs: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_whitespace().collect::<Vec<_>>().get(..3).map(|w| (w[0], w[2]))).collect();
+        let mut checked = 0;
+        for (go, openssl) in pairs {
+            if let Some(e) = GO_TLS12_SUITES.lookup(go) {
+                assert_eq!(e.grade, TLS12_CIPHERS.lookup(openssl).expect("in the OpenSSL table").grade, "{go} = {openssl}");
+                assert!(core::ptr::eq(e.rules, TLS12_CIPHERS.lookup(openssl).unwrap().rules));
+                checked += 1;
+            }
+        }
+        // RC4 and 3DES (5 names) are not in OpenSSL 3.0; the rest must all be checked.
+        assert!(text.trim().is_empty() || checked == GO_TLS12_TABLE.len() - 5, "checked {checked}");
+    }
+
+    #[test]
+    fn names_are_matched_with_the_program_case_rule() {
+        // OpenSSL group names ignore case.
+        assert_eq!(verdict("mlkem1024"), Verdict::Pass);
+        assert_eq!(verdict("X25519:-x25519:MLKEM1024"), Verdict::Pass);
+        // OpenSSL cipher names do not: a wrongly cased name is dropped by OpenSSL, so not rated.
+        assert_eq!(classify_tls12_ciphers("ecdhe-rsa-aes256-gcm-sha384").verdict, Verdict::NotRated);
+        assert_eq!(classify_tls12_ciphers("ECDHE-RSA-AES256-GCM-SHA384:AES128-SHA:!aes128-sha").verdict, Verdict::NotRated);
+        // OpenSSH names do not either.
+        assert_eq!(ssh("ECDH-SHA2-NISTP384"), Verdict::NotRated);
+        assert_eq!(classify_list("tls_aes_256_gcm_sha384", ListDialect::Plain, &TLS13_SUITES).verdict, Verdict::NotRated);
+    }
+
+    #[test]
+    fn tls_versions() {
+        assert_eq!(classify_oldest_tls(TlsVersion::Tls13, "x").verdict, Verdict::Pass);
+        let t12 = classify_oldest_tls(TlsVersion::Tls12, "x");
+        assert_eq!(t12.verdict, Verdict::Interim);
+        assert!(t12.advisory[0].contains("Where TLS 1.3 is not possible"));
+        assert_eq!(classify_oldest_tls(TlsVersion::Tls10, "x").verdict, Verdict::Fail);
+        for old in [TlsVersion::Ssl2, TlsVersion::Ssl3, TlsVersion::Tls11] {
+            let r = classify_oldest_tls(old, "This server allows");
+            assert_eq!(r.verdict, Verdict::Fail);
+            assert_eq!(r.rationale, "FAIL: This server allows SSL 2, SSL 3, TLS 1.0 or TLS 1.1, which the advisory does not allow.");
+        }
+    }
+
+    fn tls13(v: &str) -> RiskAssessment {
+        classify_list(v, ListDialect::Plain, &TLS13_SUITES)
+    }
+
+    #[test]
+    fn tls13_suites_pass_only_with_aes256() {
+        let r = tls13("TLS_AES_256_GCM_SHA384");
+        assert_eq!(r.verdict, Verdict::Pass);
+        assert_eq!(
+            r.rationale,
+            "PASS: only TLS_AES_256_GCM_SHA384 (AES-256, SHA-384) is offered for TLS 1.3. Decided by: TLS_AES_256_GCM_SHA384."
+        );
+        assert!(r.fix.is_none());
+    }
+
+    #[test]
+    fn tls13_suites_fail_with_a_weaker_suite() {
+        let r = tls13("TLS_AES_256_GCM_SHA384 TLS_CHACHA20_POLY1305_SHA256");
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert_eq!(r.best_offered, Some(Verdict::Pass));
+        assert_eq!(
+            r.rationale,
+            "FAIL: a TLS 1.3 cipher suite without AES-256 is offered. Decided by: TLS_CHACHA20_POLY1305_SHA256. \
+             ChaCha20 is not AES-256. Best offered: PASS (TLS_AES_256_GCM_SHA384) for peers that support it."
+        );
+        let fix = r.fix.expect("fail has a fix");
+        assert_eq!(fix.target, "AES-256 only (Table I).");
+        assert!(fix.interim.is_none());
+    }
+
+    #[test]
+    fn tls13_builtin_words_rate_only_a_certain_fail() {
+        assert_eq!(tls13("DEFAULT").verdict, Verdict::NotRated);
+        assert_eq!(tls13("TLS_AES_256_GCM_SHA384:TLS_FOO*").verdict, Verdict::NotRated);
+        let r = tls13("TLS_AES_128_GCM_SHA256:DEFAULT");
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.ends_with(
+            "AES-128 with SHA-256. The rest of the list comes from the program's built-in list; it cannot make this better."
+        ));
+    }
+
+    #[test]
+    fn plain_names_with_sha_suffix_are_read_as_names() {
+        assert_eq!(classify_list("ecdh-sha2-nistp384", ListDialect::Plain, &KEY_EXCHANGE).verdict, Verdict::Interim);
+    }
+
+    #[test]
+    fn cipher_order_marks_do_not_change_the_verdict() {
+        let c = |v| classify_tls12_ciphers(v).verdict;
+        assert_eq!(c("ECDHE-RSA-AES256-GCM-SHA384:+AES256-GCM-SHA384"), Verdict::Interim);
+        assert_eq!(c("ECDHE-RSA-AES256-GCM-SHA384:@STRENGTH"), Verdict::Interim);
+        assert_eq!(c("AES128-SHA:@STRENGTH"), Verdict::Fail);
+    }
+
+    #[test]
+    fn removals_alone_are_not_rated() {
+        let r = classify_tls12_ciphers("!aNULL");
+        assert_eq!(r.verdict, Verdict::NotRated);
+        assert!(r.rationale.starts_with("NOT RATED: the entry '!aNULL' adds to, removes from or expands"));
+        assert!(r.advisory.is_empty() && r.fix.is_none());
+    }
+
+    #[test]
+    fn unrated_reasons_are_plain() {
+        assert_eq!(Unrated::Empty.reason(), "no name could be read from this setting, so it is not rated.");
+        let graded = KEY_EXCHANGE.lookup("MLKEM1024").expect("in table");
+        assert_eq!(Unrated::Unclear(graded).reason(), "");
+        let r = tls("ffdhe4096");
+        assert_eq!(r.verdict, Verdict::NotRated);
+        assert!(r.advisory[0].starts_with("Table II (CNSA 1.0), DH (IETF RFC 3526)"));
+    }
+
+    #[test]
+    fn lookup_key_exchange_gives_only_decided_verdicts() {
+        assert_eq!(lookup_key_exchange("mlkem1024"), Some((Verdict::Pass, 5)));
+        assert_eq!(lookup_key_exchange("X25519MLKEM768"), Some((Verdict::Fail, 3)));
+        assert_eq!(lookup_key_exchange("secp521r1"), None);
+        assert_eq!(lookup_key_exchange("bikel1"), None);
+    }
+
+    #[test]
+    fn entry_builders_match_the_tables() {
+        assert_eq!(is("MLKEM1024", Verdict::Pass, 5, R_MLKEM, ""), KEX_TABLE[0]);
+        assert_eq!(unclear("secp521r1", P521_WHY, R_ECDH_FLAG), *KEY_EXCHANGE.lookup("secp521r1").unwrap());
+        let e = tls12("AES256-GCM-SHA384", Verdict::Interim);
+        assert_eq!(e, TLS12_TABLE[0]);
+        assert_eq!((e.level, e.note, e.rules), (0, "", R_TLS12));
+    }
+}
