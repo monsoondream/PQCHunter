@@ -28,7 +28,7 @@ repository = "https://github.com/monsoondream/PQCHunter"
 aho-corasick = "1.1"
 chrono = { version = "0.4", features = ["serde"] }
 memmap2 = "0.9"
-object = { version = "0.36", default-features = false, features = ["read_core", "elf", "macho", "pe"] }
+object = { version = "0.41", default-features = false, features = ["read_core", "elf", "macho", "pe"] }
 regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
