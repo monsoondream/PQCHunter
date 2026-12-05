@@ -11,7 +11,7 @@ description = "Benchmarks for pqchunter (run: cargo bench -p pqchunter-bench)"
 [dependencies]
 
 [dev-dependencies]
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 pqchunter-core = { workspace = true }
 pqchunter-cdx = { workspace = true }
 pqchunter-certs = { workspace = true }
