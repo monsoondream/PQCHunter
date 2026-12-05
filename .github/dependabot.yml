@@ -4,8 +4,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The fuzz tests have their own Cargo.lock. Both lock files are updated in the same pull
+  # request, so CI's locked build of the fuzz tests keeps working after a version bump.
   - package-ecosystem: cargo
-    directory: /
+    directories:
+      - /
+      - /fuzz
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      same-crate-in-both-lock-files:
+        group-by: dependency-name
