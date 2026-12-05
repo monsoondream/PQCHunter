@@ -22,13 +22,17 @@ Exit codes: 0 PASS, 1 FAIL, 2 error or nothing scanned, 3 INTERIM, 4 NOT RATED. 
 4. **Where the advisory does not decide**, the entry is NOT RATED with the reason, unless something else in the same list or certificate is FAIL:
    - Curve P-521: Table II lists P-384 only, but Action 1 does not flag P-521.
    - `ffdhe3072` and larger: Table II cites RFC 3526 groups; these are RFC 7919 groups.
-   - SSH `rsa-sha2-512`: the key size is in the key file.
+   - SSH `rsa-sha2-512`: the key size is not part of the algorithm name.
+   - SSH `ssh-xmss@openssh.com`: the advisory approves XMSS only for signing software and firmware.
    - A certificate whose issuer was not found (in the scan, `--ca-path` or the system trust store): it cannot be PASS, and is INTERIM or FAIL depending on the issuer's key. See [usage](usage.md#certificates-how-the-signer-is-found).
 5. **Hybrid key exchange.** `SecP384r1MLKEM1024` is INTERIM (project decision D2). The advisory only says: "If needing a hybrid key exchange, configure according to IETF RFC 10024 specifications." The report says this.
 6. **Certificates.** The key and the signature are rated separately; the worse one decides. RSA size is read from the key; the EC curve from the key parameters. The signature is rated with the key that checks it: its own (self-signed) or its issuer's.
 7. **TLS 1.2 cipher settings** are INFO ("not used") when the server allows TLS 1.3 only.
 8. **Go programs (Kubernetes, etcd)** name TLS 1.2 suites the Go way (`TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`). Each Go name has the grade of the same suite in the OpenSSL table (`tls12_cipher_suites_go_names` below). TLS 1.3 names in such a list change nothing (Go does not let TLS 1.3 suites be set). The verdict covers the suites only: the ECDHE group is Go's built-in choice.
 9. **nginx defaults.** A setting in `http`, `stream` or `mail` with no `server` block in the scanned files is rated as written: it is the default every server in that block would use.
+10. **SSH ML-DSA names.** `ssh-mldsa87-p384` (ML-DSA-87 with ECDSA P-384, from OpenSSH development code, in no release, off by default) is INTERIM: both parts are approved, but the advisory does not say what such a pair counts as. It is not a CNSA 2.0 pass despite "mldsa87" in its name. Every finding with this name says so, with the other easy misreadings, and the CBOM adds `pqchunter:composite_parts`, `pqchunter:composite_source` and `pqchunter:advisory_decides`. `ssh-mldsa44-ed25519` (on by default from OpenSSH 10.6) is FAIL: it resists quantum attack, but ML-DSA-44 is not ML-DSA-87 and EdDSA is flagged.
+11. **SSH host keys are shown, not rated.** sshd signs with the private key, which is never opened, and ignores a public key file that does not match it, so a `.pub` file does not prove which key the server uses. Each host key is an INFO row with its type, size and what that type is worth; it never changes a verdict or the exit code. See [usage](usage.md#openssh-server).
+12. **sshd's command line wins.** When the sshd service starts sshd with `-f`, with `-o` setting an algorithm list, a host key setting or `Include`, or with a variable that is not empty (RHEL 8 passes its crypto policy this way), the lists in `sshd_config` may not be the ones sshd uses, so they are NOT RATED.
 
 ## What each finding shows
 
@@ -199,6 +203,10 @@ This block is checked by a test (`crates/pqchunter-cli/tests/classification_doc.
   },
   "ssh_signatures": {
     "FAIL": [
+      "ssh-mldsa44-ed25519",
+      "ssh-mldsa44-ed25519-cert",
+      "ssh-mldsa44-ed25519@openssh.com",
+      "ssh-mldsa44-ed25519-cert-v01@openssh.com",
       "rsa-sha2-256",
       "rsa-sha2-256-cert-v01@openssh.com",
       "ssh-rsa",
@@ -218,10 +226,14 @@ This block is checked by a test (`crates/pqchunter-cli/tests/classification_doc.
       "ssh-dss-cert-v00@openssh.com"
     ],
     "INTERIM": [
+      "ssh-mldsa87-p384",
+      "ssh-mldsa87-p384-cert",
       "ecdsa-sha2-nistp384",
       "ecdsa-sha2-nistp384-cert-v01@openssh.com"
     ],
     "NOT RATED (advisory unclear)": [
+      "ssh-xmss@openssh.com",
+      "ssh-xmss-cert-v01@openssh.com",
       "ecdsa-sha2-nistp521",
       "ecdsa-sha2-nistp521-cert-v01@openssh.com",
       "rsa-sha2-512",

@@ -93,13 +93,20 @@ pub fn read_head(path: &Path) -> Option<Head> {
 /// `MAX_FILE_BYTES`: a device (`/dev/zero`), a pipe or a huge file is refused, so a file named in
 /// an include can never make a scan hang or fill memory.
 pub fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_file_at_most(path, MAX_FILE_BYTES)
+}
+
+/// Like `read_file`, with a smaller size limit `max` (in bytes) for files that are always small.
+pub fn read_file_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
     let (file, len) = open_regular(path)?;
-    if len > MAX_FILE_BYTES {
-        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {} MiB", MAX_FILE_BYTES >> 20)));
+    if len > max {
+        let limit = if max >= 1 << 20 { format!("{} MiB", max >> 20) } else { format!("{} KiB", max >> 10) };
+        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {limit}")));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
-    file.take(MAX_FILE_BYTES).read_to_end(&mut bytes)?;
+    // A file that grows while it is read is cut at the limit: what was read is what is used.
+    file.take(max).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 

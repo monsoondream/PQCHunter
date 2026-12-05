@@ -162,13 +162,25 @@ After the findings, a short list shows each program the scan read, with its resu
 ```text
 Programs:
   nginx: FAIL (1 FAIL); /etc/nginx/nginx.conf
-  OpenSSH server: NOT RATED (5 NOT RATED); /etc/ssh/sshd_config
+  OpenSSH server: NOT RATED (5 NOT RATED, 4 INFO); /etc/ssh/sshd_config
   PostgreSQL: NOT RATED (4 NOT RATED, 2 INFO); /etc/postgresql/16/main/postgresql.conf and 1 more file(s)
 Found, not checked (no reader or rule pack for them ran in this scan):
   Dovecot: /etc/dovecot/dovecot.conf
 ```
 
 On a scan of the whole system (or of a disk image with `--root`), **Found, not checked** lists known programs with cryptography settings whose standard file is on disk, but that no reader or rule pack read, for example Dovecot, Apache or Java. They do not change the exit code; the last line counts them, e.g. `Result: PASS (exit code 0); 1 program(s) were found but not checked`. The same lines are in the CBOM as properties of the scanned system (`pqchunter:program_N`, `pqchunter:not_checked_N`). `--brief` shows only the last line.
+
+## OpenSSH server
+
+The server's `sshd_config` is read with its includes, the way sshd reads it: the first value of each keyword wins, and lines in `Match` blocks apply only to some connections. Each algorithm list is rated; a list that is not set uses sshd's built-in list, which depends on its version and build, so it is NOT RATED.
+
+**Host keys** are shown, never rated. For each `HostKey` line (or, when there is none, each default key file sshd tries in the folder of `sshd_config`), the scan reads only the public key file `<file>.pub` (or the file itself when its name ends in `.pub`), never the private key. The row says the key type and size (for example `RSA 3072-bit`, `ECDSA P-256`), what that type is worth under the advisory, and whether `HostKeyAlgorithms` lets sshd use it. It is INFO, so it never changes a verdict or the exit code: sshd signs with the private key and ignores a public key file that does not match it, so the `.pub` file does not prove which key the server uses. No key data, fingerprint or comment is reported.
+
+The `HostKeyAlgorithms` finding (or its "not set" line) also lists the host keys found, and says when the list allows `ecdsa-sha2-nistp384` but no public key file of an ECDSA P-384 host key was found: `ssh-keygen -A` on the tested distributions makes RSA 3072, ECDSA P-256 and Ed25519 keys (plus DSA 1024 on OpenSSH 8.x and ML-DSA-44 + Ed25519 on 10.5 and newer), never a P-384 key. Host keys only sign the start of a connection; whether recorded traffic can be read later depends on the key exchange, and OpenSSH has no ML-KEM-1024 key exchange, so no OpenSSH key exchange is CNSA 2.0.
+
+A public key file that is missing, is not a regular file (a pipe, a device, a folder), is over 16 KiB, cannot be read, does not hold a key sshd would read, or holds a private key gives an INFO row with the reason; the scan goes on. With `--root`, key files are looked up inside the image.
+
+**sshd's command line.** Options on sshd's command line are read before `sshd_config` and win. On a scan of the whole system, or of a disk image with `--root`, the scan reads the sshd service files where systemd keeps them (`ssh.service`, `sshd.service` and their drop-in files in `/etc/systemd/system`, `/usr/lib/systemd/system` and the other systemd folders) and the variable files they name (such as `/etc/default/ssh`, `/etc/sysconfig/sshd`). It never runs them. When the service starts sshd with `-f`, with `-o` setting an algorithm list, a host key setting or `Include`, or with a variable that is not empty, every list of that server is NOT RATED and says why (RHEL 8 passes its crypto policy this way). `-h` and `-c` only add host keys and certificates, and `-o` with another setting (Ubuntu 26.04 and newer, Arch and Kali set `AuthorizedKeysFile` this way in `sshd@.service`) changes no list: the lists stay rated. When the variables are empty, as in the Debian, Ubuntu and RHEL 9 defaults, the lists are rated. A `service` row in the CBOM says what was found; for an `sshd_config` that is not the system's own (a folder walk, a named file), it says the findings rest on that file alone.
 
 ## Postfix
 

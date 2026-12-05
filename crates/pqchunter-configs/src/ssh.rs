@@ -22,6 +22,8 @@ const R_P521: &[&Rule] = &[&adv::T2_ECDSA, &adv::A1_NOT_APPROVED];
 const R_RSA: &[&Rule] = &[&adv::T2_RSA_SIG];
 const R_SHA2: &[&Rule] = &[&adv::T2_SHA];
 const R_FLAG: &[&Rule] = &[&adv::A1_NOT_APPROVED];
+const R_MLDSA44: &[&Rule] = &[&adv::T1_MLDSA, &adv::A1_NOT_APPROVED];
+const R_MLDSA87_P384: &[&Rule] = &[&adv::T1_MLDSA, &adv::T2_ECDSA];
 
 /// The advisory sets the key size (256-bit) and no mode, so every AES-256 mode is CNSA 2.0.
 const CIPHERS: &[Entry] = &[
@@ -77,10 +79,57 @@ const TRUNCATED_WHY: &str =
     "SHA-512 with its output cut to 96 bits: the advisory names the hash (Table I), not how much of its output a MAC may keep.";
 
 const P521_WHY: &str = "Table II lists Curve P-384 only, but Action 1 leaves P-384 and P-521 out of the curves to flag.";
-const RSA_WHY: &str = "RSA needs at least a 3072-bit key (Table II); the key size is in the key file, which is not read.";
+const RSA_WHY: &str =
+    "RSA needs at least a 3072-bit key (Table II); the key size is not part of the algorithm name, so it is not rated.";
+const XMSS_WHY: &str =
+    "the advisory approves XMSS only for signing software and firmware, and says nothing about it for SSH keys.";
+const MLDSA44_NOTE: &str = "ML-DSA-44 with Ed25519: it resists quantum attack, but the advisory approves only \
+    ML-DSA-87 (Table I) and flags EdDSA (Action 1).";
 
-/// Every signature algorithm OpenSSH 9.6 knows, and older certificate names.
+/// The ML-DSA-87 + ECDSA P-384 composite, whose name is easy to misread.
+pub const MLDSA87_P384: &str = "ssh-mldsa87-p384";
+
+/// Said with every finding that names `ssh-mldsa87-p384`, so it is not misread.
+pub const MLDSA87_P384_NOTE: &str = "About ssh-mldsa87-p384: 1) It is not CNSA 2.0 (PASS) despite \"mldsa87\" in \
+    its name: it pairs ML-DSA-87 (Table I) with ECDSA P-384 (Table II), and the advisory does not say what such a pair \
+    counts as, so it is rated CNSA 1.0 (INTERIM). 2) It is not ssh-mldsa44-ed25519, which pairs ML-DSA-44 with Ed25519, \
+    neither of them approved (FAIL). 3) It is new and may change: it comes from an IETF draft \
+    (draft-ietf-sshm-composite-sigs-01) and from OpenSSH development code (commit fc6f265, 2026-12-05); it is in no \
+    release and is off by default. 4) A name in a list does not mean the server can use it: the OpenSSH build must \
+    support it and a host key of this type must exist. 5) It does not make the connection quantum-safe: the key \
+    exchange decides that, and OpenSSH has no ML-KEM-1024 key exchange.";
+
+/// The same facts as `MLDSA87_P384_NOTE`, as report properties tools can filter on.
+pub fn mldsa87_p384_facts() -> Vec<(String, String)> {
+    [
+        ("composite_parts", "ML-DSA-87 (Table I) + ECDSA P-384 (Table II)"),
+        ("composite_source", "draft-ietf-sshm-composite-sigs-01; OpenSSH commit fc6f265 (in no release, off by default)"),
+        ("advisory_decides", "no: the advisory does not say what a composite of two approved algorithms counts as"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (String::from(k), String::from(v)))
+    .collect()
+}
+
+/// Whether an algorithm list names `ssh-mldsa87-p384` or its certificate form.
+fn names_mldsa87_p384(value: &str) -> bool {
+    value.split(',').map(|n| n.trim().trim_start_matches(['+', '-', '^'])).any(|n| {
+        n.eq_ignore_ascii_case(MLDSA87_P384) || n.eq_ignore_ascii_case("ssh-mldsa87-p384-cert")
+    })
+}
+
+/// Every signature algorithm OpenSSH knows (9.6; for the ML-DSA names 10.4 to 10.6 and the
+/// development code at commit ad8bbb1), and older names.
 const SIGNATURES: &[Entry] = &[
+    is("ssh-mldsa87-p384", Verdict::Interim, R_MLDSA87_P384, "ML-DSA-87 with ECDSA P-384."),
+    is("ssh-mldsa87-p384-cert", Verdict::Interim, R_MLDSA87_P384, "ML-DSA-87 with ECDSA P-384."),
+    is("ssh-mldsa44-ed25519", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    is("ssh-mldsa44-ed25519-cert", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    // The names OpenSSH 10.4 and 10.5 used for the same pair (renamed in 10.6).
+    is("ssh-mldsa44-ed25519@openssh.com", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    is("ssh-mldsa44-ed25519-cert-v01@openssh.com", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    unclear("ssh-xmss@openssh.com", XMSS_WHY, &[]),
+    unclear("ssh-xmss-cert-v01@openssh.com", XMSS_WHY, &[]),
     is("ecdsa-sha2-nistp384", Verdict::Interim, R_ECDSA, "ECDSA P-384 with SHA-384."),
     is("ecdsa-sha2-nistp384-cert-v01@openssh.com", Verdict::Interim, R_ECDSA, "ECDSA P-384 with SHA-384."),
     unclear("ecdsa-sha2-nistp521", P521_WHY, R_P521),
@@ -147,10 +196,21 @@ pub fn rate(keyword: &str, value: &str) -> Option<RiskAssessment> {
         "ciphers" => &CIPHER_TOPIC,
         "macs" => &MAC_TOPIC,
         "hostkeyalgorithms" | "pubkeyacceptedalgorithms" | "pubkeyacceptedkeytypes" | "casignaturealgorithms"
-        | "hostbasedacceptedalgorithms" | "hostbasedacceptedkeytypes" | "hostbasedkeytypes" => &SIGNATURE_TOPIC,
+        | "hostbasedacceptedalgorithms" | "hostbasedacceptedkeytypes" | "hostbasedkeytypes" => return Some(rate_signatures(value)),
         _ => return None,
     };
     Some(classify_list(value, ListDialect::OpenSsh, topic))
+}
+
+/// A signature list, with the notes on `ssh-mldsa87-p384` when the list names it.
+fn rate_signatures(value: &str) -> RiskAssessment {
+    let mut risk = classify_list(value, ListDialect::OpenSsh, &SIGNATURE_TOPIC);
+    if names_mldsa87_p384(value) {
+        risk.rationale.push(' ');
+        risk.rationale.push_str(MLDSA87_P384_NOTE);
+        risk.facts = mldsa87_p384_facts();
+    }
+    risk
 }
 
 /// The name OpenSSH stores a keyword under: the old `...KeyTypes` names are aliases of the
@@ -253,6 +313,8 @@ mod tests {
         assert_eq!(v("hostkeyalgorithms", "ecdsa-sha2-nistp384"), Verdict::Interim);
         assert_eq!(v("hostkeyalgorithms", "ecdsa-sha2-nistp384,rsa-sha2-512"), Verdict::NotRated);
         assert_eq!(v("kexalgorithms", "mlkem768x25519-sha256"), Verdict::Fail);
+        assert_eq!(v("kexalgorithms", "mlkem768nistp256-sha256"), Verdict::Fail);
+        assert_eq!(v("hostkeyalgorithms", "ssh-mldsa44-ed25519@openssh.com"), Verdict::Fail);
         assert_eq!(v("kexalgorithms", "ecdh-sha2-nistp384"), Verdict::Interim);
         assert!(rate("port", "22").is_none());
         assert_eq!(v("protocol", "2,1"), Verdict::NotRated);

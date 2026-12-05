@@ -19,12 +19,11 @@ pub mod postfix;
 pub mod v2;
 
 /// The shipped rule packs, built into the program: (file name, contents), in file name order.
-const BUILT_IN: [(&str, &str); 7] = [
+const BUILT_IN: [(&str, &str); 6] = [
     ("apache.toml", include_str!("../rules/vendors/apache.toml")),
     ("envoy.toml", include_str!("../rules/vendors/envoy.toml")),
     ("haproxy.toml", include_str!("../rules/vendors/haproxy.toml")),
     ("mysql-mariadb.toml", include_str!("../rules/vendors/mysql-mariadb.toml")),
-    ("openssh.toml", include_str!("../rules/vendors/openssh.toml")),
     ("postfix.toml", include_str!("../rules/vendors/postfix.toml")),
     ("sendmail.toml", include_str!("../rules/vendors/sendmail.toml")),
 ];
@@ -647,7 +646,6 @@ cert_directives = ["SSLCertificateFile", "SSLCACertificateFile", "ssl-crl", "cer
             "vendor.envoy.tls",
             "vendor.haproxy.tls",
             "vendor.mysql.mariadb",
-            "vendor.openssh",
             "vendor.sendmail.tls",
         ];
         assert_eq!(ids, expected);

@@ -7,7 +7,7 @@ ulimit -c 0
 cd "$(dirname "$0")/../fuzz"
 SECS="${1:-600}"; shift || true
 TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(policy redact certs nginx configs postgres docker k8s rulepack postfix binscan identify hello opensslcnf)
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(policy redact certs nginx configs postgres docker k8s rulepack postfix binscan identify hello opensslcnf sshpubkey)
 export PATH="$HOME/.cargo/bin:$PATH"
 export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_QUIET=1
 cargo afl build --release
