@@ -10,13 +10,17 @@ Branch: `feature/ssh-host-keys` (from `origin/main` 5f5791b). Backup: local bran
 | 0a | Plan audited and updated | Done | 11 findings fixed in the plan |
 | 1 | Wiring questions; per-release facts | Done | Default key files checked at every tag from 8.0p1 to 10.6p2 and at `ad8bbb1`; unit files and options checked on the test images |
 | 2 | User answers the open questions | Done | All five answered (user, 2026-12-05) |
-| 3 | Key reader, tests, fuzz target | Done | `ssh_pubkey.rs`; fuzz target `sshpubkey`: 60 s, 226 622 runs, 0 crashes, 0 hangs (`configs` target: 412 740 runs, 0 crashes) |
+| 3 | Key reader, tests, fuzz target | Done | `ssh_pubkey.rs`; fuzz target `sshpubkey` (see "Fuzzing") |
 | 4 | `openssh.toml` v2; new table names | Done | Every OpenSSH fact the reader uses is in the pack (see "Where things are") |
 | 5 | Rating rules and summary note | Done, changed | See "Changes from the plan" 3 to 6 |
 | 6 | Wire discovery | Done | Whole system, `--root`, named file; Windows `C:\ProgramData\ssh\sshd_config` added; end-to-end test with a disk image |
 | 7 | Distro check on 18 images | Done | See "Distro check" below |
-| 8 | Docs | Done | `usage.md` section "OpenSSH server"; classification guide rules 10 to 12 and table JSON |
-| 9 | Full checks | Done | `cargo test --workspace`, clippy (all targets, `micro`, `slim`, fuzz), fuzz check with `--locked`, shellcheck |
+| 8 | Docs | Done | `usage.md` section "OpenSSH server", "OpenSSH facts" and the note on old copies after an upgrade; `development.md`; classification guide rules 10 to 12 and table JSON |
+| 9 | Full checks | Done | `cargo test --workspace`, clippy (all targets, `micro`, `slim`, fuzz), fuzz check with `--locked`, shellcheck; the merge with `fix/rules-dir-exit-code` was built and tested (35 end-to-end tests pass) |
+| 10 | Facts moved to `openssh.toml` | Done | Commit `14c681b`; a rules folder copy may add facts, never drop or change what the shipped one reads |
+| 11 | Long fuzz run | Done | 30 minutes on all 15 targets (see "Fuzzing") |
+
+Commits on the branch: `523dedb` (host keys and service check), `14c681b` (facts in `openssh.toml`), `7eba253` (help for an old `openssh.toml` copy after an upgrade). Not pushed.
 
 ## Changes from the plan
 
@@ -57,6 +61,14 @@ Static build, run on all 18 images (2026-12-06). Each container made its default
 - Compared with the run before this feature (with the old OpenSSH pack): no SSH finding lost or changed in any of the 36 reports (system and fixtures); only the new service and host key rows were added.
 - A first run found the two gaps fixed above (the 10.4/10.5 ML-DSA names and `sshd@.service`).
 - Run again after the facts moved to `openssh.toml` (the check uses `--rules-dir` with the shipped packs, so the facts came from the folder): 119 host keys match `ssh-keygen -l` again, and the 623 SSH rows in the 72 reports have the same names and verdicts as before the move.
+
+## Fuzzing
+
+| When | Targets | Time | Result |
+|---|---|---|---|
+| After the key reader (`523dedb`) | `sshpubkey`, `configs` | 60 s each | 226 622 and 412 740 runs, 0 crashes, 0 hangs |
+| After the move to `openssh.toml` | `sshpubkey`, `configs` | 60 s each | 235 687 and 406 358 runs, 0 crashes, 0 hangs |
+| At `7eba253` | all 15 targets | 30 min each, in parallel | about 95 million runs, 0 crashes, 0 hangs; `sshpubkey` 4 144 698, `configs` 3 396 100, `identify` 8 054 312, `rulepack` 2 125 836 |
 
 ## Open questions
 
