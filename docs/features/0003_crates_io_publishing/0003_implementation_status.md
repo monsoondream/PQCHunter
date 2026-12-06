@@ -13,7 +13,8 @@ Last updated: 2026-12-06
 | 6 | Real install test | Done | `cargo install --path crates/pqchunter-cli --locked` into a scratch folder; from an empty folder the built-in Postfix and OpenSSH packs ran; `--rules-dir nope` gives "rules folder nope does not exist" |
 | 7 | Release path | Done | In a scratch copy with a throwaway git: the static x86_64 build packs and passes its smoke scan; the archive still has `rules/vendors` and `rules/policy` at the top |
 | 8 | All checks | Done | Tests, three clippy runs, fuzz check and clippy, shellcheck, bench build. Publish dry run repeated in a clean git copy without `--allow-dirty`: no warnings, the tree stays clean |
-| 9 | Owner: publish | Not started | |
+| 9 | Owner: publish | Done | Version 0.0.1 of all 12 crates is on crates.io (checked 2026-12-06) |
+| 10 | README for every crate | Done | On crates.io only `pqchunter-cli` showed a README. Each library crate now has a short `README.md` (what it is, that it is part of PQCHunter, `cargo install pqchunter-cli`, license) and `readme = "README.md"`; `cargo package --list` shows it in all 12 crates. Published 0.0.1 cannot change: the READMEs show from the next version |
 
 ## Open questions
 
