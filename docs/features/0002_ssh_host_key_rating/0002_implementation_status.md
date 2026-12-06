@@ -19,8 +19,9 @@ Branch: `feature/ssh-host-keys` (from `origin/main` 5f5791b). Backup: local bran
 | 9 | Full checks | Done | `cargo test --workspace`, clippy (all targets, `micro`, `slim`, fuzz), fuzz check with `--locked`, shellcheck; the merge with `fix/rules-dir-exit-code` was built and tested (35 end-to-end tests pass) |
 | 10 | Facts moved to `openssh.toml` | Done | Commit `14c681b`; a rules folder copy may add facts, never drop or change what the shipped one reads |
 | 11 | Long fuzz runs | Done | 30 minutes and 1 hour on all 15 targets (see "Fuzzing") |
+| 12 | Bad `--rules-dir` stops `all` | Done | The fix from `fix/rules-dir-exit-code` is on this branch: a rules folder that does not exist, holds no pack, or holds a refused `openssh.toml` stops `all` and `rulepack` with exit code 2 before scanning |
 
-Commits on the branch: `523dedb` (host keys and service check), `14c681b` (facts in `openssh.toml`), `7eba253` (help for an old `openssh.toml` copy after an upgrade). Not pushed.
+Commits on the branch: `523dedb` (host keys and service check), `14c681b` (facts in `openssh.toml`), `7eba253` (help for an old `openssh.toml` copy after an upgrade), `fa1afda` and `26a14a8` (status), `a079079` (`fuzz.sh` fix), `c768097` (bad `--rules-dir` stops `all`). Not pushed.
 
 ## Changes from the plan
 
