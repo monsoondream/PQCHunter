@@ -600,6 +600,7 @@ name = "pqchunter-configs"
 version = "0.0.1"
 dependencies = [
  "pqchunter-core",
+ "pqchunter-rulepack",
 ]
 
 [[package]]

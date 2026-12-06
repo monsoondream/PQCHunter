@@ -175,16 +175,67 @@ fn all_lists_each_certificate_once() {
     assert_eq!(code(&o), 1);
 }
 
+/// A rule pack of the user's own (the OpenSSH pack that once shipped): rated rows need `line_wins`.
+const OWN_PACK: &str = r#"[rulepack]
+id = "vendor.openssh"
+vendor = "OpenSSH"
+schema_version = 1
+capabilities = ["configs", "certificates"]
+# sshd_config(5): "for each keyword, the first obtained value will be used".
+line_wins = "first"
+list_dialect = "openssh"
+
+[discovery]
+max_depth = 2
+paths = [
+  "/etc/ssh/sshd_config",
+  "/etc/ssh/ssh_config",
+  "/usr/local/etc/ssh/sshd_config",
+  "C:\\ProgramData\\ssh\\sshd_config"
+]
+
+[artifact_extraction]
+cert_directives = [
+  "HostKey",
+  "TrustedUserCAKeys",
+  "RevokedKeys"
+]
+
+[[checks]]
+id = "openssh.kex.pqc"
+directive = "KexAlgorithms"
+kind = "key-exchange"
+default_category = "tls-and-key-establishment-hardening"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "OpenSSH KexAlgorithms should enable post-quantum key exchange (target ML-KEM-1024 for CNSA 2.0)."
+
+[[checks]]
+id = "openssh.ciphers.weak"
+directive = "Ciphers"
+deny_values = ["3des-cbc", "aes128-cbc", "aes192-cbc", "arcfour", "arcfour128", "arcfour256", "blowfish-cbc", "cast128-cbc"]
+default_category = "residual-or-weak-crypto-triage"
+quantum_security_level = 0
+policy_compliant = false
+rationale = "Remove legacy CBC/3DES/RC4 SSH ciphers."
+"#;
+
 #[test]
 fn rule_packs() {
-    let o = run(&["rulepack", "--rules-dir", RULES, &fixture("sshd/sshd_config")]);
+    let dir = Temp::new("own-pack");
+    dir.file("own.toml", OWN_PACK);
+    let own = dir.0.to_string_lossy().into_owned();
+    let o = run(&["rulepack", "--rules-dir", &own, &fixture("sshd/sshd_config")]);
     // A deny list can find FAIL but never prove PASS, so the Ciphers line is NOT RATED (exit 4).
     assert_eq!(code(&o), 4, "{}", stderr(&o));
     assert!(stderr(&o).contains("INTERIM KexAlgorithms ecdh-sha2-nistp384"));
     assert!(stderr(&o).contains("cannot give PASS"));
-    // Without --rules-dir the built-in packs give the same findings.
-    let built_in = run(&["rulepack", &fixture("sshd/sshd_config")]);
-    assert_eq!((code(&built_in), stderr(&built_in)), (code(&o), stderr(&o)));
+    // The shipped packs give the same findings built in and from their folder.
+    let cfg = dir.file("haproxy.cfg", "global\n  ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384\n");
+    let shipped = run(&["rulepack", "--rules-dir", RULES, &cfg]);
+    let built_in = run(&["rulepack", &cfg]);
+    assert_eq!(code(&shipped), 4, "{}", stderr(&shipped));
+    assert_eq!((code(&built_in), stderr(&built_in)), (code(&shipped), stderr(&shipped)));
     let empty = run(&["rulepack", "--rules-dir", "crates/pqchunter-rulepack/rules", &fixture("sshd/sshd_config")]);
     assert_eq!(code(&empty), 2, "a folder with no rule pack is an error");
     assert!(stderr(&empty).contains("no rule pack"));
@@ -264,12 +315,14 @@ fn flags_and_options() {
     let depth = run(&["all", "--max-depth", "two", &fixture("nginx/pass.conf")]);
     assert_eq!(code(&depth), 2);
     assert!(stderr(&depth).contains("--max-depth needs a whole number, not 'two'"));
+    // A rules folder that cannot be used stops the scan (exit code 2), even when the files scanned would pass.
     let bad = run(&["all", "--rules-dir", "crates/pqchunter-rulepack/rules", "--path", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&bad), 2, "{}", stderr(&bad));
     assert!(stderr(&bad).contains("no rule pack"), "{}", stderr(&bad));
-    // In `all`, like any other path that cannot be read, it is listed as not scanned.
     let missing = run(&["all", "--rules-dir", "no/such/folder", "--path", &fixture("nginx/pass.conf")]);
-    assert!(stderr(&missing).contains("NOT SCANNED no/such/folder"), "{}", stderr(&missing));
+    assert_eq!(code(&missing), 2, "{}", stderr(&missing));
     assert!(stderr(&missing).contains("rules folder no/such/folder does not exist"), "{}", stderr(&missing));
+    assert!(!stderr(&missing).contains("Result:"), "nothing is scanned: {}", stderr(&missing));
 }
 
 #[test]
@@ -626,4 +679,91 @@ fn a_named_standard_file_is_counted_once_and_a_packs_own_file_counts_as_checked(
     let o = run(&["--root", &image.to_string_lossy(), "all", "--path", &main.to_string_lossy()]);
     std::fs::remove_dir_all(&image).unwrap();
     assert!(stderr(&o).contains("Postfix: FAIL (1 FAIL); "), "{}", stderr(&o));
+}
+
+/// Made-up public keys (no real key): an ECDSA P-256 key and an Ed25519 key.
+const P256_PUB: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE= root@image";
+const ED25519_PUB: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH root@image";
+
+#[test]
+fn host_keys_in_a_disk_image_are_shown_but_never_change_the_result() {
+    let image = std::env::temp_dir().join(format!("pqchunter-e2e-hostkeys-{}", std::process::id()));
+    let write = |file: &str, text: &str| {
+        let p = image.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(
+        "etc/ssh/sshd_config",
+        "KexAlgorithms ecdh-sha2-nistp384\nCiphers aes256-gcm@openssh.com\nMACs hmac-sha2-512\n\
+         HostKeyAlgorithms ecdsa-sha2-nistp384\nPubkeyAcceptedAlgorithms ecdsa-sha2-nistp384\n",
+    );
+    write("etc/ssh/ssh_host_ecdsa_key.pub", P256_PUB);
+    write("etc/ssh/ssh_host_ed25519_key.pub", ED25519_PUB);
+    write("usr/lib/systemd/system/ssh.service", "[Service]\nEnvironmentFile=-/etc/default/ssh\nExecStart=/usr/sbin/sshd -D $SSHD_OPTS\n");
+    write("etc/default/ssh", "SSHD_OPTS=\n");
+    let plain = run(&["--root", &image.to_string_lossy(), "all"]);
+    // The RHEL 8 way: the crypto policy is passed on sshd's command line.
+    write(
+        "usr/lib/systemd/system/sshd.service",
+        "[Service]\nEnvironmentFile=-/etc/crypto-policies/back-ends/opensshserver.config\nExecStart=/usr/sbin/sshd -D $CRYPTO_POLICY\n",
+    );
+    write("etc/crypto-policies/back-ends/opensshserver.config", "CRYPTO_POLICY='-oCiphers=aes128-ctr'\n");
+    let policy = run(&["--root", &image.to_string_lossy(), "all"]);
+    std::fs::remove_dir_all(&image).unwrap();
+
+    // The keys are P-256 and Ed25519 (FAIL types), but they are shown, not rated: the result stays INTERIM.
+    let err = stderr(&plain);
+    assert_eq!(code(&plain), 3, "{err}");
+    assert!(err.contains("HostKeyAlgorithms allows ecdsa-sha2-nistp384 (CNSA 1.0), but no public key file of an ECDSA P-384 host key was found"), "{err}");
+    let bom = report(&plain);
+    let text = bom.to_string();
+    assert!(text.contains("/etc/ssh/ssh_host_ecdsa_key.pub: ECDSA P-256 public key."), "{text}");
+    assert!(text.contains("HostKeyAlgorithms allows none of ssh-ed25519, so sshd does not use this key."), "{text}");
+    assert!(!text.contains("AAAAC3NzaC1lZDI1NTE5") && !text.contains("root@image"), "no key data or comment in the report");
+    assert!(props(&bom, "pqchunter:value").iter().any(|v| v == "/usr/lib/systemd/system/ssh.service, /etc/default/ssh"));
+
+    // The service passes options: every list is NOT RATED.
+    let err = stderr(&policy);
+    assert_eq!(code(&policy), 4, "{err}");
+    assert!(err.contains("starts sshd with $CRYPTO_POLICY, which /etc/crypto-policies/back-ends/opensshserver.config sets"), "{err}");
+    assert!(err.contains("This file alone gives PASS."), "{err}");
+}
+
+#[test]
+fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
+    let scan = Temp::new("ssh-facts-scan");
+    let key = scan.0.join("k");
+    scan.file("k.pub", P256_PUB);
+    let config = scan.file("sshd_config", &format!("HostKey {}\nCiphers aes256-ctr\n", key.display()));
+    // A copy of the shipped OpenSSH pack with one fact changed: no code change is needed.
+    let packs = concat!(env!("CARGO_MANIFEST_DIR"), "/../pqchunter-rulepack/rules/vendors");
+    let shipped = std::fs::read_to_string(format!("{packs}/openssh.toml")).unwrap();
+    let changed = shipped.replacen("label = \"ECDSA P-256\"", "label = \"ECDSA P-256 (label from the folder)\"", 1);
+    assert_ne!(changed, shipped);
+    let own = Temp::new("ssh-facts-own");
+    own.file("openssh.toml", &changed);
+    let dir = own.0.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &scan.file("own.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
+    let report = std::fs::read_to_string(scan.0.join("own.json")).unwrap();
+    assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
+    assert!(report.contains("ECDSA P-256 (label from the folder) public key"), "{report}");
+    // A rules folder without an OpenSSH pack: the shipped facts are used.
+    let other = Temp::new("ssh-facts-other");
+    other.file("postfix.toml", &std::fs::read_to_string(format!("{packs}/postfix.toml")).unwrap());
+    let dir = other.0.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &scan.file("other.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
+    let report = std::fs::read_to_string(scan.0.join("other.json")).unwrap();
+    assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
+    assert!(report.contains("k.pub: ECDSA P-256 public key"), "{report}");
+    // A copy that drops a setting the shipped facts rate is refused: it could hide a FAIL.
+    let dropped = Temp::new("ssh-facts-dropped");
+    dropped.file("openssh.toml", &shipped.replacen("names = [\"Ciphers\"]", "names = [\"Port\"]", 1));
+    let dir = dropped.0.to_string_lossy().into_owned();
+    let o = run(&["rulepack", "--rules-dir", &dir, &config]);
+    assert_eq!(code(&o), 2, "{}", stderr(&o));
+    assert!(stderr(&o).contains("the setting Ciphers is missing or changed"), "{}", stderr(&o));
+    for t in [scan, own, other, dropped] {
+        std::fs::remove_dir_all(&t.0).ok();
+    }
 }

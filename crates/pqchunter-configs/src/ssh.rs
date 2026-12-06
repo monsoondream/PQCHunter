@@ -1,4 +1,5 @@
-//! OpenSSH algorithm names and their advisory grade.
+//! OpenSSH algorithm names and their advisory grade. Grades stay here, in code: the OpenSSH rule
+//! pack holds the other OpenSSH facts (keywords, key types, notes), never a verdict.
 //! Names come from `ssh -Q cipher`, `ssh -Q mac` and `ssh -Q key-sig` (OpenSSH 9.6p1), plus the
 //! older names in OpenSSH's own cipher.c, mac.c and key.c tables (OpenSSH 4.7 to 8.0); key
 //! exchange names are in the shared table in `pqchunter-core`.
@@ -6,6 +7,8 @@
 use pqchunter_core::advisory::{self as adv, Rule};
 use pqchunter_core::policy::{classify_list, Entry, Grade, Topic};
 use pqchunter_core::{classify_key_exchange_groups, ListDialect, RiskAssessment, RiskCategory, Verdict};
+use pqchunter_rulepack::openssh;
+use pqchunter_rulepack::v2::Value;
 
 const fn is(name: &'static str, v: Verdict, rules: &'static [&'static Rule], note: &'static str) -> Entry {
     Entry { name, grade: Grade::Is(v), level: 0, rules, note }
@@ -22,6 +25,8 @@ const R_P521: &[&Rule] = &[&adv::T2_ECDSA, &adv::A1_NOT_APPROVED];
 const R_RSA: &[&Rule] = &[&adv::T2_RSA_SIG];
 const R_SHA2: &[&Rule] = &[&adv::T2_SHA];
 const R_FLAG: &[&Rule] = &[&adv::A1_NOT_APPROVED];
+const R_MLDSA44: &[&Rule] = &[&adv::T1_MLDSA, &adv::A1_NOT_APPROVED];
+const R_MLDSA87_P384: &[&Rule] = &[&adv::T1_MLDSA, &adv::T2_ECDSA];
 
 /// The advisory sets the key size (256-bit) and no mode, so every AES-256 mode is CNSA 2.0.
 const CIPHERS: &[Entry] = &[
@@ -77,10 +82,25 @@ const TRUNCATED_WHY: &str =
     "SHA-512 with its output cut to 96 bits: the advisory names the hash (Table I), not how much of its output a MAC may keep.";
 
 const P521_WHY: &str = "Table II lists Curve P-384 only, but Action 1 leaves P-384 and P-521 out of the curves to flag.";
-const RSA_WHY: &str = "RSA needs at least a 3072-bit key (Table II); the key size is in the key file, which is not read.";
+const RSA_WHY: &str =
+    "RSA needs at least a 3072-bit key (Table II); the key size is not part of the algorithm name, so it is not rated.";
+const XMSS_WHY: &str =
+    "the advisory approves XMSS only for signing software and firmware, and says nothing about it for SSH keys.";
+const MLDSA44_NOTE: &str = "ML-DSA-44 with Ed25519: it resists quantum attack, but the advisory approves only \
+    ML-DSA-87 (Table I) and flags EdDSA (Action 1).";
 
-/// Every signature algorithm OpenSSH 9.6 knows, and older certificate names.
+/// Every signature algorithm OpenSSH knows (9.6; for the ML-DSA names 10.4 to 10.6 and the
+/// development code at commit ad8bbb1), and older names.
 const SIGNATURES: &[Entry] = &[
+    is("ssh-mldsa87-p384", Verdict::Interim, R_MLDSA87_P384, "ML-DSA-87 with ECDSA P-384."),
+    is("ssh-mldsa87-p384-cert", Verdict::Interim, R_MLDSA87_P384, "ML-DSA-87 with ECDSA P-384."),
+    is("ssh-mldsa44-ed25519", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    is("ssh-mldsa44-ed25519-cert", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    // The names OpenSSH 10.4 and 10.5 used for the same pair (renamed in 10.6).
+    is("ssh-mldsa44-ed25519@openssh.com", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    is("ssh-mldsa44-ed25519-cert-v01@openssh.com", Verdict::Fail, R_MLDSA44, MLDSA44_NOTE),
+    unclear("ssh-xmss@openssh.com", XMSS_WHY, &[]),
+    unclear("ssh-xmss-cert-v01@openssh.com", XMSS_WHY, &[]),
     is("ecdsa-sha2-nistp384", Verdict::Interim, R_ECDSA, "ECDSA P-384 with SHA-384."),
     is("ecdsa-sha2-nistp384-cert-v01@openssh.com", Verdict::Interim, R_ECDSA, "ECDSA P-384 with SHA-384."),
     unclear("ecdsa-sha2-nistp521", P521_WHY, R_P521),
@@ -139,28 +159,43 @@ pub const MAC_TOPIC: Topic = Topic { table: MACS, index: pqchunter_core::name_in
 pub const SIGNATURE_TOPIC: Topic =
     Topic { table: SIGNATURES, index: pqchunter_core::name_index!(SIGNATURES), describe: describe_signature, advice: adv::FIX_SSH_SIGNATURE, extra: &[] };
 
-/// Rating of one `sshd_config` keyword (lower case), `None` when the keyword is not rated.
+/// Rating of one `sshd_config` keyword (lower case), `None` when the keyword is not rated. Which
+/// kind of value a keyword holds is in the OpenSSH rule pack.
 pub fn rate(keyword: &str, value: &str) -> Option<RiskAssessment> {
-    let topic = match keyword {
-        "protocol" => return Some(rate_protocol(value)),
-        "kexalgorithms" => return Some(classify_key_exchange_groups(value, ListDialect::OpenSsh)),
-        "ciphers" => &CIPHER_TOPIC,
-        "macs" => &MAC_TOPIC,
-        "hostkeyalgorithms" | "pubkeyacceptedalgorithms" | "pubkeyacceptedkeytypes" | "casignaturealgorithms"
-        | "hostbasedacceptedalgorithms" | "hostbasedacceptedkeytypes" | "hostbasedkeytypes" => &SIGNATURE_TOPIC,
+    let (_, setting) = openssh::active().setting(keyword)?;
+    let topic = match setting.value {
+        Value::SshProtocol => return Some(rate_protocol(value)),
+        Value::SshKeyExchange => return Some(classify_key_exchange_groups(value, ListDialect::OpenSsh)),
+        Value::SshCiphers => &CIPHER_TOPIC,
+        Value::SshMacs => &MAC_TOPIC,
+        Value::SshHostKeyAlgorithms | Value::SshSignatures => &SIGNATURE_TOPIC,
+        Value::NotRated => return Some(RiskAssessment::not_rated(setting.why.as_deref().unwrap_or_default())),
         _ => return None,
     };
-    Some(classify_list(value, ListDialect::OpenSsh, topic))
+    let mut risk = classify_list(value, ListDialect::OpenSsh, topic);
+    let names: Vec<&str> = value.split(',').map(|n| n.trim().trim_start_matches(['+', '-', '^'])).collect();
+    add_notes(&mut risk, &names);
+    Some(risk)
 }
 
-/// The name OpenSSH stores a keyword under: the old `...KeyTypes` names are aliases of the
-/// `...Algorithms` ones (OpenSSH's servconf.h and readconf.c), so the first of either spelling is used.
-pub fn canonical(keyword: &str) -> &str {
-    match keyword {
-        "pubkeyacceptedkeytypes" => "pubkeyacceptedalgorithms",
-        "hostbasedacceptedkeytypes" | "hostbasedkeytypes" => "hostbasedacceptedalgorithms",
-        k => k,
+/// Adds the rule pack's notes about any of `names` (an algorithm list, or a host key type).
+pub fn add_notes(risk: &mut RiskAssessment, names: &[&str]) {
+    for note in openssh::active().notes_about(names) {
+        risk.rationale.push(' ');
+        risk.rationale.push_str(&note.text);
+        risk.facts.extend(note.facts.iter().cloned());
     }
+}
+
+/// The keyword OpenSSH stores a value under: old names (`PubkeyAcceptedKeyTypes`) share one
+/// value with the new one, so the first of either spelling is used.
+pub fn canonical(keyword: &str) -> &str {
+    openssh::active().setting(keyword).map_or(keyword, |(key, _)| key)
+}
+
+/// Whether the reader rates the keyword's value (an algorithm list).
+pub fn is_rated(keyword: &str) -> bool {
+    pqchunter_core::identify::in_sorted(&openssh::active().rated_keywords, keyword)
 }
 
 /// `Protocol`: SSH protocol 1 is allowed only by a server older than OpenSSH 7.4, which removed it
@@ -253,6 +288,8 @@ mod tests {
         assert_eq!(v("hostkeyalgorithms", "ecdsa-sha2-nistp384"), Verdict::Interim);
         assert_eq!(v("hostkeyalgorithms", "ecdsa-sha2-nistp384,rsa-sha2-512"), Verdict::NotRated);
         assert_eq!(v("kexalgorithms", "mlkem768x25519-sha256"), Verdict::Fail);
+        assert_eq!(v("kexalgorithms", "mlkem768nistp256-sha256"), Verdict::Fail);
+        assert_eq!(v("hostkeyalgorithms", "ssh-mldsa44-ed25519@openssh.com"), Verdict::Fail);
         assert_eq!(v("kexalgorithms", "ecdh-sha2-nistp384"), Verdict::Interim);
         assert!(rate("port", "22").is_none());
         assert_eq!(v("protocol", "2,1"), Verdict::NotRated);

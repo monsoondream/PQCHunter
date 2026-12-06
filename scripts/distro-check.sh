@@ -8,6 +8,10 @@
 # their default settings (whatever its package manager offers), then pqchunter scans the whole
 # system, the repository's test fixtures, and runs the live OpenSSL check. Postfix's own view of its
 # settings (`postconf`) is saved next to the results, to compare with what pqchunter read.
+# For OpenSSH it also makes host keys (the default ones, plus ECDSA P-384, RSA 2048 and 4096, and
+# ML-DSA-44 + Ed25519 where ssh-keygen has it), scans them through a test sshd_config, and checks
+# that each key's type and size match what ssh-keygen says in the same container. ssh-keygen runs
+# only inside the test containers.
 # Results go to <out-folder>/<image>/.
 set -eu
 
@@ -71,7 +75,22 @@ echo "openssl: $(openssl version 2>/dev/null)"
 if command -v postconf >/dev/null; then
   { echo "version: $(postconf -h mail_version)"; echo "## postconf -n"; postconf -n; echo "## postconf -P"; postconf -P; } >/out/postconf.txt 2>&1
 fi
+if command -v ssh-keygen >/dev/null; then
+  echo "openssh: $(sshd -V 2>&1 | grep -m 1 OpenSSH)"
+  # The default host keys, as the service makes them when it first starts.
+  ssh-keygen -A >/dev/null 2>&1
+  mkdir -p /tmp/hk
+  for t in "ecdsa -b 384" "rsa -b 2048" "rsa -b 4096" "mldsa44-ed25519"; do
+    ssh-keygen -q -t $t -N "" -C test -f "/tmp/hk/$(echo "$t" | tr -d " -")" >/dev/null 2>&1
+  done
+  for p in /etc/ssh/ssh_host_*_key.pub /tmp/hk/*.pub; do
+    [ -f "$p" ] || continue
+    echo "HostKey ${p%.pub}" >>/tmp/hk/sshd_config
+    echo "$p $(ssh-keygen -l -f "$p" | awk "{print \$1, \$NF}")" >>/out/keygen.txt
+  done
+fi
 cd /pq
+[ -f /tmp/hk/sshd_config ] && { ./pqchunter-cli --no-live-openssl --output /out/hostkeys.json configs /tmp/hk/sshd_config >/out/hostkeys.txt 2>&1; echo "hostkeys exit: $?"; }
 ./pqchunter-cli --output /out/system.json all --rules-dir /pq/rules/vendors >/out/system.txt 2>&1; echo "system exit: $?"
 ./pqchunter-cli --no-live-openssl --output /out/fixtures.json all --path /pq/fixtures --rules-dir /pq/rules/vendors >/out/fixtures.txt 2>&1; echo "fixtures exit: $?"
 ./pqchunter-cli --output /out/live.json openssl-live >/out/live.txt 2>&1; echo "live exit: $?"
@@ -88,3 +107,26 @@ for image in "$@"; do
     ) &
 done
 wait
+
+# Each host key's type and size must match what ssh-keygen said in the same container.
+status=0
+for dir in "$out"/*/; do
+    [ -f "$dir/keygen.txt" ] || continue
+    while read -r path bits type; do
+        case "$type" in
+            "(RSA)") want="RSA $bits-bit" ;;
+            "(DSA)") want="DSA $bits-bit" ;;
+            "(ECDSA)") want="ECDSA P-$bits" ;;
+            "(ED25519)") want="Ed25519" ;;
+            "(MLDSA44-ED25519)") want="ML-DSA-44 + Ed25519 composite" ;;
+            *) want="unknown type $type" ;;
+        esac
+        if grep -qF "$path: $want public key" "$dir/hostkeys.json"; then
+            echo "host key ok $(basename "$dir"): $path $want"
+        else
+            echo "HOST KEY MISMATCH $(basename "$dir"): $path is $bits $type"
+            status=1
+        fi
+    done <"$dir/keygen.txt"
+done
+exit "$status"
