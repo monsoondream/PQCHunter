@@ -7,6 +7,8 @@
 3. The workspace versions for internal crates can stay: they change nothing for local builds.
 4. Run the checks from `AGENTS.md`.
 
+The library crates' READMEs can be removed on their own: delete `crates/<name>/README.md` and the `readme = "README.md"` line in that crate's `Cargo.toml`. Nothing in the code uses them.
+
 ## After publishing
 
 A published version cannot be deleted, only yanked (hidden from new installs; programs that already use it keep working):

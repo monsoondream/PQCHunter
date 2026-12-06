@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Live check of the installed OpenSSL: asks the system's libssl what programs get by default"
+readme = "README.md"
 
 [dependencies]
 pqchunter-core = { workspace = true }

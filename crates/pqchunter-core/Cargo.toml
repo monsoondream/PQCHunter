@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Slim core domain model, Collector trait, and PQC/CNSA 2.0 risk primitives"
+readme = "README.md"
 
 [features]
 default = ["std"]
