@@ -537,6 +537,11 @@ fn main() {
             }
             let packs = load_rule_packs(rules_dir.as_deref(), &mut outputs);
             let whole_system = ctx.root.is_none() && scans_running_system(&paths);
+            // An openssh.toml in the rules folder gives the OpenSSH facts in place of the shipped one.
+            #[cfg(all(feature = "rulepack", feature = "configs"))]
+            if let Some(facts) = packs.as_ref().filter(|_| rules_dir.is_some()).and_then(RulePackEvaluator::openssh) {
+                pqchunter_rulepack::openssh::use_facts(facts);
+            }
             if whole_system {
                 // Otherwise it runs when a scanned OpenSSL configuration file first asks for it.
                 if let Some(source) = &ctx.live_openssl {

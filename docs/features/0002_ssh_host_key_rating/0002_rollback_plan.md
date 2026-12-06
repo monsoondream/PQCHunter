@@ -14,13 +14,18 @@ Backup branches stay local; never push them. The work is on the branch `feature/
 
 | File | Change |
 |------|--------|
+| `crates/pqchunter-rulepack/rules/vendors/openssh.toml` | now a v2 pack (layout `openssh`) with every OpenSSH fact; the v1 rows are gone |
+| `crates/pqchunter-rulepack/src/openssh.rs` (new) | the facts' types, checks, and the facts in use (shipped or from `--rules-dir`) |
+| `crates/pqchunter-rulepack/src/v2.rs`, `lib.rs`, `postfix.rs` | `openssh` layout, SSH value kinds, `list` flag; one OpenSSH pack at most |
+| `crates/pqchunter-configs/Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock` | `pqchunter-configs` now uses `pqchunter-rulepack` |
+| `crates/pqchunter-configs/src/ssh_keywords.rs` | removed (the keyword lists are in `openssh.toml`) |
 | `crates/pqchunter-configs/src/ssh_pubkey.rs` (new) | public key reader |
 | `crates/pqchunter-configs/src/ssh_hostkeys.rs` (new) | host key rows, default key files, summary note |
 | `crates/pqchunter-configs/src/sshd_service.rs` (new) | sshd service files and command-line options |
-| `crates/pqchunter-configs/src/lib.rs` | records `HostDSAKey`, `HostCertificate`, `RevokedKeys`; runs the two checks above; Windows `sshd_config` place; artifact paths looked up inside `--root` |
-| `crates/pqchunter-configs/src/ssh.rs` | ML-DSA and XMSS names in the signature table; notes for `ssh-mldsa87-p384` |
-| `crates/pqchunter-rulepack/rules/vendors/openssh.toml` | removed (v1 pack; its rows repeated the built-in reader) |
-| `crates/pqchunter-rulepack/src/lib.rs` | built-in pack list without `openssh.toml` |
+| `crates/pqchunter-configs/src/lib.rs`, `identify.rs` | keywords, file roles, places and identification from the pack; runs the two checks above; artifact paths looked up inside `--root` |
+| `crates/pqchunter-configs/src/ssh.rs` | ML-DSA and XMSS names in the signature table; keyword kinds and notes from the pack |
+| `crates/pqchunter-core/src/identify.rs` | `in_sorted` takes any string list |
+| `crates/pqchunter-cli/src/main.rs` | `all --rules-dir`: an `openssh.toml` there gives the OpenSSH facts |
 | `crates/pqchunter-core/src/advisory.rs` | SSH fix advice text |
 | `crates/pqchunter-core/src/model.rs`, `crates/pqchunter-cdx/src/lib.rs` | `facts` on a finding, shown as `pqchunter:<name>` properties |
 | `crates/pqchunter-core/src/walk.rs` | `read_file_at_most` (read with a smaller size limit) |
@@ -31,8 +36,8 @@ Backup branches stay local; never push them. The work is on the branch `feature/
 
 ## Roll back only this feature (keep later fixes)
 
-1. Restore the old pack and its place in the built-in list: `git checkout backup/0002-before-ssh-keys -- crates/pqchunter-rulepack/rules/vendors/openssh.toml crates/pqchunter-rulepack/src/lib.rs`.
-2. Remove the three new files in `crates/pqchunter-configs/src/` and their calls in `lib.rs`; remove the fuzz target and the e2e test.
+1. Restore the old pack, the reader's compiled keyword lists and the rule pack code: `git checkout backup/0002-before-ssh-keys -- crates/pqchunter-rulepack crates/pqchunter-configs crates/pqchunter-core/src/identify.rs crates/pqchunter-cli/src/main.rs Cargo.lock fuzz/Cargo.lock`, then keep any later fixes in those files by hand.
+2. Remove the fuzz target and the e2e tests for host keys and OpenSSH facts.
 3. Keep the new algorithm names in the tables if they are correct on their own: a missing name is only NOT RATED, a rated name needs its source.
 4. Remove the doc sections; run `crates/pqchunter-cli/tests/classification_doc.rs` so the guide tables match the code again.
 5. Run the checks from `AGENTS.md`.

@@ -1,0 +1,425 @@
+# OpenSSH (rule pack v2: facts only).
+#
+# OpenSSH's files are read by the built-in OpenSSH reader: sshd_config and ssh_config with their
+# includes, the first value of each keyword, Match blocks. This file holds the facts that reader
+# uses and that change with OpenSSH releases or distributions: the keywords and their old names,
+# where the files are, the host key files sshd tries, the public key types, how the sshd service
+# passes options to sshd, and notes said with some algorithm names. A new release that only
+# changes these needs an edit here, not in the program's code.
+#
+# What each algorithm name is worth (PASS, INTERIM, FAIL, NOT RATED) is not here: it follows the
+# advisory and stays in the program's built-in tables, so no rule pack can change a verdict.
+#
+# With --rules-dir, an openssh.toml in that folder is used instead of this one; without one, the
+# shipped copy is used.
+#
+# Covered: OpenSSH 8.0 and later. Checked at every release tag from V_8_0_P1 to V_10_6_P2 and at
+# the development commit ad8bbb1 of openssh-portable, and on 18 Linux images
+# (scripts/distro-check.sh).
+
+[rulepack]
+id = "vendor.openssh"
+vendor = "OpenSSH"
+schema_version = 2
+layout = "openssh"
+docs = [
+  "https://man.openbsd.org/sshd_config",
+  "https://man.openbsd.org/ssh_config",
+  "https://man.openbsd.org/sshd",
+  "https://github.com/openssh/openssh-portable/blob/V_10_6_P2/servconf.c",
+  "https://github.com/openssh/openssh-portable/blob/V_10_6_P2/readconf.c",
+  "https://github.com/openssh/openssh-portable/blob/V_10_6_P2/sshd.c",
+  "https://github.com/openssh/openssh-portable/blob/V_10_6_P2/sshkey.c",
+  "https://github.com/openssh/openssh-portable/blob/V_10_6_P2/myproposal.h",
+  "https://github.com/openssh/openssh-portable/blob/ad8bbb13034a59bc04c2f68c4717ca782dbc7cc0/servconf.c",
+  "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html",
+  "https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html",
+]
+
+[discovery]
+main = "/etc/ssh/sshd_config"
+
+# The settings the reader records (no other line reaches a report). The first name is the one
+# the manual uses; the others are old names of the same keyword, and OpenSSH uses the first line
+# of either (servconf.c and readconf.c keyword tables). `list = true`: the list chooses the
+# algorithms of every connection, so a server whose files do not set it gets a row saying sshd
+# uses its built-in list.
+[[settings]]
+names = ["KexAlgorithms"]
+value = "ssh-key-exchange"
+list = true
+
+[[settings]]
+names = ["Ciphers"]
+value = "ssh-ciphers"
+list = true
+
+[[settings]]
+names = ["MACs"]
+value = "ssh-macs"
+list = true
+
+[[settings]]
+names = ["HostKeyAlgorithms"]
+value = "ssh-host-key-algorithms"
+list = true
+
+# PubkeyAcceptedKeyTypes is the name before OpenSSH 8.5.
+[[settings]]
+names = ["PubkeyAcceptedAlgorithms", "PubkeyAcceptedKeyTypes"]
+value = "ssh-signatures"
+list = true
+
+[[settings]]
+names = ["CASignatureAlgorithms"]
+value = "ssh-signatures"
+
+# HostbasedKeyTypes is the client's name before OpenSSH 8.5.
+[[settings]]
+names = ["HostbasedAcceptedAlgorithms", "HostbasedAcceptedKeyTypes", "HostbasedKeyTypes"]
+value = "ssh-signatures"
+
+[[settings]]
+names = ["Protocol"]
+value = "ssh-protocol"
+
+# HostDSAKey is an old name of HostKey (servconf.c).
+[[settings]]
+names = ["HostKey", "HostDSAKey"]
+value = "ssh-host-key"
+
+[[settings]]
+names = ["HostCertificate"]
+value = "ssh-host-certificate"
+
+[[settings]]
+names = ["RevokedKeys"]
+value = "ssh-revoked-keys"
+
+[[settings]]
+names = ["TrustedUserCAKeys"]
+value = "ssh-ca-keys"
+
+# Since OpenSSH 9.1.
+[[settings]]
+names = ["RequiredRSASize"]
+value = "ssh-required-rsa-size"
+
+[openssh]
+# The main sshd_config of a system: OpenSSH's default place, the /usr/local build, and Windows.
+# The sshd service is checked only for these files (on the scanned system or inside --root).
+server_configs = ["/etc/ssh/sshd_config", "/usr/local/etc/ssh/sshd_config", 'C:\ProgramData\ssh\sshd_config']
+# The client's system-wide file.
+client_configs = ["/etc/ssh/ssh_config"]
+
+# Every keyword sshd_config and ssh_config accept (lower case, sorted), from OpenSSH's keyword
+# tables (servconf.c and readconf.c) and its manual pages, with old, renamed and distribution
+# keywords kept so older files are recognised. A file is known as OpenSSH's by its keywords.
+server_keywords = [
+  "acceptenv", "addressfamily", "afstokenpassing", "agentsocketpath", "allowagentforwarding",
+  "allowgroups", "allowstreamlocalforwarding", "allowtcpforwarding", "allowusers",
+  "authenticationmethods", "authorizedkeyscommand", "authorizedkeyscommanduser",
+  "authorizedkeysfile", "authorizedkeysfile2", "authorizedprincipalscommand",
+  "authorizedprincipalscommanduser", "authorizedprincipalsfile", "banner", "casignaturealgorithms",
+  "challengeresponseauthentication", "channeltimeout", "checkmail", "chrootdirectory", "ciphers",
+  "clientalivecountmax", "clientaliveinterval", "compression", "debianbanner", "denygroups",
+  "denyusers", "disableforwarding", "dsaauthentication", "exposeauthinfo", "fingerprinthash",
+  "forcecommand", "gatewayports", "gssapiauthentication", "gssapicleanupcredentials",
+  "gssapidelegatecredentials", "gssapikexalgorithms", "gssapikeyexchange",
+  "gssapistorecredentialsonrekey", "gssapistrictacceptorcheck", "hostbasedacceptedalgorithms",
+  "hostbasedacceptedkeytypes", "hostbasedauthentication", "hostbasedusesnamefrompacketonly",
+  "hostcertificate", "hostdsakey", "hostkey", "hostkeyagent", "hostkeyalgorithms", "ignorerhosts",
+  "ignoreuserknownhosts", "include", "ipqos", "kbdinteractiveauthentication", "keepalive",
+  "kerberosauthentication", "kerberosgetafstoken", "kerberosorlocalpasswd", "kerberostgtpassing",
+  "kerberosticketcleanup", "kexalgorithms", "keyregenerationinterval", "listenaddress",
+  "logingracetime", "loglevel", "logverbose", "macs", "match", "maxauthtries", "maxsessions",
+  "maxstartups", "modulifile", "pamservicename", "passwordauthentication", "permitemptypasswords",
+  "permitlisten", "permitopen", "permitrootlogin", "permittty", "permittunnel",
+  "permituserenvironment", "permituserrc", "persourcemaxstartups", "persourcenetblocksize",
+  "persourcepenalties", "persourcepenaltyexemptlist", "pidfile", "port", "printlastlog",
+  "printmotd", "protocol", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes",
+  "pubkeyauthentication", "pubkeyauthoptions", "rdomain", "refuseconnection", "rekeylimit",
+  "requiredrsasize", "reversemappingcheck", "revokedkeys", "rhostsauthentication",
+  "rhostsrsaauthentication", "rsaauthentication", "securitykeyprovider", "serverkeybits", "setenv",
+  "skeyauthentication", "sshdauthpath", "sshdsessionpath", "streamlocalbindmask",
+  "streamlocalbindunlink", "strictmodes", "subsystem", "syslogfacility", "tcpkeepalive",
+  "trustedusercakeys", "unusedconnectiontimeout", "usedns", "uselogin", "usepam",
+  "useprivilegeseparation", "verifyreversemapping", "versionaddendum", "warnweakcrypto",
+  "x11displayoffset", "x11forwarding", "x11uselocalhost", "xauthlocation"
+]
+client_keywords = [
+  "addkeystoagent", "addressfamily", "afstokenpassing", "batchmode", "bindaddress",
+  "bindinterface", "canonicaldomains", "canonicalizefallbacklocal", "canonicalizehostname",
+  "canonicalizemaxdots", "canonicalizepermittedcnames", "casignaturealgorithms", "certificatefile",
+  "challengeresponseauthentication", "channeltimeout", "checkhostip", "cipher", "ciphers",
+  "clearallforwardings", "compression", "compressionlevel", "connectionattempts", "connecttimeout",
+  "controlmaster", "controlpath", "controlpersist", "dsaauthentication", "dynamicforward",
+  "enableescapecommandline", "enablesshkeysign", "escapechar", "exitonforwardfailure",
+  "fallbacktorsh", "fingerprinthash", "forkafterauthentication", "forwardagent", "forwardx11",
+  "forwardx11timeout", "forwardx11trusted", "gatewayports", "globalknownhostsfile",
+  "globalknownhostsfile2", "gssapiauthentication", "gssapiclientidentity",
+  "gssapidelegatecredentials", "gssapikexalgorithms", "gssapikeyexchange",
+  "gssapirenewalforcesrekey", "gssapiserveridentity", "gssapitrustdns", "hashknownhosts", "host",
+  "hostbasedacceptedalgorithms", "hostbasedauthentication", "hostbasedkeytypes",
+  "hostkeyalgorithms", "hostkeyalias", "hostname", "identitiesonly", "identityagent",
+  "identityfile", "identityfile2", "ignoreunknown", "include", "ipqos",
+  "kbdinteractiveauthentication", "kbdinteractivedevices", "keepalive", "kerberosauthentication",
+  "kerberostgtpassing", "kexalgorithms", "knownhostscommand", "localcommand", "localforward",
+  "loglevel", "logverbose", "macs", "match", "nohostauthenticationforlocalhost",
+  "numberofpasswordprompts", "obscurekeystroketiming", "passwordauthentication",
+  "permitlocalcommand", "permitremoteopen", "pkcs11provider", "port", "preferredauthentications",
+  "protocol", "proxycommand", "proxyjump", "proxyusefdpass", "pubkeyacceptedalgorithms",
+  "pubkeyacceptedkeytypes", "pubkeyauthentication", "refuseconnection", "rekeylimit",
+  "remotecommand", "remoteforward", "requesttty", "requiredrsasize", "revokedhostkeys",
+  "rhostsauthentication", "rhostsrsaauthentication", "rsaauthentication", "securitykeyprovider",
+  "sendenv", "serveralivecountmax", "serveraliveinterval", "sessiontype", "setenv",
+  "skeyauthentication", "smartcarddevice", "stdinnull", "streamlocalbindmask",
+  "streamlocalbindunlink", "stricthostkeychecking", "syslogfacility", "tag", "tcpkeepalive",
+  "tisauthentication", "tunnel", "tunneldevice", "updatehostkeys", "useprivilegedport", "user",
+  "userknownhostsfile", "userknownhostsfile2", "useroaming", "usersh", "verifyhostkeydns",
+  "versionaddendum", "visualhostkey", "warnweakcrypto", "xauthlocation"
+]
+# Keywords only OpenSSH uses: its cryptography and authentication settings. Generic words it shares
+# with other programs (Include, Port, User, Match ...) are valid lines but no sign of OpenSSH.
+sign_keywords = [
+  "authorizedkeysfile", "casignaturealgorithms", "challengeresponseauthentication", "ciphers",
+  "clientaliveinterval", "forwardagent", "gssapiauthentication", "hostbasedacceptedalgorithms",
+  "hostbasedacceptedkeytypes", "hostbasedkeytypes", "hostcertificate", "hostkey",
+  "hostkeyalgorithms", "identityfile", "kbdinteractiveauthentication", "kexalgorithms",
+  "listenaddress", "logingracetime", "macs", "maxauthtries", "passwordauthentication",
+  "permitemptypasswords", "permitrootlogin", "proxycommand", "proxyjump",
+  "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "pubkeyauthentication", "requiredrsasize",
+  "serveraliveinterval", "stricthostkeychecking", "trustedusercakeys", "usepam",
+  "userknownhostsfile", "x11forwarding"
+]
+
+[openssh.host_keys]
+# sshd refuses a smaller RSA key whatever RequiredRSASize says (SSH_RSA_MINIMUM_MODULUS_SIZE in
+# sshkey.h, the same from 8.0 to ad8bbb1).
+rsa_minimum_bits = 1024
+not_proof = "Not rated: sshd signs with the private key, which is never opened, and ignores a public key file that does not match it, so this file does not prove which key the server uses."
+quantum_note = "Host keys only sign the start of a connection; whether recorded traffic can be read later depends on the key exchange (KexAlgorithms), and OpenSSH has no ML-KEM-1024 key exchange, so no OpenSSH key exchange is CNSA 2.0 (PASS)."
+
+# Files sshd tries when sshd_config has no HostKey line, in the folder of sshd_config
+# (servconf.c, fill_default_server_options, checked at every release tag from V_8_0_P1 to
+# V_10_6_P2 and at ad8bbb1). `note` says which releases or builds try the file.
+[[openssh.host_keys.default_files]]
+name = "ssh_host_rsa_key"
+
+[[openssh.host_keys.default_files]]
+name = "ssh_host_ecdsa_key"
+
+[[openssh.host_keys.default_files]]
+name = "ssh_host_ed25519_key"
+
+[[openssh.host_keys.default_files]]
+name = "ssh_host_xmss_key"
+note = "Only OpenSSH 8.0 to 10.0 built with XMSS support try this file."
+
+[[openssh.host_keys.default_files]]
+name = "ssh_host_mldsa44_ed25519_key"
+note = "Only OpenSSH 10.4 and later try this file, and only a build with ML-DSA support can use it."
+
+[[openssh.host_keys.default_files]]
+name = "ssh_host_mldsa87_p384_key"
+note = "Only OpenSSH development code after 10.6 tries this file (checked at commit ad8bbb1, in no release yet), and only a build with ML-DSA and OpenSSL support can use it."
+
+# Names in sshd's built-in HostKeyAlgorithms list (myproposal.h, KEX_DEFAULT_PK_ALG) that the
+# report points to when no host key of that type was found. In 8.0 and 8.1 the ECDSA names are
+# added only when built with OpenSSL; from 8.2 they are always named and sshd drops them at run
+# time when built without it.
+[[openssh.host_keys.built_in]]
+name = "ecdsa-sha2-nistp384"
+releases = "in every release from 8.0 built with OpenSSL"
+
+# Key types OpenSSH writes in public key files (sshkey.c and the ssh-*.c key tables, 8.0 to
+# ad8bbb1; RFC 4253 section 6.6, RFC 5656 section 3.1, RFC 8332). `inner` is the type inside the
+# key data. `size`: "number" (the size of the n-th number after the type name, `number` counted
+# from 0), "curve" (the curve name after it must be `curve`), or "none". `algorithms`: the
+# signature names sshd may use the key with (default: `inner`). `rsa`: the advisory's RSA size
+# rules apply.
+[[openssh.key_types]]
+name = "ssh-rsa"
+inner = "ssh-rsa"
+label = "RSA"
+size = "number"
+number = 1
+algorithms = ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+rsa = true
+
+# rsa-sha2-256 and rsa-sha2-512 are signature names, but OpenSSH also reads them as the first
+# word of an RSA key line.
+[[openssh.key_types]]
+name = "rsa-sha2-256"
+inner = "ssh-rsa"
+label = "RSA"
+size = "number"
+number = 1
+algorithms = ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+rsa = true
+
+[[openssh.key_types]]
+name = "rsa-sha2-512"
+inner = "ssh-rsa"
+label = "RSA"
+size = "number"
+number = 1
+algorithms = ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+rsa = true
+
+[[openssh.key_types]]
+name = "ssh-dss"
+inner = "ssh-dss"
+label = "DSA"
+size = "number"
+number = 0
+
+[[openssh.key_types]]
+name = "ecdsa-sha2-nistp256"
+inner = "ecdsa-sha2-nistp256"
+label = "ECDSA P-256"
+size = "curve"
+curve = "nistp256"
+
+[[openssh.key_types]]
+name = "ecdsa-sha2-nistp384"
+inner = "ecdsa-sha2-nistp384"
+label = "ECDSA P-384"
+size = "curve"
+curve = "nistp384"
+
+[[openssh.key_types]]
+name = "ecdsa-sha2-nistp521"
+inner = "ecdsa-sha2-nistp521"
+label = "ECDSA P-521"
+size = "curve"
+curve = "nistp521"
+
+[[openssh.key_types]]
+name = "sk-ecdsa-sha2-nistp256@openssh.com"
+inner = "sk-ecdsa-sha2-nistp256@openssh.com"
+label = "ECDSA P-256 security key"
+size = "curve"
+curve = "nistp256"
+
+[[openssh.key_types]]
+name = "webauthn-sk-ecdsa-sha2-nistp256@openssh.com"
+inner = "sk-ecdsa-sha2-nistp256@openssh.com"
+label = "ECDSA P-256 security key"
+size = "curve"
+curve = "nistp256"
+
+[[openssh.key_types]]
+name = "ssh-ed25519"
+inner = "ssh-ed25519"
+label = "Ed25519"
+size = "none"
+
+[[openssh.key_types]]
+name = "sk-ssh-ed25519@openssh.com"
+inner = "sk-ssh-ed25519@openssh.com"
+label = "Ed25519 security key"
+size = "none"
+
+[[openssh.key_types]]
+name = "ssh-xmss@openssh.com"
+inner = "ssh-xmss@openssh.com"
+label = "XMSS"
+size = "none"
+
+[[openssh.key_types]]
+name = "ssh-mldsa44-ed25519"
+inner = "ssh-mldsa44-ed25519"
+label = "ML-DSA-44 + Ed25519 composite"
+size = "none"
+
+# The name OpenSSH 10.4 and 10.5 used for the same pair (renamed in 10.6; seen on Ubuntu 26.10).
+[[openssh.key_types]]
+name = "ssh-mldsa44-ed25519@openssh.com"
+inner = "ssh-mldsa44-ed25519@openssh.com"
+label = "ML-DSA-44 + Ed25519 composite"
+size = "none"
+
+[[openssh.key_types]]
+name = "ssh-mldsa87-p384"
+inner = "ssh-mldsa87-p384"
+label = "ML-DSA-87 + ECDSA P-384 composite"
+size = "none"
+
+[openssh.service]
+# Folders systemd reads system service files from, the first one winning (systemd.unit(5),
+# "Unit File Load Path"; /lib/systemd/system where /lib is not a link to /usr/lib).
+unit_dirs = [
+  "/etc/systemd/system",
+  "/run/systemd/system",
+  "/run/systemd/generator",
+  "/usr/local/lib/systemd/system",
+  "/usr/lib/systemd/system",
+  "/lib/systemd/system",
+]
+# sshd service names: Debian and Ubuntu use ssh, the RHEL family, Arch and others sshd; the @
+# forms start one sshd for each connection (socket activation).
+units = ["ssh.service", "sshd.service", "ssh@.service", "sshd@.service"]
+# sshd's options: the getopt string in sshd.c, the same from 8.0 to ad8bbb1 except G and V
+# (added later, they take no value). A letter followed by ":" takes a value.
+options = "C:E:b:c:f:g:h:k:o:p:u:46DGQRTdeiqrtV"
+# -f names another configuration file, so it can set any list.
+sets_lists = "f"
+# -h adds a host key, -c a host certificate.
+adds_keys = "hc"
+# -o: its value is read as one sshd_config line, before the file (the first value wins). It counts
+# when it sets a keyword recorded above, or Include.
+config_line = "o"
+
+# Said with every finding that names ssh-mldsa87-p384 (in an algorithm list, or as a host key
+# type), so the name is not misread.
+[[openssh.notes]]
+names = ["ssh-mldsa87-p384", "ssh-mldsa87-p384-cert"]
+text = "About ssh-mldsa87-p384: 1) It is not CNSA 2.0 (PASS) despite \"mldsa87\" in its name: it pairs ML-DSA-87 (Table I) with ECDSA P-384 (Table II), and the advisory does not say what such a pair counts as, so it is rated CNSA 1.0 (INTERIM). 2) It is not ssh-mldsa44-ed25519, which pairs ML-DSA-44 with Ed25519, neither of them approved (FAIL). 3) It is new and may change: it comes from an IETF draft (draft-ietf-sshm-composite-sigs-01) and from OpenSSH development code (commit fc6f265, 2026-12-05); it is in no release and is off by default. 4) A name in a list does not mean the server can use it: the OpenSSH build must support it and a host key of this type must exist. 5) It does not make the connection quantum-safe: the key exchange decides that, and OpenSSH has no ML-KEM-1024 key exchange."
+facts = [
+  ["composite_parts", "ML-DSA-87 (Table I) + ECDSA P-384 (Table II)"],
+  ["composite_source", "draft-ietf-sshm-composite-sigs-01; OpenSSH commit fc6f265 (in no release, off by default)"],
+  ["advisory_decides", "no: the advisory does not say what a composite of two approved algorithms counts as"],
+]
+
+# Small configurations and the rows they must give (`keyword: VERDICT`, in report order), read by
+# the built-in reader on every test run. None is the scanned system's own file, so the service
+# is "not checked" (INFO) and no default host key file exists next to it.
+[[samples]]
+main = """
+KexAlgorithms ecdh-sha2-nistp384
+Ciphers aes256-gcm@openssh.com,aes256-ctr
+MACs hmac-sha2-512-etm@openssh.com
+HostKeyAlgorithms ecdsa-sha2-nistp384,ssh-mldsa87-p384
+PubkeyAcceptedKeyTypes ssh-ed25519
+PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384
+"""
+expect = [
+  "kexalgorithms: INTERIM",
+  "ciphers: PASS",
+  "macs: PASS",
+  "hostkeyalgorithms: INTERIM",
+  "pubkeyacceptedkeytypes: FAIL",
+  "pubkeyacceptedalgorithms: INFO",
+  "service: INFO",
+]
+
+[[samples]]
+main = """
+# No list set: sshd's built-in lists apply. Relative key paths: the reader does not open them.
+Port 22
+HostKey keys/ssh_host_ed25519_key
+HostDSAKey keys/ssh_host_dsa_key
+RequiredRSASize 3072
+"""
+expect = [
+  "hostkey: INFO",
+  "hostdsakey: INFO",
+  "requiredrsasize: INFO",
+  "kexalgorithms: NOT RATED",
+  "ciphers: NOT RATED",
+  "macs: NOT RATED",
+  "hostkeyalgorithms: NOT RATED",
+  "pubkeyacceptedalgorithms: NOT RATED",
+  "service: INFO",
+]

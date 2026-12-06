@@ -13,7 +13,6 @@ pub mod openssl_cnf;
 mod openssl_rate;
 pub mod ssh;
 mod ssh_hostkeys;
-mod ssh_keywords;
 pub mod ssh_pubkey;
 mod sshd_service;
 
@@ -24,6 +23,8 @@ use pqchunter_core::{
     Capability, Collector, CollectorOutput, ConfigObservation, ReferencedArtifact, RiskAssessment, ScanContext,
     ScanError,
 };
+use pqchunter_rulepack::openssh;
+use pqchunter_rulepack::v2::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -105,10 +106,24 @@ impl Dialect {
         }
     }
 
-    /// Cryptography settings recorded for this program (lower case, `-` written as `_`).
+    const fn is_ssh(self) -> bool {
+        matches!(self, Self::SshServer | Self::SshClient | Self::SshEither)
+    }
+
+    /// Whether a setting (lower case, `-` written as `_`) is recorded for this program. OpenSSH's
+    /// settings are listed in its rule pack.
+    fn records(self, key: &str) -> bool {
+        if self.is_ssh() {
+            openssh::active().setting(key).is_some()
+        } else {
+            self.recorded().contains(&key)
+        }
+    }
+
+    /// Cryptography settings recorded for this program, other than OpenSSH.
     fn recorded(self) -> &'static [&'static str] {
         match self {
-            Self::SshServer | Self::SshClient | Self::SshEither => &SSH_RECORDED,
+            Self::SshServer | Self::SshClient | Self::SshEither => &[],
             Self::OpenSsl => &[
                 "cipherstring", "ciphersuites", "minprotocol", "maxprotocol", "groups", "curves",
                 "signaturealgorithms", "protocol", "certificate",
@@ -142,15 +157,8 @@ impl Dialect {
     }
 }
 
-/// Settings that name a file: (setting, role). The file is recorded here; only the public key
-/// file of a server's host key is read (`ssh_hostkeys`), never a private key.
-/// `HostDSAKey` is an old name of `HostKey` (OpenSSH's servconf.c).
-const FILE_SETTINGS: [(&str, &str); 10] = [
-    ("hostkey", "private-key-ref"),
-    ("hostdsakey", "private-key-ref"),
-    ("hostcertificate", "ssh-host-certificate"),
-    ("revokedkeys", "ssh-revoked-keys"),
-    ("trustedusercakeys", "ssh-ca-keys"),
+/// Settings that name a file: (setting, role), for programs other than OpenSSH.
+const FILE_SETTINGS: [(&str, &str); 5] = [
     ("certificate", "certificate"),
     ("ssl_ca", "ca-bundle"),
     ("ssl_capath", "ca-bundle"),
@@ -257,9 +265,9 @@ impl Reader {
                     scope = SshScope::Conditional;
                 }
                 "include" | "includedir" => self.include(&value, &base, dialect, depth, &mut scope, out),
-                k if dialect.recorded().contains(&k) => {
+                k if dialect.records(k) => {
                     let risk = self.assess(dialect, &key, &value, scope, &name, idx as u64 + 1);
-                    self.artifact(&key, &value, &base, out);
+                    self.artifact(dialect, &key, &value, &base, out);
                     if dialect == Dialect::SshServer {
                         self.server_line(&key, &value, scope, out.config_observations.len());
                     }
@@ -277,8 +285,8 @@ impl Reader {
         scope
     }
 
-    fn artifact(&mut self, key: &str, value: &str, base: &Path, out: &mut CollectorOutput) {
-        let Some(&(_, role)) = FILE_SETTINGS.iter().find(|(k, _)| *k == key) else { return };
+    fn artifact(&mut self, dialect: Dialect, key: &str, value: &str, base: &Path, out: &mut CollectorOutput) {
+        let Some(role) = file_role(dialect, key) else { return };
         let full = if Path::new(value).is_absolute() { PathBuf::from(value) } else { base.join(value) };
         let full = full.to_string_lossy().into_owned();
         if self.artifacts.insert((full.clone(), role)) {
@@ -293,18 +301,19 @@ impl Reader {
     /// Notes a line the host key check needs; `row` is the row it gets.
     fn server_line(&mut self, key: &str, value: &str, scope: SshScope, row: usize) {
         let lines = &mut self.server;
-        match key {
-            "hostkey" | "hostdsakey" => lines.keys.push((row, scope == SshScope::Conditional)),
-            "hostcertificate" => lines.certs.push(row),
-            "hostkeyalgorithms" if scope == SshScope::Unknown => lines.algorithms_unsure = true,
-            "hostkeyalgorithms" if scope == SshScope::Global && lines.algorithms.is_none() => lines.algorithms = Some(row),
-            "requiredrsasize" if scope == SshScope::Global && lines.rsa_min.is_none() => lines.rsa_min = Some(value.to_string()),
+        let Some((_, setting)) = openssh::active().setting(key) else { return };
+        match setting.value {
+            Value::SshHostKey => lines.keys.push((row, scope == SshScope::Conditional)),
+            Value::SshHostCertificate => lines.certs.push(row),
+            Value::SshHostKeyAlgorithms if scope == SshScope::Unknown => lines.algorithms_unsure = true,
+            Value::SshHostKeyAlgorithms if scope == SshScope::Global && lines.algorithms.is_none() => lines.algorithms = Some(row),
+            Value::SshRequiredRsaSize if scope == SshScope::Global && lines.rsa_min.is_none() => lines.rsa_min = Some(value.to_string()),
             _ => {}
         }
     }
 
     fn assess(&mut self, dialect: Dialect, key: &str, value: &str, scope: SshScope, file: &str, line: u64) -> RiskAssessment {
-        if FILE_SETTINGS.iter().any(|(k, _)| *k == key) || key == "requiredrsasize" {
+        if inventory_only(dialect, key) {
             return RiskAssessment::info("file or size setting, recorded for the inventory.");
         }
         if let Some(why) = dialect.not_rated_reason() {
@@ -362,20 +371,18 @@ impl Collector for ConfigsCollector {
 
     fn discover(&self, ctx: &ScanContext) -> Vec<PathBuf> {
         let mut out = BTreeSet::new();
-        for p in [
-            "/etc/ssh/sshd_config",
-            "/etc/ssh/ssh_config",
+        let ssh = &openssh::active().facts;
+        let others = [
             "/etc/ssl/openssl.cnf",
             "/etc/pki/tls/openssl.cnf",
             "/etc/mysql/my.cnf",
             "/etc/mysql/mariadb.cnf",
             "/etc/my.cnf",
-            "/usr/local/etc/ssh/sshd_config",
-            "C:\\ProgramData\\ssh\\sshd_config",
             "/usr/local/etc/ssl/openssl.cnf",
             "/usr/local/etc/my.cnf",
             "/opt/homebrew/etc/openssl@3/openssl.cnf",
-        ] {
+        ];
+        for p in ssh.server_configs.iter().chain(&ssh.client_configs).map(String::as_str).chain(others) {
             let pb = PathBuf::from(p);
             if pb.exists() {
                 out.insert(pb);
@@ -436,13 +443,33 @@ impl Collector for ConfigsCollector {
     }
 }
 
-/// Places of the main `sshd_config` on a system (OpenSSH's default and the `/usr/local` build).
-const SYSTEM_SSHD_CONFIGS: [&str; 2] = ["/etc/ssh/sshd_config", "/usr/local/etc/ssh/sshd_config"];
-
-/// Whether `path` is the scanned system's own main `sshd_config` (inside `root` when one is given).
+/// Whether `path` is the scanned system's own main `sshd_config` (inside `root` when one is
+/// given); the places are in the OpenSSH rule pack.
 fn is_system_file(root: Option<&Path>, path: &Path) -> bool {
     let Ok(real) = fs::canonicalize(path) else { return false };
-    SYSTEM_SSHD_CONFIGS.iter().any(|s| fs::canonicalize(walk::in_root(root, Path::new(s))).is_ok_and(|c| c == real))
+    let places = &openssh::active().facts.server_configs;
+    places.iter().any(|s| fs::canonicalize(walk::in_root(root, Path::new(s))).is_ok_and(|c| c == real))
+}
+
+/// The role of a setting that names a file. The file is recorded; only the public key file of a
+/// server's host key is read (`ssh_hostkeys`), never a private key.
+fn file_role(dialect: Dialect, key: &str) -> Option<&'static str> {
+    if !dialect.is_ssh() {
+        return FILE_SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, role)| *role);
+    }
+    match openssh::active().setting(key)?.1.value {
+        Value::SshHostKey => Some("private-key-ref"),
+        Value::SshHostCertificate => Some("ssh-host-certificate"),
+        Value::SshRevokedKeys => Some("ssh-revoked-keys"),
+        Value::SshCaKeys => Some("ssh-ca-keys"),
+        _ => None,
+    }
+}
+
+/// Settings recorded for the inventory only: files, and the smallest RSA key size.
+fn inventory_only(dialect: Dialect, key: &str) -> bool {
+    file_role(dialect, key).is_some()
+        || dialect.is_ssh() && openssh::active().setting(key).is_some_and(|(_, s)| s.value == Value::SshRequiredRsaSize)
 }
 
 /// Says how sshd is started, and when the service adds options that can set the algorithm lists,
@@ -492,31 +519,6 @@ fn apply_start(start: &sshd_service::Start, main_file: &str, out: &mut Collector
     });
 }
 
-/// OpenSSH keywords recorded for the server and the client (lower case).
-const SSH_RECORDED: [&str; 17] = [
-    "kexalgorithms", "ciphers", "macs", "hostkeyalgorithms", "pubkeyacceptedalgorithms",
-    "pubkeyacceptedkeytypes", "casignaturealgorithms", "hostbasedacceptedalgorithms",
-    "hostbasedacceptedkeytypes", "hostbasedkeytypes", "hostkey", "hostdsakey", "hostcertificate",
-    "trustedusercakeys", "revokedkeys", "requiredrsasize",
-    "protocol",
-];
-
-/// Whether an sshd keyword can change what this scan reads from `sshd_config`: a recorded
-/// setting, or `Include`, which can bring in any setting.
-pub(crate) fn sshd_keyword_counts(lower: &str) -> bool {
-    lower == "include" || SSH_RECORDED.contains(&lower)
-}
-
-/// The `sshd_config` keywords that choose the algorithms of every connection, with the names
-/// OpenSSH's manual uses.
-const SSHD_LISTS: [(&str, &str); 5] = [
-    ("kexalgorithms", "KexAlgorithms"),
-    ("ciphers", "Ciphers"),
-    ("macs", "MACs"),
-    ("hostkeyalgorithms", "HostKeyAlgorithms"),
-    ("pubkeyacceptedalgorithms", "PubkeyAcceptedAlgorithms"),
-];
-
 impl Reader {
     /// For each algorithm list the server's main file (with its includes) does not set: sshd then
     /// uses its built-in list, which depends on its version and build, so it is NOT RATED. Without
@@ -525,7 +527,7 @@ impl Reader {
         // A keyword set in a line of unknown scope is not "not set": that line already says why
         // it is not rated.
         let set = |k: &str| self.first_seen.contains_key(k) || self.unsure_seen.contains(k);
-        for (key, name) in SSHD_LISTS.into_iter().filter(|(k, _)| !set(k)) {
+        for (key, name) in openssh::active().lists().filter(|(k, _)| !set(k)) {
             out.config_observations.push(ConfigObservation {
                 source_file: path.to_string(),
                 line: None,
@@ -821,11 +823,30 @@ mod tests {
         );
     }
 
+    /// The OpenSSH rule pack's samples give the rows they expect, read by this reader.
+    #[test]
+    fn openssh_pack_samples_give_their_rows() {
+        let dir = std::env::temp_dir().join(format!("pqchunter-openssh-samples-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let samples = &openssh::active().samples;
+        assert!(!samples.is_empty());
+        for (i, sample) in samples.iter().enumerate() {
+            let path = dir.join("sshd_config");
+            fs::write(&path, &sample.main).unwrap();
+            let out = ConfigsCollector.collect_from_path(&ScanContext::default(), &path.to_string_lossy());
+            let got: Vec<String> =
+                out.config_observations.iter().map(|o| format!("{}: {}", o.directive, o.risk.verdict.label())).collect();
+            assert_eq!(got, sample.expect, "sample {i}: {:#?}", out.config_observations);
+        }
+        fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn every_recorded_ssh_keyword_is_rated_or_inventory() {
-        for k in Dialect::SshServer.recorded() {
-            let inventory = FILE_SETTINGS.iter().any(|(f, _)| f == k) || *k == "requiredrsasize";
-            assert!(inventory || ssh::rate(k, "aes256-ctr").is_some(), "{k}");
+        for s in &openssh::active().settings {
+            for k in s.names.iter().map(|n| n.to_ascii_lowercase()) {
+                assert!(inventory_only(Dialect::SshServer, &k) || ssh::rate(&k, "aes256-ctr").is_some(), "{k}");
+            }
         }
     }
 

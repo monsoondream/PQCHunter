@@ -119,11 +119,11 @@ pub const FIX_CIPHER: Advice = Advice { target: "AES-256 only (Table I).", inter
 pub const FIX_HASH: Advice =
     Advice { target: "SHA-384 or SHA-512 (Table I).", interim: Some("SHA-384 (Table II).") };
 pub const FIX_SSH_SIGNATURE: Advice = Advice {
-    target: "ML-DSA-87 (Table I); OpenSSH has no plain ML-DSA-87 key type yet.",
+    target: "ML-DSA-87 (Table I).",
     interim: Some(
         "ECDSA P-384 keys (ecdsa-sha2-nistp384), or RSA keys of at least 3072 bits used only with rsa-sha2-512 \
-         (Table II). OpenSSH development code also has ssh-mldsa87-p384 (ML-DSA-87 with ECDSA P-384), in no release \
-         and off by default; it is also CNSA 1.0 (INTERIM).",
+         (Table II). ssh-mldsa87-p384 (ML-DSA-87 with ECDSA P-384), where the OpenSSH in use has it, is also \
+         CNSA 1.0 (INTERIM).",
     ),
 };
 

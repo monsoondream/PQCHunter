@@ -12,59 +12,14 @@
 /// under 4 KiB in base64; a bigger file is not a public key file.
 pub const MAX_BYTES: u64 = 16 * 1024;
 
-/// How the size of a key is found in its data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    /// The size is that of the n-th number after the type name (RSA: n is the 2nd; DSA: p is the 1st).
-    Number(usize),
-    /// The curve name that must follow the type name.
-    Curve(&'static str),
-    /// Only the type name is checked.
-    Named,
-}
-
-/// A key type OpenSSH writes in public key files (`sshkey.c` key tables, OpenSSH 8.0 to the
-/// development code at commit ad8bbb1).
-#[derive(Debug, PartialEq, Eq)]
-pub struct KeyType {
-    /// First word of the key line.
-    pub name: &'static str,
-    /// The type name inside the key data.
-    pub inner: &'static str,
-    /// Plain name for the report.
-    pub label: &'static str,
-    pub shape: Shape,
-}
-
-const fn kt(name: &'static str, inner: &'static str, label: &'static str, shape: Shape) -> KeyType {
-    KeyType { name, inner, label, shape }
-}
-
-/// `rsa-sha2-256` and `rsa-sha2-512` are signature names, but OpenSSH also reads them as the
-/// first word of an RSA key line (they share the RSA key type).
-pub const KEY_TYPES: [KeyType; 15] = [
-    kt("ssh-rsa", "ssh-rsa", "RSA", Shape::Number(1)),
-    kt("rsa-sha2-256", "ssh-rsa", "RSA", Shape::Number(1)),
-    kt("rsa-sha2-512", "ssh-rsa", "RSA", Shape::Number(1)),
-    kt("ssh-dss", "ssh-dss", "DSA", Shape::Number(0)),
-    kt("ecdsa-sha2-nistp256", "ecdsa-sha2-nistp256", "ECDSA P-256", Shape::Curve("nistp256")),
-    kt("ecdsa-sha2-nistp384", "ecdsa-sha2-nistp384", "ECDSA P-384", Shape::Curve("nistp384")),
-    kt("ecdsa-sha2-nistp521", "ecdsa-sha2-nistp521", "ECDSA P-521", Shape::Curve("nistp521")),
-    kt("sk-ecdsa-sha2-nistp256@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com", "ECDSA P-256 security key", Shape::Curve("nistp256")),
-    kt("webauthn-sk-ecdsa-sha2-nistp256@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com", "ECDSA P-256 security key", Shape::Curve("nistp256")),
-    kt("ssh-ed25519", "ssh-ed25519", "Ed25519", Shape::Named),
-    kt("sk-ssh-ed25519@openssh.com", "sk-ssh-ed25519@openssh.com", "Ed25519 security key", Shape::Named),
-    kt("ssh-xmss@openssh.com", "ssh-xmss@openssh.com", "XMSS", Shape::Named),
-    kt("ssh-mldsa44-ed25519", "ssh-mldsa44-ed25519", "ML-DSA-44 + Ed25519 composite", Shape::Named),
-    // The name OpenSSH 10.4 and 10.5 used for the same pair (renamed in 10.6).
-    kt("ssh-mldsa44-ed25519@openssh.com", "ssh-mldsa44-ed25519@openssh.com", "ML-DSA-44 + Ed25519 composite", Shape::Named),
-    kt("ssh-mldsa87-p384", "ssh-mldsa87-p384", "ML-DSA-87 + ECDSA P-384 composite", Shape::Named),
-];
+/// A key type OpenSSH writes in public key files: the list is in the OpenSSH rule pack.
+pub use pqchunter_rulepack::openssh::KeyType;
+use pqchunter_rulepack::openssh::{self, Size};
 
 /// A key found in a public key file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key<'a> {
-    /// The type name (first word of the line). For a type not in `KEY_TYPES` it is the line's
+    /// The type name (first word of the line). For a type not in the pack's list it is the line's
     /// own word, kept only when it is a plain name (letters, digits, `@._-`, at most 64 bytes).
     pub name: &'a str,
     pub known: Option<&'static KeyType>,
@@ -88,7 +43,7 @@ pub enum Problem {
     CurveMismatch,
     /// A number in the key data is negative or larger than OpenSSH accepts (16384 bits).
     BadNumber,
-    /// An RSA key under 1024 bits, which OpenSSH refuses (`SSH_RSA_MINIMUM_MODULUS_SIZE`).
+    /// An RSA key under the size OpenSSH always refuses (`SSH_RSA_MINIMUM_MODULUS_SIZE`).
     RsaTooSmall(u32),
 }
 
@@ -103,7 +58,10 @@ impl Problem {
             Self::TypeMismatch => String::from("the type at the start of the line is not the type inside the key data"),
             Self::CurveMismatch => String::from("the curve inside the key data is not the one the type names"),
             Self::BadNumber => String::from("a number in the key data is negative or larger than OpenSSH accepts"),
-            Self::RsaTooSmall(bits) => format!("it holds an RSA key of {bits} bits, and OpenSSH refuses RSA keys under 1024 bits"),
+            Self::RsaTooSmall(bits) => format!(
+                "it holds an RSA key of {bits} bits, and OpenSSH refuses RSA keys under {} bits",
+                openssh::active().facts.host_keys.rsa_minimum_bits
+            ),
         }
     }
 }
@@ -154,7 +112,8 @@ fn key_line(line: &[u8]) -> Result<Key<'_>, Problem> {
     let word = std::str::from_utf8(word).map_err(|_| Problem::UnknownType)?;
     let mut d = Data(&data);
     let inner = d.string()?;
-    let Some(t) = KEY_TYPES.iter().find(|t| t.name == word) else {
+    let facts = openssh::active();
+    let Some(t) = facts.key_type(word) else {
         // A type this list does not have, but the data names it too: a key of a newer kind.
         let plain = word.len() <= 64 && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._-".contains(&b));
         return if plain && inner == word.as_bytes() { Ok(Key { name: word, known: None, bits: 0 }) } else { Err(Problem::UnknownType) };
@@ -162,25 +121,25 @@ fn key_line(line: &[u8]) -> Result<Key<'_>, Problem> {
     if inner != t.inner.as_bytes() {
         return Err(Problem::TypeMismatch);
     }
-    let bits = match t.shape {
-        Shape::Number(n) => {
-            for _ in 0..n {
+    let bits = match t.size {
+        Size::Number => {
+            for _ in 0..t.number.unwrap_or(0) {
                 d.number_bits()?;
             }
             d.number_bits()?
         }
-        Shape::Curve(curve) => {
-            if d.string()? != curve.as_bytes() {
+        Size::Curve => {
+            if d.string()? != t.curve.as_deref().unwrap_or_default().as_bytes() {
                 return Err(Problem::CurveMismatch);
             }
             0
         }
-        Shape::Named => 0,
+        Size::None => 0,
     };
-    if t.inner == "ssh-rsa" && bits < 1024 {
+    if t.rsa && bits < facts.facts.host_keys.rsa_minimum_bits {
         return Err(Problem::RsaTooSmall(bits));
     }
-    Ok(Key { name: t.name, known: Some(t), bits })
+    Ok(Key { name: &t.name, known: Some(t), bits })
 }
 
 /// Largest number OpenSSH reads, in bytes (`SSHBUF_MAX_BIGNUM`: 16384 bits).
@@ -300,7 +259,7 @@ mod tests {
 
     fn key(text: &str) -> (String, u32) {
         match got(text) {
-            PubFile::Key(k) => (k.known.map_or(k.name, |t| t.label).to_string(), k.bits),
+            PubFile::Key(k) => (k.known.map_or(k.name, |t| t.label.as_str()).to_string(), k.bits),
             other => panic!("{other:?}"),
         }
     }

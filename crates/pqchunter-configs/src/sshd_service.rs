@@ -1,33 +1,15 @@
 //! Whether the sshd service starts sshd with command-line options. sshd reads its command line
 //! before `sshd_config`, and for each keyword the first value wins, so `-o` and `-f` (another
-//! configuration file) can set any list, and `-h` and `-c` add host keys and host certificates
-//! (OpenSSH's sshd.c). Service files are read as text, never run. A variable used on the command
-//! line is only checked for being empty or not: its value is never followed.
+//! configuration file) can set lists, and `-h` and `-c` add host keys and host certificates
+//! (OpenSSH's sshd.c). Where systemd keeps service files, the service names and sshd's option
+//! letters are in the OpenSSH rule pack. Service files are read as text, never run. A variable
+//! used on the command line is only checked for being empty or not: its value is never followed.
 
 use pqchunter_core::walk;
+use pqchunter_rulepack::openssh::{self, Service};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-
-/// The folders systemd reads system service files from, the first one winning (systemd.unit(5),
-/// "Unit File Load Path"; `/lib/systemd/system` where `/lib` is not a link to `/usr/lib`).
-const UNIT_DIRS: [&str; 6] = [
-    "/etc/systemd/system",
-    "/run/systemd/system",
-    "/run/systemd/generator",
-    "/usr/local/lib/systemd/system",
-    "/usr/lib/systemd/system",
-    "/lib/systemd/system",
-];
-
-/// sshd service names: Debian and Ubuntu use `ssh`, the RHEL family, Arch and others `sshd`; the
-/// `@` forms start one sshd for each connection (socket activation).
-const UNITS: [&str; 4] = ["ssh.service", "sshd.service", "ssh@.service", "sshd@.service"];
-
-/// sshd's options: the getopt string in sshd.c, the same from OpenSSH 8.0 to the development code
-/// at commit ad8bbb1 except `G` and `V` (added later, take no value). A letter followed by `:`
-/// takes a value.
-const OPTIONS: &str = "C:E:b:c:f:g:h:k:o:p:u:46DGQRTdeiqrtV";
 
 /// Service and variable files are small; a larger one is not read.
 const MAX_BYTES: u64 = 256 * 1024;
@@ -61,7 +43,7 @@ pub enum Effect {
 pub fn check(root: Option<&Path>) -> Start {
     let mut read = Vec::new();
     let mut strongest = None;
-    for unit in UNITS {
+    for unit in &service().units {
         let files = unit_files(root, unit);
         match check_unit(root, &files, &mut read) {
             Some(found @ Start::Adds { effect: Effect::Lists, .. }) => return found,
@@ -80,14 +62,15 @@ pub fn check(root: Option<&Path>) -> Start {
 fn unit_files(root: Option<&Path>, unit: &str) -> Vec<String> {
     // The file itself is not followed here, so a link to /dev/null is seen as one.
     let place = |dir: &str| walk::in_root(root, Path::new(dir)).join(unit);
-    let Some(dir) = UNIT_DIRS.iter().find(|d| fs::symlink_metadata(place(d)).is_ok()) else { return Vec::new() };
+    let dirs = &service().unit_dirs;
+    let Some(dir) = dirs.iter().find(|d| fs::symlink_metadata(place(d)).is_ok()) else { return Vec::new() };
     if fs::read_link(place(dir)).is_ok_and(|t| t == Path::new("/dev/null")) {
         return Vec::new();
     }
     let main = format!("{dir}/{unit}");
     // A drop-in file name in a folder that comes first replaces the same name in a later one.
     let mut drop_ins: BTreeMap<String, String> = BTreeMap::new();
-    for dir in UNIT_DIRS.iter().rev().map(|d| format!("{d}/{unit}.d")) {
+    for dir in dirs.iter().rev().map(|d| format!("{d}/{unit}.d")) {
         let Ok(entries) = fs::read_dir(walk::in_root(root, Path::new(&dir))) else { continue };
         for name in entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".conf")) {
             drop_ins.insert(name.clone(), format!("{dir}/{name}"));
@@ -237,6 +220,7 @@ fn options(command: &str, vars: &Vars) -> Option<(String, Effect)> {
     if name != "sshd" {
         return Some((format!("a command that starts {name}, not sshd, so what reaches sshd cannot be read"), Effect::Lists));
     }
+    let letters_of = service();
     let mut found = None;
     let mut args = words[skip.min(words.len())..].iter();
     while let Some(word) = args.next() {
@@ -249,19 +233,22 @@ fn options(command: &str, vars: &Vars) -> Option<(String, Effect)> {
         }
         let Some(letters) = word.strip_prefix('-').filter(|l| !l.is_empty() && *l != "-") else { continue };
         for (i, c) in letters.char_indices() {
-            let Some(at) = OPTIONS.find(c).filter(|_| c != ':') else { break };
-            let takes_value = OPTIONS[at + 1..].starts_with(':');
+            let Some(at) = letters_of.options.find(c).filter(|_| c != ':') else { break };
+            let takes_value = letters_of.options[at + 1..].starts_with(':');
             // The value is the rest of this word, or the next word.
             let value = match (takes_value, &letters[i + 1..]) {
                 (false, _) => None,
                 (true, "") => args.next().cloned(),
                 (true, rest) => Some(rest.to_string()),
             };
-            let option = match c {
-                'f' => (String::from("-f"), Effect::Lists),
-                'o' => set_option(value.as_deref().unwrap_or("")),
-                'h' | 'c' => (format!("-{c}"), Effect::Keys),
-                _ => (String::new(), Effect::Other),
+            let option = if letters_of.sets_lists.contains(c) {
+                (format!("-{c}"), Effect::Lists)
+            } else if letters_of.config_line.contains(c) {
+                set_option(c, value.as_deref().unwrap_or(""))
+            } else if letters_of.adds_keys.contains(c) {
+                (format!("-{c}"), Effect::Keys)
+            } else {
+                (String::new(), Effect::Other)
             };
             if option.1 == Effect::Lists {
                 return Some(option);
@@ -277,15 +264,22 @@ fn options(command: &str, vars: &Vars) -> Option<(String, Effect)> {
     found
 }
 
-/// What `-o <value>` sets: sshd reads the value as an `sshd_config` line, whose keyword ends at a
-/// space or `=` (OpenSSH's servconf.c).
-fn set_option(value: &str) -> (String, Effect) {
+/// The service facts in use.
+fn service() -> &'static Service {
+    &openssh::active().facts.service
+}
+
+/// What `-<letter> <value>` sets when sshd reads the value as an `sshd_config` line, whose keyword
+/// ends at a space or `=` (OpenSSH's servconf.c): it counts when it sets a recorded keyword, or
+/// `Include`, which can bring in any keyword.
+fn set_option(letter: char, value: &str) -> (String, Effect) {
     let keyword = value.trim_start().split(|c: char| c.is_whitespace() || c == '=').next().unwrap_or("");
     if keyword.is_empty() || !keyword.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return (String::from("-o with a keyword that cannot be read exactly"), Effect::Lists);
+        return (format!("-{letter} with a keyword that cannot be read exactly"), Effect::Lists);
     }
-    let effect = if crate::sshd_keyword_counts(&keyword.to_ascii_lowercase()) { Effect::Lists } else { Effect::Other };
-    (format!("-o {keyword}"), effect)
+    let lower = keyword.to_ascii_lowercase();
+    let counts = lower == "include" || openssh::active().setting(&lower).is_some();
+    (format!("-{letter} {keyword}"), if counts { Effect::Lists } else { Effect::Other })
 }
 
 /// Of two starts, the one whose option changes more (the first when equal).

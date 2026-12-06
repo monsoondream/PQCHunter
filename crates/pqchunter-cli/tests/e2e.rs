@@ -727,3 +727,41 @@ fn host_keys_in_a_disk_image_are_shown_but_never_change_the_result() {
     assert!(err.contains("starts sshd with $CRYPTO_POLICY, which /etc/crypto-policies/back-ends/opensshserver.config sets"), "{err}");
     assert!(err.contains("This file alone gives PASS."), "{err}");
 }
+
+#[test]
+fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
+    let scan = Temp::new("ssh-facts-scan");
+    let key = scan.0.join("k");
+    scan.file("k.pub", P256_PUB);
+    let config = scan.file("sshd_config", &format!("HostKey {}\nCiphers aes256-ctr\n", key.display()));
+    // A copy of the shipped OpenSSH pack with one fact changed: no code change is needed.
+    let packs = concat!(env!("CARGO_MANIFEST_DIR"), "/../pqchunter-rulepack/rules/vendors");
+    let shipped = std::fs::read_to_string(format!("{packs}/openssh.toml")).unwrap();
+    let changed = shipped.replacen("label = \"ECDSA P-256\"", "label = \"ECDSA P-256 (label from the folder)\"", 1);
+    assert_ne!(changed, shipped);
+    let own = Temp::new("ssh-facts-own");
+    own.file("openssh.toml", &changed);
+    let dir = own.0.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &scan.file("own.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
+    let report = std::fs::read_to_string(scan.0.join("own.json")).unwrap();
+    assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
+    assert!(report.contains("ECDSA P-256 (label from the folder) public key"), "{report}");
+    // A rules folder without an OpenSSH pack: the shipped facts are used.
+    let other = Temp::new("ssh-facts-other");
+    other.file("postfix.toml", &std::fs::read_to_string(format!("{packs}/postfix.toml")).unwrap());
+    let dir = other.0.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &scan.file("other.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
+    let report = std::fs::read_to_string(scan.0.join("other.json")).unwrap();
+    assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
+    assert!(report.contains("k.pub: ECDSA P-256 public key"), "{report}");
+    // A copy that drops a setting the shipped facts rate is refused: it could hide a FAIL.
+    let dropped = Temp::new("ssh-facts-dropped");
+    dropped.file("openssh.toml", &shipped.replacen("names = [\"Ciphers\"]", "names = [\"Port\"]", 1));
+    let dir = dropped.0.to_string_lossy().into_owned();
+    let o = run(&["rulepack", "--rules-dir", &dir, &config]);
+    assert_eq!(code(&o), 2, "{}", stderr(&o));
+    assert!(stderr(&o).contains("the setting Ciphers is missing or changed"), "{}", stderr(&o));
+    for t in [scan, own, other, dropped] {
+        std::fs::remove_dir_all(&t.0).ok();
+    }
+}
