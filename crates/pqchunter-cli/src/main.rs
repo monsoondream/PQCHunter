@@ -215,25 +215,21 @@ type RulePacks = RulePackEvaluator;
 type RulePacks = ();
 
 /// Loads the rule packs: the folder given with `--rules-dir`, or else the built-in packs. A
-/// folder that is missing or cannot be read is a scan error, never silent.
-fn load_rule_packs(dir: Option<&std::path::Path>, outputs: &mut Vec<CollectorOutput>) -> Option<RulePacks> {
+/// folder that is missing, cannot be read or holds no pack stops the program (exit code 2)
+/// before anything is scanned: a scan without the rules asked for would look like a result.
+fn load_rule_packs(dir: Option<&std::path::Path>) -> Option<RulePacks> {
     #[cfg(feature = "rulepack")]
     match dir.map(RulePackEvaluator::from_directory) {
         None => Some(RulePackEvaluator::built_in()),
         Some(Ok(ev)) => Some(ev),
         Some(Err(message)) => {
-            let path = dir.map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-            outputs.push(CollectorOutput {
-                collector_id: String::from("pqchunter-rulepack"),
-                errors: vec![pqchunter_core::ScanError { path, message }],
-                ..Default::default()
-            });
-            None
+            eprintln!("Rulepack error: {message}");
+            process::exit(EXIT_ERROR);
         }
     }
     #[cfg(not(feature = "rulepack"))]
     {
-        let _ = (dir, outputs);
+        let _ = dir;
         None
     }
 }
@@ -535,7 +531,7 @@ fn main() {
             if paths.is_empty() {
                 paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
             }
-            let packs = load_rule_packs(rules_dir.as_deref(), &mut outputs);
+            let packs = load_rule_packs(rules_dir.as_deref());
             let whole_system = ctx.root.is_none() && scans_running_system(&paths);
             // An openssh.toml in the rules folder gives the OpenSSH facts in place of the shipped one.
             #[cfg(all(feature = "rulepack", feature = "configs"))]

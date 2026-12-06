@@ -315,12 +315,14 @@ fn flags_and_options() {
     let depth = run(&["all", "--max-depth", "two", &fixture("nginx/pass.conf")]);
     assert_eq!(code(&depth), 2);
     assert!(stderr(&depth).contains("--max-depth needs a whole number, not 'two'"));
+    // A rules folder that cannot be used stops the scan (exit code 2), even when the files scanned would pass.
     let bad = run(&["all", "--rules-dir", "crates/pqchunter-rulepack/rules", "--path", &fixture("nginx/pass.conf")]);
+    assert_eq!(code(&bad), 2, "{}", stderr(&bad));
     assert!(stderr(&bad).contains("no rule pack"), "{}", stderr(&bad));
-    // In `all`, like any other path that cannot be read, it is listed as not scanned.
     let missing = run(&["all", "--rules-dir", "no/such/folder", "--path", &fixture("nginx/pass.conf")]);
-    assert!(stderr(&missing).contains("NOT SCANNED no/such/folder"), "{}", stderr(&missing));
+    assert_eq!(code(&missing), 2, "{}", stderr(&missing));
     assert!(stderr(&missing).contains("rules folder no/such/folder does not exist"), "{}", stderr(&missing));
+    assert!(!stderr(&missing).contains("Result:"), "nothing is scanned: {}", stderr(&missing));
 }
 
 #[test]
