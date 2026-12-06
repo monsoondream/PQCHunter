@@ -18,7 +18,7 @@ Branch: `feature/ssh-host-keys` (from `origin/main` 5f5791b). Backup: local bran
 | 8 | Docs | Done | `usage.md` section "OpenSSH server", "OpenSSH facts" and the note on old copies after an upgrade; `development.md`; classification guide rules 10 to 12 and table JSON |
 | 9 | Full checks | Done | `cargo test --workspace`, clippy (all targets, `micro`, `slim`, fuzz), fuzz check with `--locked`, shellcheck; the merge with `fix/rules-dir-exit-code` was built and tested (35 end-to-end tests pass) |
 | 10 | Facts moved to `openssh.toml` | Done | Commit `14c681b`; a rules folder copy may add facts, never drop or change what the shipped one reads |
-| 11 | Long fuzz run | Done | 30 minutes on all 15 targets (see "Fuzzing") |
+| 11 | Long fuzz runs | Done | 30 minutes and 1 hour on all 15 targets (see "Fuzzing") |
 
 Commits on the branch: `523dedb` (host keys and service check), `14c681b` (facts in `openssh.toml`), `7eba253` (help for an old `openssh.toml` copy after an upgrade). Not pushed.
 
@@ -69,6 +69,9 @@ Static build, run on all 18 images (2026-12-06). Each container made its default
 | After the key reader (`523dedb`) | `sshpubkey`, `configs` | 60 s each | 226 622 and 412 740 runs, 0 crashes, 0 hangs |
 | After the move to `openssh.toml` | `sshpubkey`, `configs` | 60 s each | 235 687 and 406 358 runs, 0 crashes, 0 hangs |
 | At `7eba253` | all 15 targets | 30 min each, in parallel | about 95 million runs, 0 crashes, 0 hangs; `sshpubkey` 4 144 698, `configs` 3 396 100, `identify` 8 054 312, `rulepack` 2 125 836 |
+| At `a079079` | all 15 targets | 1 hour each, in parallel | about 165 million runs, 0 crashes; 10 targets saved one "hang" each, all in the same second (1 812 s in): each of those inputs runs in 4 to 22 ms alone, so the machine paused once and none is a real hang. `sshpubkey` 1 715 347, `configs` 2 407 801, `identify` 9 282 306, `rulepack` 10 517 137 |
+
+A first try at the 1-hour run did not fuzz: AFL refused to start over the 30-minute run's results, and `fuzz.sh` printed those old numbers as a pass. Fixed in `a079079`: each target starts fresh, and only stats written during the run count.
 
 ## Open questions
 
