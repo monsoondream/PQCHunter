@@ -13,7 +13,9 @@ pqchunter-cli --output bin.cdx.json binary /usr/sbin/sshd
 pqchunter-cli --output envoy.cdx.json rulepack /etc/envoy/envoy.yaml
 ```
 
-**Rule packs.** The shipped rule packs are built into the program, so `all` and `rulepack` use them with no extra option. `--rules-dir <folder>` uses the packs in that folder instead (and only those), for example your own changed copies. A folder that does not exist (or holds no `*.toml` pack) is an error: `rulepack` stops with exit code 2, and `all` lists the folder as NOT SCANNED and scans the rest, as it does for any path it cannot read. The installer also puts a copy of the shipped packs in `~/.local/share/pqchunter/rules/vendors` (as root: `/usr/local/share/pqchunter/rules/vendors`) to read or change.
+**Rule packs.** The shipped rule packs are built into the program, so `all` and `rulepack` use them with no extra option. `--rules-dir <folder>` uses the packs in that folder instead (and only those), for example your own changed copies. A folder that does not exist (or holds no `*.toml` pack) is an error: `all` and `rulepack` stop with exit code 2 before scanning anything, so a scan never looks finished without the rules you asked for. The installer also puts a copy of the shipped packs in `~/.local/share/pqchunter/rules/vendors` (as root: `/usr/local/share/pqchunter/rules/vendors`) to read or change.
+
+**OpenSSH facts.** OpenSSH's files are read by the built-in OpenSSH reader, but every fact it uses that changes with OpenSSH releases or distributions is in the rule pack `openssh.toml`: the keywords and their old names, where `sshd_config` is, the host key files sshd tries, the public key types, where systemd keeps the sshd service and what sshd's options change, and the notes said with some algorithm names. Following a new release that only changes these is an edit of that file. What each algorithm name is worth stays in the program: a name it does not know is NOT RATED, and no rule pack can make one PASS or INTERIM. With `--rules-dir`, an `openssh.toml` in the folder is used in place of the shipped one; a folder without one uses the shipped facts. Such a copy may add facts (a keyword, key type, file place or service name) and change texts, but it must keep every setting, file place, keyword, service name and option letter of the shipped one; a copy that drops or changes one is refused as a rule pack error, so it can never hide a setting. **After an upgrade**, a copy you keep yourself (for example in a CI job) is refused if the new release added an OpenSSH fact: copy the new `openssh.toml` again and make your changes to it. The installer replaces its own copy (`rules/` in its data folder) on every install, so that one always matches; changes made inside it are lost.
 
 Without `--output`, the CBOM is printed to the screen.
 
@@ -162,13 +164,25 @@ After the findings, a short list shows each program the scan read, with its resu
 ```text
 Programs:
   nginx: FAIL (1 FAIL); /etc/nginx/nginx.conf
-  OpenSSH server: NOT RATED (5 NOT RATED); /etc/ssh/sshd_config
+  OpenSSH server: NOT RATED (5 NOT RATED, 4 INFO); /etc/ssh/sshd_config
   PostgreSQL: NOT RATED (4 NOT RATED, 2 INFO); /etc/postgresql/16/main/postgresql.conf and 1 more file(s)
 Found, not checked (no reader or rule pack for them ran in this scan):
   Dovecot: /etc/dovecot/dovecot.conf
 ```
 
 On a scan of the whole system (or of a disk image with `--root`), **Found, not checked** lists known programs with cryptography settings whose standard file is on disk, but that no reader or rule pack read, for example Dovecot, Apache or Java. They do not change the exit code; the last line counts them, e.g. `Result: PASS (exit code 0); 1 program(s) were found but not checked`. The same lines are in the CBOM as properties of the scanned system (`pqchunter:program_N`, `pqchunter:not_checked_N`). `--brief` shows only the last line.
+
+## OpenSSH server
+
+The server's `sshd_config` is read with its includes, the way sshd reads it: the first value of each keyword wins, and lines in `Match` blocks apply only to some connections. Each algorithm list is rated; a list that is not set uses sshd's built-in list, which depends on its version and build, so it is NOT RATED.
+
+**Host keys** are shown, never rated. For each `HostKey` line (or, when there is none, each default key file sshd tries in the folder of `sshd_config`), the scan reads only the public key file `<file>.pub` (or the file itself when its name ends in `.pub`), never the private key. The row says the key type and size (for example `RSA 3072-bit`, `ECDSA P-256`), what that type is worth under the advisory, and whether `HostKeyAlgorithms` lets sshd use it. It is INFO, so it never changes a verdict or the exit code: sshd signs with the private key and ignores a public key file that does not match it, so the `.pub` file does not prove which key the server uses. No key data, fingerprint or comment is reported.
+
+The `HostKeyAlgorithms` finding (or its "not set" line) also lists the host keys found, and says when the list allows `ecdsa-sha2-nistp384` but no public key file of an ECDSA P-384 host key was found: `ssh-keygen -A` on the tested distributions makes RSA 3072, ECDSA P-256 and Ed25519 keys (plus DSA 1024 on OpenSSH 8.x and ML-DSA-44 + Ed25519 on 10.5 and newer), never a P-384 key. OpenSSH development code after 10.6 (commit `fc6f265`, in no release yet) also makes an ML-DSA-87 + ECDSA P-384 composite key (`ssh-mldsa87-p384`) when built with OpenSSL; that is a different key type, not `ecdsa-sha2-nistp384`, so the note about a missing P-384 key still applies. Host keys only sign the start of a connection; whether recorded traffic can be read later depends on the key exchange, and OpenSSH has no ML-KEM-1024 key exchange, so no OpenSSH key exchange is CNSA 2.0.
+
+A public key file that is missing, is not a regular file (a pipe, a device, a folder), is over 16 KiB, cannot be read, does not hold a key sshd would read, or holds a private key gives an INFO row with the reason; the scan goes on. With `--root`, key files are looked up inside the image.
+
+**sshd's command line.** Options on sshd's command line are read before `sshd_config` and win. On a scan of the whole system, or of a disk image with `--root`, the scan reads the sshd service files where systemd keeps them (`ssh.service`, `sshd.service` and their drop-in files in `/etc/systemd/system`, `/usr/lib/systemd/system` and the other systemd folders) and the variable files they name (such as `/etc/default/ssh`, `/etc/sysconfig/sshd`). It never runs them. When the service starts sshd with `-f`, with `-o` setting an algorithm list, a host key setting or `Include`, or with a variable that is not empty, every list of that server is NOT RATED and says why (RHEL 8 passes its crypto policy this way). `-h` and `-c` only add host keys and certificates, and `-o` with another setting (Ubuntu 26.04 and newer, Arch and Kali set `AuthorizedKeysFile` this way in `sshd@.service`) changes no list: the lists stay rated. When the variables are empty, as in the Debian, Ubuntu and RHEL 9 defaults, the lists are rated. A `service` row in the CBOM says what was found; for an `sshd_config` that is not the system's own (a folder walk, a named file), it says the findings rest on that file alone. The places, service names, option letters, default key files and key types used here are in `crates/pqchunter-rulepack/rules/vendors/openssh.toml`, each with its source.
 
 ## Postfix
 

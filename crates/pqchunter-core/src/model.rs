@@ -89,6 +89,9 @@ pub struct RiskAssessment {
     /// What to do; absent for PASS and for items that are not rated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<Fix>,
+    /// Extra facts for tools that read the report: (name, value), shown as `pqchunter:<name>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<(String, String)>,
 }
 
 impl RiskAssessment {
@@ -115,6 +118,7 @@ impl RiskAssessment {
             rationale: labelled(verdict, what),
             advisory: Vec::new(),
             fix: None,
+            facts: Vec::new(),
         }
     }
 
@@ -146,6 +150,7 @@ impl RiskAssessment {
             rationale: labelled(verdict, text),
             advisory: Vec::new(),
             fix: None,
+            facts: Vec::new(),
         }
     }
 }

@@ -5,7 +5,7 @@
 //! result each must give. How the program reads its files (which line or service uses a value)
 //! is a layout written in Rust, named by the pack.
 
-use crate::postfix;
+use crate::{openssh, postfix};
 use pqchunter_core::walk;
 use pqchunter_core::{CollectorOutput, ScanContext, ScanError};
 use serde::Deserialize;
@@ -20,6 +20,9 @@ pub struct Pack {
     /// Facts the `postfix` layout needs.
     #[serde(default)]
     pub postfix: Option<postfix::Facts>,
+    /// Facts the `openssh` layout needs.
+    #[serde(default)]
+    pub openssh: Option<openssh::Facts>,
     #[serde(default)]
     pub samples: Vec<Sample>,
 }
@@ -42,6 +45,8 @@ pub struct Meta {
 pub enum Layout {
     /// `main.cf` with `master.cf` next to it.
     Postfix,
+    /// `sshd_config` and `ssh_config`, read by the built-in OpenSSH reader with these facts.
+    Openssh,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +71,10 @@ pub struct Setting {
     /// For a rated value: the program's built-in default, by release.
     #[serde(default)]
     pub defaults: Vec<postfix::Default>,
+    /// OpenSSH: the list chooses the algorithms of every connection, so a server whose files do
+    /// not set it gets a row saying the built-in list is used.
+    #[serde(default)]
+    pub list: bool,
 }
 
 /// What kind of value a setting holds.
@@ -76,6 +85,34 @@ pub enum Value {
     PostfixProtocols,
     /// Recorded and shown, never rated.
     NotRated,
+    /// OpenSSH key exchange list.
+    SshKeyExchange,
+    /// OpenSSH cipher list.
+    SshCiphers,
+    /// OpenSSH MAC list.
+    SshMacs,
+    /// The signature list that decides which host keys sshd offers.
+    SshHostKeyAlgorithms,
+    /// Another OpenSSH signature list.
+    SshSignatures,
+    /// OpenSSH `Protocol`.
+    SshProtocol,
+    /// A host key file (only its public key file is read).
+    SshHostKey,
+    /// A host certificate file.
+    SshHostCertificate,
+    /// A file of revoked keys.
+    SshRevokedKeys,
+    /// A file of CA keys.
+    SshCaKeys,
+    /// The smallest RSA key sshd accepts.
+    SshRequiredRsaSize,
+}
+
+impl Value {
+    fn is_ssh(self) -> bool {
+        !matches!(self, Self::PostfixProtocols | Self::NotRated)
+    }
 }
 
 /// Which use of TLS a setting serves.
@@ -106,12 +143,15 @@ impl Pack {
         if !self.discovery.main.starts_with('/') {
             return Err(format!("rule pack {id}: discovery.main must be an absolute path"));
         }
+        let ssh = self.rulepack.layout == Layout::Openssh;
         for s in &self.settings {
             let ok = match s.value {
-                Value::PostfixProtocols => s.used.is_some() && s.why.is_none(),
+                Value::PostfixProtocols => !ssh && s.used.is_some() && s.why.is_none(),
                 Value::NotRated => s.used.is_none() && s.why.as_deref().is_some_and(|w| !w.is_empty()),
+                v => ssh && v.is_ssh() && s.used.is_none() && s.why.is_none(),
             };
             let ok = ok && (s.defaults.is_empty() || s.value == Value::PostfixProtocols);
+            let ok = ok && (!s.list || openssh::is_list(s.value));
             if !ok || s.names.is_empty() {
                 return Err(format!(
                     "rule pack {id}: setting {:?} needs names, and `used` for a rated value or `why` for not-rated",
@@ -119,9 +159,13 @@ impl Pack {
                 ));
             }
         }
-        match (self.rulepack.layout, &self.postfix) {
-            (Layout::Postfix, Some(facts)) => facts.check().map_err(|e| format!("rule pack {id}: {e}")),
-            (Layout::Postfix, None) => Err(format!("rule pack {id}: the postfix layout needs a [postfix] section")),
+        if ssh && self.samples.iter().any(|s| s.master.is_some()) {
+            return Err(format!("rule pack {id}: openssh samples have no master file"));
+        }
+        match (self.rulepack.layout, &self.postfix, &self.openssh) {
+            (Layout::Postfix, Some(facts), None) => facts.check().map_err(|e| format!("rule pack {id}: {e}")),
+            (Layout::Openssh, None, Some(facts)) => facts.check(&self.settings).map_err(|e| format!("rule pack {id}: {e}")),
+            _ => Err(format!("rule pack {id}: the {:?} layout needs its own section only", self.rulepack.layout)),
         }
     }
 
@@ -134,7 +178,8 @@ impl Pack {
     pub fn evaluate_text(&self, main_file: &str, main: &str, second_file: &str, second: Option<&str>, out: &mut CollectorOutput) {
         let rows = match (self.rulepack.layout, &self.postfix) {
             (Layout::Postfix, Some(facts)) => postfix::read(facts, &self.settings, main_file, main, second_file, second),
-            (Layout::Postfix, None) => Vec::new(),
+            // OpenSSH's files are read by the built-in reader.
+            _ => Vec::new(),
         };
         if !rows.is_empty() {
             out.program.clone_from(&self.rulepack.vendor);
@@ -146,6 +191,7 @@ impl Pack {
     fn second_name(&self) -> &'static str {
         match self.rulepack.layout {
             Layout::Postfix => "master.cf",
+            Layout::Openssh => "",
         }
     }
 
@@ -188,6 +234,7 @@ impl Pack {
         self.evaluate_text(&main_file, &main, &second_file, second_text.as_deref(), &mut out);
         let own_format = match self.rulepack.layout {
             Layout::Postfix => second_text.as_deref().is_some_and(postfix::is_master_cf),
+            Layout::Openssh => false,
         };
         let sure = own_format || !out.config_observations.is_empty();
         (out, sure)
@@ -195,6 +242,9 @@ impl Pack {
 
     /// The main file and the file next to it, inside the scanned root when there is one.
     pub fn standard_files(&self, ctx: &ScanContext) -> Option<(PathBuf, PathBuf)> {
+        if self.rulepack.layout == Layout::Openssh {
+            return None;
+        }
         let root = ctx.root.as_deref();
         let main = walk::in_root(root, Path::new(&self.discovery.main));
         main.is_file().then(|| {
@@ -205,6 +255,9 @@ impl Pack {
 
     /// A file named on the command line: read when its file name is the pack's main file name.
     pub fn named_file(&self, path: &Path) -> Option<CollectorOutput> {
+        if self.rulepack.layout == Layout::Openssh {
+            return None;
+        }
         let name = path.file_name()?.to_str()?;
         if name != self.main_name() {
             return None;
@@ -227,7 +280,8 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rules/vendors");
         let ev = RulePackEvaluator::from_directory(&dir).unwrap();
         assert!(!ev.v2.is_empty(), "at least one v2 pack ships");
-        for pack in &ev.v2 {
+        // OpenSSH's samples are read by the built-in reader, and tested with it.
+        for pack in ev.v2.iter().filter(|p| p.rulepack.layout == Layout::Postfix) {
             assert!(!pack.samples.is_empty(), "{} has samples", pack.rulepack.id);
             for (i, s) in pack.samples.iter().enumerate() {
                 let mut out = CollectorOutput::default();
