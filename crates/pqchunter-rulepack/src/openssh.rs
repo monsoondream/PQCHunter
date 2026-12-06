@@ -272,7 +272,7 @@ impl OpenSsh {
     /// and change their texts, but an old or edited copy that dropped one of these could hide a
     /// setting or a service option and make a scan look better than it is.
     pub fn keeps(&self, shipped: &OpenSsh) -> Result<(), String> {
-        let refuse = |what: String| Err(format!("[openssh] {what}; it may add to the shipped facts, never drop or change what they read"));
+        let refuse = |what: String| Err(format!("[openssh] {what}; it may add to the shipped facts, never drop or change what they read (a copy from an older release? copy this release's openssh.toml again and make your changes to it)"));
         for (s, key) in shipped.settings.iter().zip(&shipped.keys) {
             for name in &s.names {
                 let same = self.setting(&name.to_ascii_lowercase()).is_some_and(|(k, o)| k == key && o.value == s.value && o.list == s.list);
