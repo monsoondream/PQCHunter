@@ -71,14 +71,14 @@ pub fn is_word(s: &str, extra: &[u8]) -> bool {
 }
 
 /// Case-insensitive membership in a sorted list of lower-case names.
-pub fn in_sorted(list: &[&str], name: &str) -> bool {
+pub fn in_sorted<S: AsRef<str>>(list: &[S], name: &str) -> bool {
     let mut buf = [0u8; 64];
     let Some(dst) = buf.get_mut(..name.len()) else { return false };
     for (d, s) in dst.iter_mut().zip(name.bytes()) {
         *d = s.to_ascii_lowercase();
     }
     let Ok(lower) = core::str::from_utf8(dst) else { return false };
-    list.binary_search(&lower).is_ok()
+    list.binary_search_by(|k| k.as_ref().cmp(lower)).is_ok()
 }
 
 #[cfg(test)]

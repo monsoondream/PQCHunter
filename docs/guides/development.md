@@ -64,6 +64,8 @@ Build tiers (`micro`, `slim`, `full`) and their commands: [install guide, sectio
 | Add a new file format, library syntax or binary format | Write a shared Rust module (proposed model) | Open an issue first to agree on the design |
 | Check a pull request | Follow the project rules | [CONTRIBUTING](../CONTRIBUTING.md) |
 
+Rule packs with `schema_version = 2` hold facts only and name a `layout`, the Rust code that reads the program's files: `postfix` (`postfix.toml`) and `openssh` (`openssh.toml`, read by the built-in OpenSSH reader in `pqchunter-configs`). To follow a new OpenSSH release, edit `openssh.toml` (keywords, key types, default host key files, service facts, notes) and its `[[samples]]`; a new or renamed algorithm name needs its verdict in the built-in table (`pqchunter-configs/src/ssh.rs`), which no pack can set; until then it is NOT RATED. An `openssh.toml` in a rules folder may add to the shipped facts but never drop or change what they read (`OpenSsh::keeps`).
+
 Rule-pack fields that decide whether a check can be rated: `line_wins` (`first` or `last`: which line the product uses when a setting is written twice), `list_dialect` (`openssl` for OpenSSL group lists, the default; `openssh`) and, per check, `kind` (`key-exchange` uses the shared advisory table; `deny-tokens` can find FAIL but never PASS).
 
 Rules that always apply:

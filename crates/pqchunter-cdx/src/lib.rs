@@ -192,6 +192,7 @@ fn risk_properties(risk: &RiskAssessment) -> Vec<CdxProperty> {
             props.push(property("pqchunter:fix_interim", interim.clone()));
         }
     }
+    props.extend(risk.facts.iter().map(|(name, value)| property(&format!("pqchunter:{name}"), value.clone())));
     props
 }
 

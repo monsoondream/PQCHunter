@@ -705,8 +705,9 @@ pub fn read(facts: &Facts, settings: &[Setting], main_file: &str, main_text: &st
                 for name in &s.names {
                     if let Some(f) = main.lines.get(name).and_then(|v| v.last()) {
                         let risk = match s.value {
-                            Value::NotRated => RiskAssessment::not_rated(s.why.as_deref().unwrap_or_default()),
                             Value::PostfixProtocols => RiskAssessment::not_rated(&format!("{why}, so it is not rated.")),
+                            // A Postfix pack holds no other kind (the pack check refuses them).
+                            _ => RiskAssessment::not_rated(s.why.as_deref().unwrap_or_default()),
                         };
                         out.push(row(f, name, risk));
                     }

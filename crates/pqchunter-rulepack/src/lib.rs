@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod openssh;
 pub mod postfix;
 pub mod v2;
 
@@ -24,7 +25,7 @@ const BUILT_IN: [(&str, &str); 7] = [
     ("envoy.toml", include_str!("../rules/vendors/envoy.toml")),
     ("haproxy.toml", include_str!("../rules/vendors/haproxy.toml")),
     ("mysql-mariadb.toml", include_str!("../rules/vendors/mysql-mariadb.toml")),
-    ("openssh.toml", include_str!("../rules/vendors/openssh.toml")),
+    ("openssh.toml", openssh::BUILT_IN_TOML),
     ("postfix.toml", include_str!("../rules/vendors/postfix.toml")),
     ("sendmail.toml", include_str!("../rules/vendors/sendmail.toml")),
 ];
@@ -164,6 +165,14 @@ impl RulePackEvaluator {
             2 => {
                 let pack: v2::Pack = toml::from_str(raw).map_err(|e| e.to_string())?;
                 pack.check()?;
+                if pack.rulepack.layout == v2::Layout::Openssh {
+                    if self.openssh().is_some() {
+                        return Err(String::from("a second OpenSSH pack: only one may give the OpenSSH facts"));
+                    }
+                    if let Some(facts) = openssh::OpenSsh::from_pack(&pack) {
+                        facts.keeps(openssh::built_in())?;
+                    }
+                }
                 self.v2.push(pack);
             }
             n => return Err(format!("schema_version {n} is not known (1 or 2)")),
@@ -188,6 +197,11 @@ impl RulePackEvaluator {
         let mut ev = Self::default();
         ev.add_file(path)?;
         Ok(ev)
+    }
+
+    /// The OpenSSH facts of these packs, when one of them has the `openssh` layout.
+    pub fn openssh(&self) -> Option<openssh::OpenSsh> {
+        self.v2.iter().find(|p| p.rulepack.layout == v2::Layout::Openssh).and_then(openssh::OpenSsh::from_pack)
     }
 
     /// v2 packs: the program's standard files on the scanned system or disk image.
@@ -647,7 +661,6 @@ cert_directives = ["SSLCertificateFile", "SSLCACertificateFile", "ssl-crl", "cer
             "vendor.envoy.tls",
             "vendor.haproxy.tls",
             "vendor.mysql.mariadb",
-            "vendor.openssh",
             "vendor.sendmail.tls",
         ];
         assert_eq!(ids, expected);

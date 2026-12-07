@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Kubernetes static pod manifests, kubelet config, and PKI collector implementing pqchunter_core::Collector"
+readme = "README.md"
 
 [dependencies]
 pqchunter-certs = { workspace = true }

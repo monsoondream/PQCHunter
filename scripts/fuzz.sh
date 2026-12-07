@@ -7,11 +7,23 @@ ulimit -c 0
 cd "$(dirname "$0")/../fuzz"
 SECS="${1:-600}"; shift || true
 TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(policy redact certs nginx configs postgres docker k8s rulepack postfix binscan identify hello opensslcnf)
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(policy redact certs nginx configs postgres docker k8s rulepack postfix binscan identify hello opensslcnf sshpubkey)
 export PATH="$HOME/.cargo/bin:$PATH"
 export AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_NO_UI=1 AFL_QUIET=1
 cargo afl build --release
 mkdir -p out
+found() { find "out/$1/default/crashes" "out/$1/default/hangs" -type f -name 'id:*' 2>/dev/null | wc -l; }
+# AFL refuses to start over the results of an earlier long run, so each target starts fresh.
+# Earlier results are removed only when they hold no crash or hang: those must be looked at first.
+for t in "${TARGETS[@]}"; do
+  if [ "$(found "$t")" -gt 0 ]; then
+    echo "fuzz/out/$t holds crashes or hangs from an earlier run: look at them, then remove fuzz/out/$t"
+    exit 1
+  fi
+  rm -rf "out/$t"
+done
+stamp=$(mktemp)
+trap 'rm -f "$stamp"' EXIT
 for t in "${TARGETS[@]}"; do
   # -t 5000: a crash can take about 1 s when the system crash reporter (e.g. apport) is called;
   # with AFL's short default limit such crashes were filed as hangs.
@@ -26,8 +38,8 @@ for t in "${TARGETS[@]}"; do
   execs=$(awk -F: '/^execs_done/{gsub(/ /,"",$2);print $2}' "$s" 2>/dev/null || echo 0)
   paths=$(awk -F: '/^corpus_count/{gsub(/ /,"",$2);print $2}' "$s" 2>/dev/null || echo 0)
   printf '%-10s execs=%-10s corpus=%-6s crashes=%s hangs=%s\n' "$t" "$execs" "$paths" "$crashes" "$hangs"
-  # No stats file means AFL did not start (see out-<target>.log): that is a failure, not a pass.
-  [ -f "$s" ] || { echo "$t: AFL did not run, see fuzz/out-$t.log"; status=1; }
+  # No stats file from this run means AFL did not start (see out-<target>.log): a failure, not a pass.
+  [ "$s" -nt "$stamp" ] || { echo "$t: AFL did not run, see fuzz/out-$t.log"; status=1; }
   [ "$crashes" -eq 0 ] && [ "$hangs" -eq 0 ] || status=1
 done
 exit $status

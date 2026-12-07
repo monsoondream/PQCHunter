@@ -1,8 +1,8 @@
 //! Which of OpenSSH (server or client), OpenSSL or MySQL / MariaDB a text is written for, judged by
 //! each program's own grammar. See `pqchunter_core::identify` for the rule.
 
-use crate::ssh_keywords::{CLIENT, SERVER};
 use pqchunter_core::identify::{in_sorted, is_word, live_part, Fit, Tally};
+use pqchunter_rulepack::openssh;
 
 /// What the content says about an OpenSSH file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,38 +25,23 @@ fn keyword(line: &str) -> &str {
     line.split(|c: char| c.is_whitespace() || c == '=').next().unwrap_or("")
 }
 
-/// Keywords only OpenSSH uses (sorted): its cryptography and authentication settings. Generic
-/// words it shares with other programs (`Include`, `Port`, `User`, `Match` ...) are valid lines
-/// but are no sign that a file is OpenSSH's.
-const SSH_SIGNS: &[&str] = &[
-    "authorizedkeysfile", "casignaturealgorithms", "challengeresponseauthentication", "ciphers",
-    "clientaliveinterval", "forwardagent", "gssapiauthentication", "hostbasedacceptedalgorithms",
-    "hostbasedacceptedkeytypes", "hostbasedkeytypes", "hostcertificate",
-    "hostkey", "hostkeyalgorithms", "identityfile", "kbdinteractiveauthentication", "kexalgorithms", "listenaddress",
-    "logingracetime", "macs", "maxauthtries", "passwordauthentication", "permitemptypasswords", "permitrootlogin",
-    "proxycommand", "proxyjump", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "pubkeyauthentication",
-    "requiredrsasize", "serveraliveinterval", "stricthostkeychecking", "trustedusercakeys", "usepam",
-    "userknownhostsfile", "x11forwarding",
-];
-
-/// OpenSSH keywords the scanner rates (sorted).
-const SSH_RATED: &[&str] = &[
-    "casignaturealgorithms", "ciphers", "hostbasedacceptedalgorithms", "hostbasedacceptedkeytypes", "hostbasedkeytypes",
-    "hostkeyalgorithms", "kexalgorithms", "macs", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes",
-];
-
 /// OpenSSH: every line is `Keyword value`. A keyword OpenSSH does not list is accepted only if it
-/// looks like one (letters and digits; distributions add their own, e.g. GSSAPI options).
+/// looks like one (letters and digits; distributions add their own, e.g. GSSAPI options). The
+/// keyword lists, and the keywords only OpenSSH uses (signs), are in the OpenSSH rule pack;
+/// generic words it shares with other programs (`Include`, `Port`, `Match` ...) are no sign.
 pub(crate) fn ssh(text: &str, cut: bool) -> (Fit, SshSide) {
+    let pack = openssh::active();
+    let facts = &pack.facts;
+    let (server_words, client_words) = (&facts.server_keywords, &facts.client_keywords);
     let mut t = Tally::default();
     let (mut server, mut client) = (false, false);
     for line in live_lines(text, cut, &['#']) {
         let key = keyword(line);
-        let (s, c) = (in_sorted(SERVER, key), in_sorted(CLIENT, key));
+        let (s, c) = (in_sorted(server_words, key), in_sorted(client_words, key));
         if s || c {
             t.good += 1;
-            t.signs += usize::from(in_sorted(SSH_SIGNS, key));
-            t.rated += usize::from(in_sorted(SSH_RATED, key));
+            t.signs += usize::from(in_sorted(&facts.sign_keywords, key));
+            t.rated += usize::from(in_sorted(&pack.rated_keywords, key));
             server |= s && !c;
             client |= c && !s;
         } else if is_word(key, b"") && key.bytes().any(|c| c.is_ascii_uppercase()) && !line.ends_with([';', '{', '}']) {
@@ -150,7 +135,7 @@ mod tests {
 
     #[test]
     fn name_lists_are_sorted_for_lookup() {
-        for list in [SERVER, CLIENT, SSH_SIGNS, SSH_RATED, OPENSSL_SIGNS, MYSQL_GROUPS] {
+        for list in [OPENSSL_SIGNS, MYSQL_GROUPS] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
     }
@@ -158,12 +143,13 @@ mod tests {
     #[test]
     fn every_rated_openssh_keyword_marks_a_file_as_openssh() {
         // A file holding only a setting the rules rate must be recognised, never skipped.
-        for k in SERVER.iter().chain(CLIENT) {
+        let facts = &openssh::active().facts;
+        for k in facts.server_keywords.iter().chain(&facts.client_keywords) {
             let rated = crate::ssh::rate(k, "aes256-ctr").is_some_and(|r| r.verdict != pqchunter_core::Verdict::Info);
             if rated {
-                assert!(in_sorted(SSH_SIGNS, k), "{k} is rated but is not a sign of OpenSSH");
+                assert!(in_sorted(&facts.sign_keywords, k), "{k} is rated but is not a sign of OpenSSH");
             }
-            assert_eq!(rated, in_sorted(SSH_RATED, k), "{k}: the rated list is out of step");
+            assert_eq!(rated, crate::ssh::is_rated(k), "{k}: the rated list is out of step");
         }
     }
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Binary constant and DER OID scanner producing pqchunter-core findings"
+readme = "README.md"
 
 [dependencies]
 aho-corasick = { workspace = true }

@@ -78,11 +78,13 @@ build_in_container() {
     case "$cpu" in x86_64) platform=linux/amd64 ;; aarch64) platform=linux/arm64 ;; *) die "unknown CPU $cpu" ;; esac
     WORK="$(mktemp -d)"
     git archive HEAD | tar -x -C "$WORK"
-    # The build output is handed back to this user even when the build fails.
+    # The build output is handed back to this user even when the build fails. The subshell's
+    # status is read on the next line, not with ||, which would turn off its set -e: a failed
+    # setup step must stop the build there, not show up later as a missing compiler.
     docker run --rm --platform "$platform" -v "$WORK:/src" -w /src "$image" sh -c "
-        rc=0
         ( set -e; $setup
-          cargo build --locked --release -p pqchunter-cli --target-dir /src/target ) || rc=\$?
+          cargo build --locked --release -p pqchunter-cli --target-dir /src/target )
+        rc=\$?
         chown -R $(id -u):$(id -g) /src
         exit \$rc" || die "the $TARGET build failed"
     cp "$WORK/target/release/pqchunter-cli" "$OUT/.pqchunter-cli.$TARGET"
@@ -94,7 +96,9 @@ build() {
             local cpu="${TARGET%%-*}" sum
             sum="$(rustup_sha256 "$cpu")"
             build_in_container "$ROCKY_IMAGE" "
-                dnf install -y -q gcc >/dev/null
+                # Package mirrors fail now and then: try three times, then stop with a clear message.
+                for try in 1 2 3; do dnf install -y -q gcc >/dev/null && break; echo \"dnf failed (try \$try of 3)\" >&2; sleep 20; done
+                command -v cc >/dev/null || { echo 'build-release: gcc could not be installed' >&2; exit 1; }
                 curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$cpu-unknown-linux-gnu/rustup-init
                 echo '$sum  /tmp/rustup-init' | sha256sum -c - >/dev/null
                 chmod +x /tmp/rustup-init

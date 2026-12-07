@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Declarative TOML vendor rule pack evaluator for pqchunter-core"
+readme = "README.md"
 
 [dependencies]
 pqchunter-core = { workspace = true }

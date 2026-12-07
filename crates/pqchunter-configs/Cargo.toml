@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "OpenSSH, OpenSSL, MySQL, and MariaDB configuration collector implementing pqchunter_core::Collector"
+readme = "README.md"
 
 [dependencies]
 pqchunter-core = { workspace = true }
+pqchunter-rulepack = { workspace = true }
