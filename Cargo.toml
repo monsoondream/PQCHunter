@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.89"
@@ -39,17 +39,17 @@ x509-parser = "0.18"
 
 # The crates of this workspace. Publishing needs a version next to the path; keep it equal to
 # the version in [workspace.package] above.
-pqchunter-core = { path = "crates/pqchunter-core", version = "0.0.1" }
-pqchunter-binscan = { path = "crates/pqchunter-binscan", version = "0.0.1" }
-pqchunter-certs = { path = "crates/pqchunter-certs", version = "0.0.1" }
-pqchunter-rulepack = { path = "crates/pqchunter-rulepack", version = "0.0.1" }
-pqchunter-docker = { path = "crates/pqchunter-docker", version = "0.0.1" }
-pqchunter-k8s = { path = "crates/pqchunter-k8s", version = "0.0.1" }
-pqchunter-nginx = { path = "crates/pqchunter-nginx", version = "0.0.1" }
-pqchunter-postgres = { path = "crates/pqchunter-postgres", version = "0.0.1" }
-pqchunter-configs = { path = "crates/pqchunter-configs", version = "0.0.1" }
-pqchunter-libssl = { path = "crates/pqchunter-libssl", version = "0.0.1" }
-pqchunter-cdx = { path = "crates/pqchunter-cdx", version = "0.0.1" }
+pqchunter-core = { path = "crates/pqchunter-core", version = "0.0.2" }
+pqchunter-binscan = { path = "crates/pqchunter-binscan", version = "0.0.2" }
+pqchunter-certs = { path = "crates/pqchunter-certs", version = "0.0.2" }
+pqchunter-rulepack = { path = "crates/pqchunter-rulepack", version = "0.0.2" }
+pqchunter-docker = { path = "crates/pqchunter-docker", version = "0.0.2" }
+pqchunter-k8s = { path = "crates/pqchunter-k8s", version = "0.0.2" }
+pqchunter-nginx = { path = "crates/pqchunter-nginx", version = "0.0.2" }
+pqchunter-postgres = { path = "crates/pqchunter-postgres", version = "0.0.2" }
+pqchunter-configs = { path = "crates/pqchunter-configs", version = "0.0.2" }
+pqchunter-libssl = { path = "crates/pqchunter-libssl", version = "0.0.2" }
+pqchunter-cdx = { path = "crates/pqchunter-cdx", version = "0.0.2" }
 
 # Default release build: tuned for scan speed (used by the `full` and `slim` builds).
 [profile.release]
