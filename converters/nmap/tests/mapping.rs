@@ -1,6 +1,9 @@
 //! How nmap's XML becomes services and items: one small scan per case, through `convert`.
 //! The output shape is pinned in full once (one SSH port) and by fragments elsewhere.
 
+mod common;
+
+use common::{FAKE_KEY, NO_SV, data};
 use nmap_to_cbom::{LIMITS, Summary, convert, shipped_facts};
 
 // Building small scans.
@@ -83,8 +86,6 @@ fn tls_cert(subject: &[(&str, &str)], issuer: &[(&str, &str)], pem: Option<&str>
 /// A public test certificate (`tests/fixtures/certs/p384_sha384_root.pem`).
 const CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIBujCCAUCgAwIBAgIUV7TsGGFfqZaPIYouWYDJIiFo4mQwCgYIKoZIzj0EAwMw\nFDESMBAGA1UEAwwJcDM4NC1yb290MB4XDTI2MTIwNDIwMTQ1N1oXDTM2MTIwMTIw\nMTQ1N1owFDESMBAGA1UEAwwJcDM4NC1yb290MHYwEAYHKoZIzj0CAQYFK4EEACID\nYgAEUksp0S78kw0tq57q490sTkK28KVtvATAu1UnhqNmO60q49/yiU2xHsBgqqFW\n0wk0FUfjp2gbeA2RQhZ+ekM/yfoqz0V2hYoQKKXi+rRi2Y7+jU7le7bNbiIqcUdW\nDBSOo1MwUTAdBgNVHQ4EFgQUhl9zu/msMAQdpudRJKtDU7r6Ff8wHwYDVR0jBBgw\nFoAUhl9zu/msMAQdpudRJKtDU7r6Ff8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO\nPQQDAwNoADBlAjEA27nRfhSuY1C8mJ5iPF/nnNgyQ7pkISMEBMYspPCmkYn+N7zN\nHqyHeKwb5ZRWhcQWAjBDy56Eltu7O7lRxi4Jr5+Nq7OCPmg2ccEcrSdy2bsa1nBu\nMDQSqYpC7zuGboC4XMk=\n-----END CERTIFICATE-----\n";
 
-/// The base64 of "NOT A REAL KEY": a fake key body, never a real key.
-const FAKE_KEY: &str = "Tk9UIEEgUkVBTCBLRVk=";
 
 /// A PEM text as nmap writes it in XML: line feeds as `&#xa;`.
 fn xml_pem(pem: &str) -> String {
@@ -123,7 +124,6 @@ fn components_part(t: &str) -> &str {
     &t[..t.find("\n  \"services\": ").expect("services key")]
 }
 
-const NO_SV: &str = "nmap ran without -sV, so SSH or TLS on unusual ports may be missed; the documented command uses -sV";
 const PROBED_SSH: &str = "name=\"ssh\" product=\"OpenSSH\" version=\"9.9p1\" extrainfo=\"Ubuntu Linux; protocol 2.0\" method=\"probed\" conf=\"10\"";
 
 // The whole document, once.
@@ -803,7 +803,7 @@ fn warnings_escape_control_characters_and_hold_no_banner_text() {
 
 #[test]
 fn the_edge_cases_file_gives_these_warnings() {
-    let xml = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/edge-cases.xml")).unwrap();
+    let xml = std::fs::read_to_string(data("edge-cases.xml")).unwrap();
     let (s, t) = run(&xml);
     assert_eq!(s.services, 11);
     let exact = [

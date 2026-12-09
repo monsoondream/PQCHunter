@@ -8,8 +8,10 @@
 //! and every change it makes is read in the diff. `edge-cases.cbom.json` and `no-hosts.cbom.json`
 //! are written by hand from the input contract, so `write_golden` never touches them.
 
+mod common;
+
+use common::{NO_SV, data};
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use nmap_to_cbom::{LIMITS, Limits, Summary, convert, shipped_facts};
 
@@ -28,12 +30,7 @@ const SAMPLES: [&str; 8] = [
 /// The golden files written by hand; `write_golden` leaves them alone.
 const BY_HAND: [&str; 2] = ["edge-cases", "no-hosts"];
 
-const NO_SV: &str = "nmap ran without -sV, so SSH or TLS on unusual ports may be missed; the documented command uses -sV";
 const SIZE: &str = "but PQCHunter reads at most 16 MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path";
-
-fn data(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(name)
-}
 
 fn xml_of(sample: &str) -> Vec<u8> {
     fs::read(data(&format!("{sample}.xml"))).unwrap_or_else(|e| panic!("{sample}.xml: {e}"))

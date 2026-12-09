@@ -21,6 +21,13 @@ pub fn nmap(facts: &Facts, data: &[u8]) {
     assert_eq!(linked.services.len() + linked.bare, summary.services, "the service count differs");
 }
 
+/// The property names the converter writes are the ones PQCHunter's reader reads.
+pub fn check_names() {
+    assert_eq!(nmap_to_cbom::SSH_LIST, read::SSH_LIST, "SSH list prefix");
+    assert_eq!(nmap_to_cbom::PEM, read::PEM, "PEM property");
+    assert_eq!(nmap_to_cbom::COVERAGE, read::COVERAGE, "scan coverage prefix");
+}
+
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }

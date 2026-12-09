@@ -12,16 +12,13 @@ use pqchunter_core::{
     classify_oldest_tls, classify_seen, seen_only, CollectorOutput, ConfigObservation, ListDialect, RiskAssessment,
     ScanContext, TlsVersion, Topic, IANA_TLS12_SUITES, KEY_EXCHANGE,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
 const ID: &str = "pqchunter-cbom";
 const NOT_IN_FILE: &str = "(not in the file)";
 const COVERAGE_PLACE: &str = "service (scan coverage)";
-
-/// Index of the cipher and MAC lists in `ssh::KEXINIT_LISTS`.
-const CIPHER_LIST: usize = 2;
-const MAC_LIST: usize = 3;
 
 const SSH_LISTS_MISSING: &str =
     "the file has no SSH algorithm list for this server (the scan may have failed), so it is not rated.";
@@ -135,21 +132,14 @@ fn rate_service(
     for c in parts {
         match c.kind() {
             Kind::Ssh => ssh_rows(&place, c, &mut rows),
-            Kind::Tls => tls.add(&place, c, &mut rows),
-            // A certificate is served over TLS, so its service gets the TLS versions row too.
-            Kind::Certificate => tls.any = true,
+            Kind::Tls => tls.add(&mut seen(&place, &mut rows), c),
+            Kind::Certificate => tls.add_certificate(&place, c),
             Kind::Other => {}
         }
     }
-    tls.finish(&place, &mut rows);
-    let mut out = CollectorOutput {
-        collector_id: String::from(ID),
-        program: service.label(),
-        config_observations: rows,
-        read_files: vec![path.into()],
-        ..Default::default()
-    };
-    certificates(ctx, &place, parts, &mut out);
+    let pems = tls.finish(&mut seen(&place, &mut rows));
+    let mut out = output(path, service.label(&place), rows);
+    certificates(ctx, &pems, &mut out);
     out
 }
 
@@ -180,7 +170,7 @@ fn ssh_rows(place: &str, c: &read::Component<'_>, rows: &mut Vec<ConfigObservati
         return;
     }
     for (i, (field, keyword)) in ssh::KEXINIT_LISTS.iter().enumerate() {
-        let ciphers = (i == MAC_LIST).then_some(slots[CIPHER_LIST]);
+        let ciphers = (i == ssh::MAC_LIST).then_some(slots[ssh::CIPHER_LIST]);
         list_rows(place, field, keyword, slots[i], ciphers, rows);
     }
     rows.extend(ssh_version_row(place, c.version()));
@@ -212,26 +202,27 @@ fn list_rows(
 ) {
     let input = |d: usize| (slots[d], ciphers.map(|c| c[d]));
     if input(0) == input(1) {
-        rows.push(list_row(place, field, keyword, slots[0], ciphers.map(|c| c[0])));
+        rows.push(list_row(place, String::from(field), keyword, slots[0], ciphers.map(|c| c[0])));
         return;
     }
     for (d, suffix) in ssh::DIRECTIONS.iter().enumerate() {
-        rows.push(list_row(place, &format!("{field}{suffix}"), keyword, slots[d], ciphers.map(|c| c[d])));
+        rows.push(list_row(place, format!("{field}{suffix}"), keyword, slots[d], ciphers.map(|c| c[d])));
     }
 }
 
 /// One row for one list (or one direction of it): missing, repeated, or rated. `ciphers` is
 /// given for the MAC list only.
-fn list_row(place: &str, field: &str, keyword: &str, slot: Slot<'_>, ciphers: Option<Slot<'_>>) -> ConfigObservation {
-    match slot {
-        Slot::Missing => row(place, field, NOT_IN_FILE, RiskAssessment::not_rated(&format!(
+fn list_row(place: &str, field: String, keyword: &str, slot: Slot<'_>, ciphers: Option<Slot<'_>>) -> ConfigObservation {
+    let (value, risk) = match slot {
+        Slot::Missing => (NOT_IN_FILE, RiskAssessment::not_rated(&format!(
             "the file has no {field} list for this SSH server (the scan may have failed), so it is not rated."
         ))),
-        Slot::Repeated => row(place, field, "(given more than once)", RiskAssessment::not_rated(&format!(
+        Slot::Repeated => ("(given more than once)", RiskAssessment::not_rated(&format!(
             "the file gives the {field} list more than once, so it is not rated."
         ))),
-        Slot::One(v) => row(place, field, v, ciphers.map_or_else(|| ssh::rate_kexinit(keyword, v), |c| mac_risk(v, c))),
-    }
+        Slot::One(v) => (v, ciphers.map_or_else(|| ssh::rate_kexinit(keyword, v), |c| mac_risk(v, c))),
+    };
+    row(place, field, value, risk)
 }
 
 /// A MAC list is rated only when the cipher list of the same direction can use a MAC.
@@ -241,7 +232,7 @@ fn mac_risk(macs: &str, ciphers: Slot<'_>) -> RiskAssessment {
         Slot::Missing | Slot::Repeated => None,
     };
     match used {
-        Some(true) => ssh::rate_kexinit(ssh::KEXINIT_LISTS[MAC_LIST].1, macs),
+        Some(true) => ssh::rate_kexinit(ssh::KEXINIT_LISTS[ssh::MAC_LIST].1, macs),
         Some(false) => RiskAssessment::info(MAC_NOT_USED),
         None => RiskAssessment::not_rated(MAC_UNKNOWN),
     }
@@ -252,20 +243,38 @@ fn ssh_version_row(place: &str, version: &str) -> Option<ConfigObservation> {
     let shown = read::short(version);
     let (value, why) = match version {
         "2.0" => return None,
-        "" => (NOT_IN_FILE, String::from(SSH_VERSION_MISSING)),
-        v if v.starts_with("1.") => (shown, format!(
+        "" => (NOT_IN_FILE, Cow::Borrowed(SSH_VERSION_MISSING)),
+        v if v.starts_with("1.") => (shown, Cow::Owned(format!(
             "the server's banner names SSH protocol {shown}; by RFC 4253 a server that sends this also takes SSH \
              protocol 1 clients, but this scan did not test protocol 1 (nmap's sshv1 script can), so it is not rated. \
              Next: turn SSH protocol 1 off."
-        )),
-        _ => (shown, format!("the server's banner names SSH protocol '{shown}', which is not 2.0, so it is not rated.")),
+        ))),
+        _ => (shown, Cow::Owned(format!("the server's banner names SSH protocol '{shown}', which is not 2.0, so it is not rated."))),
     };
     Some(row(place, "SSH protocol version", value, RiskAssessment::not_rated(&why)))
 }
 
 // ---------- TLS ----------
 
-/// What the TLS items of one service showed: versions, groups (each once), and whether any.
+/// The rows of one service's TLS and certificate items. Every row goes through `seen_only`, so
+/// what a network scan saw of TLS never reads PASS or INTERIM.
+struct Seen<'r> {
+    place: &'r str,
+    rows: &'r mut Vec<ConfigObservation>,
+}
+
+fn seen<'r>(place: &'r str, rows: &'r mut Vec<ConfigObservation>) -> Seen<'r> {
+    Seen { place, rows }
+}
+
+impl Seen<'_> {
+    fn push(&mut self, directive: impl Into<String>, value: impl Into<String>, risk: RiskAssessment) {
+        self.rows.push(row(self.place, directive, value, seen_only(risk)));
+    }
+}
+
+/// What the TLS and certificate items of one service showed: versions, groups (each once),
+/// whether any, and the certificates to rate.
 #[derive(Default)]
 struct TlsSeen<'a> {
     any: bool,
@@ -274,13 +283,26 @@ struct TlsSeen<'a> {
     // Each group seen, with its place in `groups`. Same map type as the reader's index, so
     // the binary holds one copy of its code.
     once: HashMap<&'a str, u32>,
+    /// (place, PEM) of each certificate, rated together in `certificates`.
+    pems: Vec<(&'a str, &'a [u8])>,
+    /// Certificate items with no PEM.
+    no_pem: usize,
 }
 
 impl<'a> TlsSeen<'a> {
-    fn add(&mut self, place: &str, c: &'a read::Component<'_>, rows: &mut Vec<ConfigObservation>) {
+    fn add(&mut self, out: &mut Seen<'_>, c: &'a read::Component<'_>) {
         self.any = true;
         self.add_groups(c);
-        self.version_row(place, c, rows);
+        self.version_row(out, c);
+    }
+
+    /// A certificate is served over TLS, so its service gets the TLS versions row too.
+    fn add_certificate(&mut self, place: &'a str, c: &'a read::Component<'_>) {
+        self.any = true;
+        let before = self.pems.len();
+        let pems = c.properties_with(read::PEM).filter(|(rest, _)| rest.is_empty());
+        self.pems.extend(pems.map(|(_, pem)| (place, pem.as_bytes())));
+        self.no_pem += usize::from(self.pems.len() == before);
     }
 
     /// Every group of every suite, once, in the order first seen, whatever the version.
@@ -294,10 +316,10 @@ impl<'a> TlsSeen<'a> {
     }
 
     /// Notes the item's version and rates its suites with the table of that version.
-    fn version_row(&mut self, place: &str, c: &read::Component<'_>, rows: &mut Vec<ConfigObservation>) {
+    fn version_row(&mut self, out: &mut Seen<'_>, c: &read::Component<'_>) {
         let (version, suites) = (c.version(), c.suites());
         let Some(i) = TLS_VERSIONS.iter().position(|v| v.0 == version) else {
-            rows.extend(odd_version_row(place, version, suites));
+            odd_version_row(out, version, suites);
             return;
         };
         self.versions[i] = true;
@@ -307,69 +329,66 @@ impl<'a> TlsSeen<'a> {
         let names: Vec<&str> = suites.iter().map(read::Suite::name).collect();
         let (_, _, shown, topic) = TLS_VERSIONS[i];
         let risk = classify_seen(&names, ListDialect::Plain, topic);
-        rows.push(row(place, &format!("{shown} cipher suites"), &names.join(","), risk));
+        out.push(format!("{shown} cipher suites"), names.join(","), risk);
     }
 
-    /// The versions row, then the groups row when a group was given.
-    fn finish(self, place: &str, rows: &mut Vec<ConfigObservation>) {
-        if !self.any {
-            return;
+    /// The versions row, the groups row when a group was given, and one row per certificate
+    /// item with no PEM; gives the certificates to rate.
+    fn finish(self, out: &mut Seen<'_>) -> Vec<(&'a str, &'a [u8])> {
+        if self.any {
+            self.versions_row(out);
         }
-        rows.push(self.versions_row(place));
         if !self.groups.is_empty() {
             let risk = classify_seen(&self.groups, ListDialect::OpenSslGroups, &KEY_EXCHANGE);
-            rows.push(row(place, "TLS groups", &self.groups.join(","), risk));
+            out.push("TLS groups", self.groups.join(","), risk);
         }
+        for _ in 0..self.no_pem {
+            out.push("certificate", NOT_IN_FILE, RiskAssessment::not_rated(NO_PEM));
+        }
+        self.pems
     }
 
     /// Rated by the oldest version seen; the value names every version seen, oldest first.
-    fn versions_row(&self, place: &str) -> ConfigObservation {
+    fn versions_row(&self, out: &mut Seen<'_>) {
         let mut seen = TLS_VERSIONS.iter().zip(self.versions).filter(|(_, on)| *on).map(|(v, _)| v);
         let Some(oldest) = seen.next() else {
-            return row(place, "TLS versions", NOT_IN_FILE, RiskAssessment::not_rated(NO_TLS_VERSION));
+            return out.push("TLS versions", NOT_IN_FILE, RiskAssessment::not_rated(NO_TLS_VERSION));
         };
         let value = seen.fold(String::from(oldest.2), |mut all, v| {
             all.push_str(", ");
             all.push_str(v.2);
             all
         });
-        let risk = seen_only(classify_oldest_tls(oldest.1, "The scan saw the server accept"));
-        row(place, "TLS versions", &value, risk)
+        out.push("TLS versions", value, classify_oldest_tls(oldest.1, "The scan saw the server accept"));
     }
 }
 
 /// A TLS item whose version is not one of `TLS_VERSIONS`: missing (a row only when it still
 /// lists suites) or unknown.
-fn odd_version_row(place: &str, version: &str, suites: &[read::Suite<'_>]) -> Option<ConfigObservation> {
+fn odd_version_row(out: &mut Seen<'_>, version: &str, suites: &[read::Suite<'_>]) {
     if version.is_empty() {
-        let risk = RiskAssessment::not_rated(SUITES_NO_VERSION);
-        return (!suites.is_empty()).then(|| row(place, "cipher suites", "(no TLS version given)", risk));
+        if !suites.is_empty() {
+            out.push("cipher suites", "(no TLS version given)", RiskAssessment::not_rated(SUITES_NO_VERSION));
+        }
+        return;
     }
     let shown = read::short(version);
     let why = format!(
         "the file names TLS version '{shown}', which is not one of SSLv2, SSLv3, 1.0, 1.1, 1.2 or 1.3, so this item \
          is not rated."
     );
-    Some(row(place, "TLS item", shown, RiskAssessment::not_rated(&why)))
+    out.push("TLS item", shown, RiskAssessment::not_rated(&why));
 }
 
 // ---------- certificates ----------
 
 /// All PEMs of one service's certificate items in one call, so a signer among them is found;
 /// records and errors stay in this service's output.
-fn certificates(ctx: &ScanContext, place: &str, parts: &[&read::Component<'_>], out: &mut CollectorOutput) {
-    let mut pems: Vec<(&str, &[u8])> = Vec::new();
-    for c in parts.iter().filter(|c| c.kind() == Kind::Certificate) {
-        let before = pems.len();
-        pems.extend(c.properties_with(read::PEM).filter(|(rest, _)| rest.is_empty()).map(|(_, pem)| (place, pem.as_bytes())));
-        if pems.len() == before {
-            out.config_observations.push(row(place, "certificate", NOT_IN_FILE, RiskAssessment::not_rated(NO_PEM)));
-        }
-    }
+fn certificates(ctx: &ScanContext, pems: &[(&str, &[u8])], out: &mut CollectorOutput) {
     if pems.is_empty() {
         return;
     }
-    let rated = pqchunter_certs::collect_bytes(ctx, &pems);
+    let rated = pqchunter_certs::collect_bytes(ctx, pems);
     out.certificates.extend(rated.certificates);
     out.errors.extend(rated.errors);
 }
@@ -399,13 +418,7 @@ fn notes(path: &str, linked: &read::Linked<'_, '_>) -> Vec<CollectorOutput> {
 /// The "scan coverage" output, when the file records hosts or targets the scan did not finish.
 fn coverage(path: &str, bom: &read::Bom<'_>) -> Option<CollectorOutput> {
     let rows: Vec<ConfigObservation> = bom.coverage().filter_map(|(name, value)| coverage_row(name, value)).collect();
-    (!rows.is_empty()).then(|| CollectorOutput {
-        collector_id: String::from(ID),
-        program: String::from("scan coverage"),
-        config_observations: rows,
-        read_files: vec![path.into()],
-        ..Default::default()
-    })
+    (!rows.is_empty()).then(|| output(path, String::from("scan coverage"), rows))
 }
 
 /// One NOT RATED row for a count above 0 or a value that is not a whole number. A name this
@@ -426,20 +439,31 @@ fn coverage_row(name: &str, value: &str) -> Option<ConfigObservation> {
 
 // ---------- small helpers ----------
 
-fn row(place: &str, directive: &str, value: &str, risk: RiskAssessment) -> ConfigObservation {
-    ConfigObservation {
-        source_file: String::from(place),
-        line: None,
-        directive: String::from(directive),
-        value: String::from(value),
-        risk,
+/// One output of this reader for the file at `path`.
+fn output(path: &str, program: String, rows: Vec<ConfigObservation>) -> CollectorOutput {
+    CollectorOutput {
+        collector_id: String::from(ID),
+        program,
+        config_observations: rows,
+        read_files: vec![path.into()],
+        ..Default::default()
     }
+}
+
+/// A row; a directive or value the caller already owns is moved in, not copied.
+fn row(place: &str, directive: impl Into<String>, value: impl Into<String>, risk: RiskAssessment) -> ConfigObservation {
+    ConfigObservation { source_file: String::from(place), line: None, directive: directive.into(), value: value.into(), risk }
 }
 
 /// A NOT SCANNED line for the file.
 fn skipped(path: &str, why: String) -> CollectorOutput {
     route::not_scanned(Path::new(path), why)
 }
+
+// The CBOM builders of the end-to-end tests, shared with the unit tests below.
+#[cfg(test)]
+#[path = "../tests/common/cbom.rs"]
+mod cbom;
 
 #[allow(clippy::cognitive_complexity)]
 #[cfg(test)]
@@ -448,7 +472,7 @@ mod tests {
     use pqchunter_cdx::read;
     use pqchunter_core::walk::{self, Head};
     use pqchunter_core::{CollectorOutput, ConfigObservation, ScanContext, TlsVersion, Verdict};
-    use serde_json::{json, Value};
+    use serde_json::Value;
 
     const PATH: &str = "scan.cbom.json";
     const PLACE: &str = "tls://192.0.2.1:443";
@@ -466,44 +490,7 @@ mod tests {
 
     // ---------- small CBOMs ----------
 
-    fn ssh_item(id: &str, version: Option<&str>, lists: &[(&str, &str)]) -> Value {
-        let props: Vec<Value> = lists.iter().map(|(f, v)| json!({ "name": format!("pqchunter:ssh:{f}"), "value": v })).collect();
-        let mut proto = json!({ "type": "ssh" });
-        if let Some(v) = version {
-            proto["version"] = json!(v);
-        }
-        json!({ "type": "cryptographic-asset", "bom-ref": id,
-            "cryptoProperties": { "assetType": "protocol", "protocolProperties": proto }, "properties": props })
-    }
-
-    fn tls_item(id: &str, version: Option<&str>, suites: &[(&str, &[&str])]) -> Value {
-        let suites: Vec<Value> = suites.iter().map(|(n, g)| json!({ "name": n, "tlsGroups": g })).collect();
-        let mut proto = json!({ "type": "tls", "cipherSuites": suites });
-        if let Some(v) = version {
-            proto["version"] = json!(v);
-        }
-        json!({ "type": "cryptographic-asset", "bom-ref": id,
-            "cryptoProperties": { "assetType": "protocol", "protocolProperties": proto } })
-    }
-
-    fn cert_item(id: &str, pem: Option<&str>) -> Value {
-        let props: Vec<Value> = pem.iter().map(|p| json!({ "name": "pqchunter:pem", "value": p })).collect();
-        json!({ "type": "cryptographic-asset", "bom-ref": id,
-            "cryptoProperties": { "assetType": "certificate" }, "properties": props })
-    }
-
-    fn service(id: &str, name: &str, version: &str, endpoint: &str) -> Value {
-        json!({ "bom-ref": id, "name": name, "version": version, "endpoints": [endpoint] })
-    }
-
-    /// A whole CBOM: services, items, which service lists which items, and scan coverage counts.
-    fn doc(services: Vec<Value>, components: Vec<Value>, deps: &[(&str, &[&str])], coverage: &[(&str, &str)]) -> String {
-        let deps: Vec<Value> = deps.iter().map(|(r, d)| json!({ "ref": r, "dependsOn": d })).collect();
-        let props: Vec<Value> = coverage.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect();
-        json!({ "bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "metadata": { "properties": props },
-            "services": services, "components": components, "dependencies": deps })
-        .to_string()
-    }
+    use super::cbom::{cert_item, doc, service, ssh_item, tls_item};
 
     /// One service listing `items` at `place`.
     fn one_service(place: &str, items: Vec<Value>) -> String {
@@ -677,14 +664,14 @@ mod tests {
 
     #[test]
     fn list_row_says_missing_repeated_or_rates() {
-        let r = list_row(SSH_PLACE, "kex_algorithms", "kexalgorithms", Slot::Missing, None);
+        let r = list_row(SSH_PLACE, "kex_algorithms".into(), "kexalgorithms", Slot::Missing, None);
         assert!(is_not_rated(&r, "(not in the file)", "no kex_algorithms list"), "{r:?}");
         assert_eq!((r.source_file.as_str(), r.line, r.directive.as_str()), (SSH_PLACE, None, "kex_algorithms"));
-        let r = list_row(SSH_PLACE, "mac_algorithms_server_to_client", "macs", Slot::Repeated, Some(Slot::One("aes256-ctr")));
+        let r = list_row(SSH_PLACE, "mac_algorithms_server_to_client".into(), "macs", Slot::Repeated, Some(Slot::One("aes256-ctr")));
         assert!(is_not_rated(&r, "(given more than once)", "gives the mac_algorithms_server_to_client list more than once"), "{r:?}");
-        let r = list_row(SSH_PLACE, "encryption_algorithms", "ciphers", Slot::One("aes128-ctr"), None);
+        let r = list_row(SSH_PLACE, "encryption_algorithms".into(), "ciphers", Slot::One("aes128-ctr"), None);
         assert_eq!((r.value.as_str(), r.risk.verdict), ("aes128-ctr", Verdict::Fail));
-        let r = list_row(SSH_PLACE, "mac_algorithms", "macs", Slot::One("hmac-sha2-512"), Some(Slot::One("aes256-gcm@openssh.com")));
+        let r = list_row(SSH_PLACE, "mac_algorithms".into(), "macs", Slot::One("hmac-sha2-512"), Some(Slot::One("aes256-gcm@openssh.com")));
         assert_eq!(r.risk.verdict, Verdict::Info);
     }
 
@@ -777,7 +764,7 @@ mod tests {
         with_parts(&json, |_, parts| {
             let mut seen = TlsSeen::default();
             let mut rows = Vec::new();
-            seen.version_row(PLACE, parts[0], &mut rows);
+            seen.version_row(&mut super::seen(PLACE, &mut rows), parts[0]);
             assert!(rows.is_empty());
             assert_eq!(seen.versions, [false, false, false, false, false, true]);
         });
@@ -864,16 +851,13 @@ mod tests {
     #[test]
     fn certificates_collects_every_pem_of_the_service_in_one_call() {
         let json = one_service(PLACE, vec![cert_item("a", Some(P384_ROOT)), cert_item("b", Some("plain text, no certificate")), cert_item("c", None)]);
-        with_parts(&json, |_, parts| {
-            let mut out = CollectorOutput::default();
-            certificates(&ctx(), PLACE, parts, &mut out);
-            assert_eq!(out.certificates.len(), 1);
-            assert_eq!(out.certificates[0].source_file, PLACE);
-            assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
-            assert_eq!(out.errors[0].path, PLACE);
-            assert!(out.errors[0].message.contains("holds no certificate"), "{}", out.errors[0].message);
-            assert_eq!(names(&out), ["certificate"]);
-        });
+        let out = rate_one(&json);
+        assert_eq!(out.certificates.len(), 1);
+        assert_eq!(out.certificates[0].source_file, PLACE);
+        assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+        assert_eq!(out.errors[0].path, PLACE);
+        assert!(out.errors[0].message.contains("holds no certificate"), "{}", out.errors[0].message);
+        assert_eq!(names(&out), ["TLS versions", "certificate"]);
     }
 
     #[test]
@@ -979,7 +963,7 @@ mod tests {
     #[test]
     fn coverage_counts_give_not_rated_rows() {
         assert!(coverage_of(&[]).is_none());
-        let out = coverage_of(&[("pqchunter:scan:hosts_timed_out", "3"), ("pqchunter:scan:targets_skipped", "2")]).expect("an output");
+        let out = coverage_of(&[("hosts_timed_out", "3"), ("targets_skipped", "2")]).expect("an output");
         assert_eq!(out.program, "scan coverage");
         assert_eq!(out.read_files, [std::path::PathBuf::from(PATH)]);
         let timed = find(&out, "hosts timed out");
@@ -992,36 +976,36 @@ mod tests {
 
     #[test]
     fn a_zero_count_gives_no_row() {
-        assert!(rows_of(coverage_of(&[("pqchunter:scan:hosts_timed_out", "0")])).is_empty());
-        assert!(rows_of(coverage_of(&[("pqchunter:scan:something_new", "0")])).is_empty());
-        let rows = rows_of(coverage_of(&[("pqchunter:scan:hosts_timed_out", "0"), ("pqchunter:scan:targets_skipped", "1")]));
+        assert!(rows_of(coverage_of(&[("hosts_timed_out", "0")])).is_empty());
+        assert!(rows_of(coverage_of(&[("something_new", "0")])).is_empty());
+        let rows = rows_of(coverage_of(&[("hosts_timed_out", "0"), ("targets_skipped", "1")]));
         assert_eq!(rows.iter().map(|r| r.directive.as_str()).collect::<Vec<_>>(), ["targets skipped"]);
     }
 
     #[test]
     fn a_count_that_is_not_a_whole_number_is_flagged() {
         for bad in ["x", "-1", "1.5", ""] {
-            let rows = rows_of(coverage_of(&[("pqchunter:scan:hosts_timed_out", bad)]));
+            let rows = rows_of(coverage_of(&[("hosts_timed_out", bad)]));
             assert_eq!(rows.len(), 1, "{bad:?}");
             assert!(is_not_rated(&rows[0], bad, "a scan coverage count that is not a whole number"), "{:?}", rows[0]);
         }
         let long = "x".repeat(400);
-        assert_eq!(rows_of(coverage_of(&[("pqchunter:scan:hosts_timed_out", &long)]))[0].value.len(), 300);
+        assert_eq!(rows_of(coverage_of(&[("hosts_timed_out", &long)]))[0].value.len(), 300);
     }
 
     #[test]
     fn an_unknown_coverage_name_is_never_skipped() {
-        let rows = rows_of(coverage_of(&[("pqchunter:scan:ports_filtered", "2")]));
+        let rows = rows_of(coverage_of(&[("ports_filtered", "2")]));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].directive, "ports_filtered");
         assert!(is_not_rated(&rows[0], "2", "the file records 2 of something the scan did not finish, under a name"), "{:?}", rows[0]);
-        let long = format!("pqchunter:scan:{}", "n".repeat(400));
+        let long = "n".repeat(400);
         assert_eq!(rows_of(coverage_of(&[(&long, "1")]))[0].directive.len(), 300);
     }
 
     #[test]
     fn coverage_is_added_in_every_case() {
-        let timed = [("pqchunter:scan:hosts_timed_out", "5")];
+        let timed = [("hosts_timed_out", "5")];
         let program = |outs: &[CollectorOutput]| outs.iter().filter(|o| o.program == "scan coverage").count();
         // No service at all.
         let outs = rate_all(&doc(vec![], vec![], &[], &timed));

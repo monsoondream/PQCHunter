@@ -13,6 +13,7 @@ const WRITE_BUF: usize = 64 * 1024;
 /// returned as it is. Any other failure is "cannot write OUT: <reason>". On any error the side
 /// file is removed and `OUT` is left exactly as it was. A read-only `OUT` is refused on every
 /// system, and an `OUT` that is not a plain file (a device or a pipe) is written straight.
+/// pqchunter-cli has its own copy (`write_atomic` in crates/pqchunter-cli/src/main.rs).
 pub fn write_atomic<T>(out: &Path, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
     let keep = match old_permissions(out).map_err(|e| cannot_write(out, &e))? {
         Old::NotPlain => return write_straight(out, body),
@@ -126,6 +127,9 @@ fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
 #[allow(clippy::cognitive_complexity)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process;
 
     /// A name swapped for a plain file after it was checked is never written into.
     #[test]
@@ -143,9 +147,6 @@ mod tests {
     fn a_device_opens_for_writing() {
         assert!(open_not_plain(std::path::Path::new("/dev/null")).is_ok());
     }
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process;
 
     const OLD: &[u8] = b"the old cbom\n";
 

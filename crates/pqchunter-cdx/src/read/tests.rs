@@ -3,7 +3,6 @@
 
 use super::*;
 use serde::de::value::{Error as ValueError, SeqDeserializer};
-use serde::Deserialize;
 use std::borrow::Cow;
 
 const SSH: &str = include_str!("../../tests/data/ssh.cbom.json");
@@ -43,7 +42,7 @@ fn service_text_is_borrowed() {
     assert!(borrowed(&svc.bom_ref));
     assert!(borrowed(&svc.name));
     assert!(borrowed(&svc.version));
-    assert!(svc.endpoints.0.iter().all(|e| borrowed(&e.0)));
+    assert!(svc.endpoints.0.iter().all(|e| borrowed(e)));
 }
 
 #[test]
@@ -75,7 +74,7 @@ fn suite_and_group_text_is_borrowed() {
     assert_eq!(suites.len(), 2);
     for suite in suites {
         assert!(borrowed(&suite.name));
-        assert!(suite.groups.0.iter().all(|g| borrowed(&g.0)));
+        assert!(suite.groups.0.iter().all(|g| borrowed(g)));
     }
 }
 
@@ -85,7 +84,7 @@ fn dependency_text_is_borrowed() {
     let dep = &bom.dependencies.0[0];
     assert!(borrowed(&dep.of));
     assert_eq!(dep.depends_on.0.len(), 2);
-    assert!(dep.depends_on.0.iter().all(|d| borrowed(&d.0)));
+    assert!(dep.depends_on.0.iter().all(|d| borrowed(d)));
 }
 
 #[test]
@@ -112,7 +111,7 @@ fn escaped_text_is_owned_and_pem_is_copied_once() {
     let svc = &bom.services.0[0];
     assert!(matches!(svc.bom_ref, Cow::Owned(_)));
     assert!(matches!(svc.name, Cow::Owned(_)));
-    assert!(matches!(svc.endpoints.0[0].0, Cow::Owned(_)));
+    assert!(matches!(svc.endpoints.0[0], Cow::Owned(_)));
     assert_eq!(svc.name, "q\"q");
 }
 
@@ -137,9 +136,9 @@ impl Iterator for Lying {
 fn the_visitor_does_not_reserve_from_a_size_hint() {
     // A fresh thread starts with an empty budget.
     std::thread::spawn(|| {
-        let de = SeqDeserializer::<_, ValueError>::new(Lying(3));
-        let list = Capped::<u32>::deserialize(de).expect("three items");
-        assert_eq!(list.0, [2, 1, 0]);
+        let de = SeqDeserializer::<_, ValueError>::new(Lying(3).map(|i| ["a", "b", "c"][i as usize]));
+        let list = Read::<Capped<Cow<str>>>(PhantomData).deserialize(de).expect("three items");
+        assert_eq!(list.0, ["c", "b", "a"]);
         assert!(list.0.capacity() < 1024, "{}", list.0.capacity());
     })
     .join()
@@ -150,8 +149,8 @@ fn the_visitor_does_not_reserve_from_a_size_hint() {
 fn the_visitor_stops_one_past_the_budget() {
     // A fresh thread starts with an empty budget.
     std::thread::spawn(|| {
-        let de = SeqDeserializer::<_, ValueError>::new(0..=(MAX_ENTRIES as u32));
-        let err = Capped::<u32>::deserialize(de).err().expect("over the budget");
+        let de = SeqDeserializer::<_, ValueError>::new(std::iter::repeat_n("", MAX_ENTRIES + 1));
+        let err = Read::<Capped<Cow<str>>>(PhantomData).deserialize(de).err().expect("over the budget");
         assert_eq!(err.to_string(), "more than 1,000,000 list entries; split the scan");
     })
     .join()

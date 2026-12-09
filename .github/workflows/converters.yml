@@ -62,7 +62,7 @@ jobs:
       matrix:
         include:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, budget: "524288" }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
           - { target: aarch64-apple-darwin, os: macos-15 }
@@ -73,7 +73,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
-      EXE: ${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,40 +84,10 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
           rustup target add "$TARGET"
-      - name: Build
-        run: cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target "$TARGET"
-      - name: Size
-        env:
-          BUDGET: ${{ matrix.budget }}
-        run: |
-          bin="converters/nmap/target/$TARGET/release/nmap-to-cbom$EXE"
-          if [ -n "$BUDGET" ]; then
-            scripts/size-check.sh "$bin" "$BUDGET"
-          else
-            echo "- $bin: $(wc -c < "$bin" | tr -d ' ') bytes (no budget)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      # The 7.94 sample must give its golden CBOM byte for byte; the golden file names the
-      # tool version "test", the binary names its own.
-      - name: Smoke conversion
-        run: |
-          bin="converters/nmap/target/$TARGET/release/nmap-to-cbom$EXE"
-          test "$("$bin" --version)" = "nmap-to-cbom $VERSION"
-          "$bin" -o smoke.cbom.json converters/nmap/tests/data/ubuntu-nmap7.94.xml
-          sed "s/\"version\": \"test\"/\"version\": \"$VERSION\"/" converters/nmap/tests/data/ubuntu-nmap7.94.cbom.json |
-            cmp - smoke.cbom.json
-          echo "smoke conversion: ok"
-      - name: Pack
-        run: |
-          name="nmap-to-cbom-v$VERSION-$TARGET"
-          mkdir stage dist
-          cp "converters/nmap/target/$TARGET/release/nmap-to-cbom$EXE" "stage/nmap-to-cbom$EXE"
-          cp converters/nmap/README.md stage/nmap-to-cbom.md
-          cp LICENSE NOTICE stage/
-          tar -C stage -czf "dist/$name.tar.gz" "nmap-to-cbom$EXE" nmap-to-cbom.md LICENSE NOTICE
-          # "<hash>  <file>", the line sha256sum -c reads (macOS has shasum instead).
-          if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
-          (cd dist && $sum "$name.tar.gz" > "$name.tar.gz.sha256")
-          echo "packed: dist/$name.tar.gz"
+      # Build, size check (the budget is in the script), smoke conversion against the golden
+      # CBOM, and pack: the same script ci.yml runs for the musl build.
+      - name: Build, check and pack
+        run: scripts/build-converter.sh "$TARGET" "$VERSION" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nmap-to-cbom-${{ matrix.target }}

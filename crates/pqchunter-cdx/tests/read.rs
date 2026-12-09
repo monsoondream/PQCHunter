@@ -43,7 +43,7 @@ fn kinds(items: &[&Component<'_>]) -> Vec<&'static str> {
 }
 
 fn labels(linked: &Linked<'_, '_>) -> Vec<String> {
-    linked.services.iter().map(|(s, _)| s.label()).collect()
+    linked.services.iter().map(|(s, _)| s.label(&s.place())).collect()
 }
 
 /// A protocol or certificate item with the given bom-ref.
@@ -82,7 +82,7 @@ fn ssh_example_reads() {
     assert_eq!(linked.services.len(), 1);
     let (svc, items) = &linked.services[0];
     assert_eq!(svc.place(), "ssh://192.0.2.10:22, ssh://host.example.test:22");
-    assert_eq!(svc.label(), "ssh://192.0.2.10:22, ssh://host.example.test:22 (ssh, OpenSSH 10.2p1)");
+    assert_eq!(svc.label(&svc.place()), "ssh://192.0.2.10:22, ssh://host.example.test:22 (ssh, OpenSSH 10.2p1)");
     assert_eq!(kinds(items), ["ssh"]);
     assert_eq!(items[0].version(), "2.0");
     assert!(items[0].suites().is_empty());
@@ -234,7 +234,7 @@ fn escaped_strings_are_read() {
     assert_eq!(linked.services.len(), 1);
     let (svc, items) = &linked.services[0];
     assert_eq!(svc.place(), "tls://h/test:1");
-    assert_eq!(svc.label(), "tls://h/test:1 (a\"b)");
+    assert_eq!(svc.label(&svc.place()), "tls://h/test:1 (a\"b)");
     assert!(matches!(items[0].kind(), Kind::Tls));
     assert_eq!(items[0].version(), "1.3");
 }
@@ -397,7 +397,7 @@ fn kind_comes_from_asset_type_and_protocol_type_only() {
     let bom = parse(&text);
     let linked = read::link(&bom);
     let got: Vec<(String, Vec<&str>)> =
-        linked.services.iter().map(|(s, items)| (s.label(), kinds(items))).collect();
+        linked.services.iter().map(|(s, items)| (s.label(&s.place()), kinds(items))).collect();
     assert_eq!(
         got,
         [
@@ -727,7 +727,7 @@ fn label_of(name: Option<&str>, version: Option<&str>) -> String {
     let text = bom_of(&[svc], &[item("c", "certificate", None)], &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    linked.services[0].0.label()
+    linked.services[0].0.label(&linked.services[0].0.place())
 }
 
 #[test]

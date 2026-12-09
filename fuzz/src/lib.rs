@@ -3,23 +3,40 @@
 use pqchunter_cdx::read;
 use pqchunter_core::{Collector, CollectorOutput, RiskAssessment, ScanContext, Verdict};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 /// Writes `data` to `name` in a folder private to this process and returns its path.
 /// Collectors read files, so file-based targets go through the same code as a real scan.
+/// The folder is made once per process, not once per input.
 pub fn scratch(name: &str, data: &[u8]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pqchunter-fuzz-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch folder");
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("pqchunter-fuzz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        dir
+    });
     let path = dir.join(name);
     std::fs::write(&path, data).expect("scratch file");
     path
 }
 
+/// The scan settings every target uses: no system trust store, so a result never depends on
+/// the machine.
+pub fn ctx() -> ScanContext {
+    ScanContext { system_trust: false, ..ScanContext::default() }
+}
+
 /// Runs a collector on `data` saved as `name`, then checks every rating.
 pub fn collect(col: &dyn Collector, name: &str, data: &[u8]) -> CollectorOutput {
-    let path = scratch(name, data);
-    let out = col.collect_from_path(&ScanContext { system_trust: false, ..ScanContext::default() }, &path.to_string_lossy());
+    let out = collect_unchecked(col, name, data);
     check_output(&out);
     out
+}
+
+/// Runs a collector on `data` saved as `name`; the caller checks the output.
+pub fn collect_unchecked(col: &dyn Collector, name: &str, data: &[u8]) -> CollectorOutput {
+    let path = scratch(name, data);
+    col.collect_from_path(&ctx(), &path.to_string_lossy())
 }
 
 /// Rules every rating must follow, whatever the input:
@@ -38,11 +55,17 @@ pub fn check_risk(r: &RiskAssessment) {
 }
 
 pub fn check_output(out: &CollectorOutput) {
-    out.config_observations.iter().for_each(|o| check_risk(&o.risk));
-    out.certificates.iter().for_each(|c| check_risk(&c.risk));
+    check_outputs(std::slice::from_ref(out));
+}
+
+/// `check_output` for several outputs, with one report built for all of them.
+pub fn check_outputs(outs: &[CollectorOutput]) {
+    for out in outs {
+        out.config_observations.iter().for_each(|o| check_risk(&o.risk));
+        out.certificates.iter().for_each(|c| check_risk(&c.risk));
+    }
     // The CBOM must always build, and must hold no private key.
-    let bom = pqchunter_cdx::collector_outputs_to_cyclonedx_1_6("fuzz", std::slice::from_ref(out), "urn:uuid:0", "t", "0", &[])
-        .expect("report builds");
+    let bom = pqchunter_cdx::collector_outputs_to_cyclonedx_1_6("fuzz", outs, "urn:uuid:0", "t", "0", &[]).expect("report builds");
     assert!(!bom.contains("PRIVATE KEY-----"), "private key in report");
 }
 
@@ -56,7 +79,7 @@ pub fn cbom(data: &[u8]) {
     for (service, _) in &linked.services {
         let place = service.place();
         check_place(&place);
-        assert!(service.label().starts_with(&place), "label does not start with the place: {place:?}");
+        assert!(service.label(&place).starts_with(&place), "label does not start with the place: {place:?}");
     }
     assert_eq!(linked.services.len() + linked.bare, bom.service_count(), "a service was lost or counted twice");
 }

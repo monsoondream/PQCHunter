@@ -2,13 +2,15 @@
 //! it closes: its items go to the output at once, and only its service and links are kept, as
 //! finished JSON text, until the end of the file.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::net::IpAddr;
 
 use quick_xml::events::BytesStart;
 
-use crate::attr;
+use crate::{attr, attrs};
 use crate::facts::Facts;
+use crate::{PEM, SSH_LIST};
 use crate::json::Json;
 
 /// What an open element is, as far as the mapping cares. Everything else is `Other`, and so is
@@ -77,9 +79,9 @@ pub(crate) struct Host {
 impl Host {
     /// `<address>`: the first IPv4 or IPv6 address is kept; a MAC address never is.
     pub(crate) fn on_address(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        let ip = matches!(attr(e, "addrtype")?.as_deref(), Some("ipv4" | "ipv6"));
-        if ip && matches!(self.addr, Side::Missing) {
-            self.set_address(&attr(e, "addr")?.unwrap_or_default());
+        let [kind, addr, ..] = attrs(e, &["addrtype", "addr"])?;
+        if matches!(kind.as_deref(), Some("ipv4" | "ipv6")) && matches!(self.addr, Side::Missing) {
+            self.set_address(&addr.unwrap_or_default());
         }
         Ok(())
     }
@@ -98,10 +100,10 @@ impl Host {
 
     /// `<hostname>`: the first name the user gave is kept; reverse-DNS names are not.
     pub(crate) fn on_hostname(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        let user = attr(e, "type")?.is_some_and(|t| t == "user");
-        if user && matches!(self.name, Side::Missing) {
-            let name = attr(e, "name")?.unwrap_or_default();
-            self.name = if is_host_name(&name) { Side::Good(name) } else { Side::Bad };
+        let [kind, name, ..] = attrs(e, &["type", "name"])?;
+        if kind.is_some_and(|t| t == "user") && matches!(self.name, Side::Missing) {
+            let name = name.unwrap_or_default();
+            self.name = if is_host_name(&name) { Side::Good(name.into_owned()) } else { Side::Bad };
         }
         Ok(())
     }
@@ -172,10 +174,11 @@ pub(crate) struct Out<'a, 'w> {
 impl<'f> Port<'f> {
     /// `<port>`: only TCP ports are read.
     pub(crate) fn new(e: &BytesStart<'_>) -> Result<Option<Self>, String> {
-        if attr(e, "protocol")?.is_none_or(|p| p != "tcp") {
+        let [protocol, id, ..] = attrs(e, &["protocol", "portid"])?;
+        if protocol.is_none_or(|p| p != "tcp") {
             return Ok(None);
         }
-        Ok(Some(Self { id: attr(e, "portid")?.unwrap_or_default(), ..Self::default() }))
+        Ok(Some(Self { id: id.unwrap_or_default().into_owned(), ..Self::default() }))
     }
 
     /// True when nmap found the port open.
@@ -215,14 +218,15 @@ impl<'f> Port<'f> {
         }
     }
 
-    /// An element with text closes; `parent` is the element around it.
-    pub(crate) fn end(&mut self, tag: Tag, parent: Tag, text: &str, facts: &Facts) {
+    /// An element with text closes; `parent` is the element around it. The PEM text is moved
+    /// out of `text`, not copied.
+    pub(crate) fn end(&mut self, tag: Tag, parent: Tag, text: &mut String, facts: &Facts) {
         match tag {
             Tag::SshElem => self.add_ssh(text),
             Tag::SuiteName => self.with_suite(|s| s.name = facts.suite(text).to_owned()),
             Tag::SuiteGroup => self.with_suite(|s| s.group = facts.group(text).map(str::to_owned)),
             Tag::CertField => self.add_field(parent, text),
-            Tag::Pem => self.pem = Some(text.to_owned()),
+            Tag::Pem => self.pem = Some(std::mem::take(text)),
             _ => {}
         }
     }
@@ -240,14 +244,15 @@ impl<'f> Port<'f> {
 
     /// `<service>`: the name, product and version, the banner protocol and the TLS tunnel.
     fn on_service(&mut self, e: &BytesStart<'_>, facts: &Facts) -> Result<(), String> {
+        let [method, tunnel, name, product, version, extrainfo] =
+            attrs(e, &["method", "tunnel", "name", "product", "version", "extrainfo"])?;
         self.has_service = true;
-        self.probed = attr(e, "method")?.is_some_and(|m| m != "table");
-        self.tunnel = attr(e, "tunnel")?.is_some_and(|t| t == facts.tls_tunnel());
-        self.name = attr(e, "name")?.filter(|n| !n.is_empty());
-        let (product, version) = (attr(e, "product")?.unwrap_or_default(), attr(e, "version")?.unwrap_or_default());
-        let both = format!("{product} {version}");
+        self.probed = method.is_some_and(|m| m != "table");
+        self.tunnel = tunnel.is_some_and(|t| t == facts.tls_tunnel());
+        self.name = name.filter(|n| !n.is_empty()).map(Cow::into_owned);
+        let both = format!("{} {}", product.unwrap_or_default(), version.unwrap_or_default());
         self.version = Some(both.trim_ascii()).filter(|v| !v.is_empty()).map(str::to_owned);
-        self.protocol = attr(e, "extrainfo")?.and_then(|x| banner_protocol(&x));
+        self.protocol = extrainfo.and_then(|x| banner_protocol(&x));
         Ok(())
     }
 
@@ -265,7 +270,7 @@ impl<'f> Port<'f> {
     fn in_ssh(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
         match key_of(e, "table")? {
             Some(k) => {
-                self.ssh.push((k, String::new()));
+                self.ssh.push((k.into_owned(), String::new()));
                 Ok(Tag::SshTable)
             }
             None => Ok(Tag::Other),
@@ -327,7 +332,8 @@ impl<'f> Port<'f> {
     fn in_names(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
         match key_of(e, "elem")? {
             Some(k) => {
-                self.field = k;
+                self.field.clear();
+                self.field.push_str(&k);
                 Ok(Tag::CertField)
             }
             None => Ok(Tag::Other),
@@ -398,12 +404,7 @@ impl<'f> Port<'f> {
         j.end_object();
         j.end_object();
         if !self.ssh.is_empty() {
-            j.key("properties");
-            j.begin_array();
-            for (k, v) in &self.ssh {
-                property(j, &format!("pqchunter:ssh:{k}"), v);
-            }
-            j.end_array();
+            properties(j, SSH_LIST, &mut self.ssh.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         }
         j.end_object();
     }
@@ -440,10 +441,7 @@ impl<'f> Port<'f> {
         let pem = self.pem.as_deref().filter(|p| !p.trim_ascii().is_empty());
         let copy = pem.filter(|p| only_certificates(p));
         if let Some(p) = copy {
-            j.key("properties");
-            j.begin_array();
-            property(j, "pqchunter:pem", p);
-            j.end_array();
+            properties(j, PEM, &mut std::iter::once(("", p)));
         }
         j.end_object();
         pem.is_some() && copy.is_none()
@@ -460,32 +458,38 @@ impl<'f> Port<'f> {
             Kind::Tls => "tls",
             Kind::Other => "tcp",
         };
-        let (good, bad) = endpoints(scheme, host, port_number(&self.id));
-        if !good.is_empty() {
-            s.key("endpoints");
-            s.begin_array();
-            for e in &good {
-                s.string(e);
-            }
-            s.end_array();
-        }
+        let bad = write_endpoints(s, scheme, host, port_number(&self.id));
         s.end_object();
         bad
     }
 }
 
-/// The endpoints of one port and how many could not be written.
-fn endpoints(scheme: &str, host: &Host, port: Option<u16>) -> (Vec<String>, u64) {
-    let mut good = Vec::new();
+/// Writes the endpoints of one port straight to the service, the key only when there is one;
+/// gives how many could not be written.
+fn write_endpoints(s: &mut Writer<'_>, scheme: &str, host: &Host, port: Option<u16>) -> u64 {
     let mut bad = 0;
+    let mut open = false;
     for side in [&host.addr, &host.name] {
         match (side, port) {
             (Side::Missing, _) => {}
-            (Side::Good(h), Some(p)) => good.push(format!("{scheme}://{h}:{p}")),
+            (Side::Good(h), Some(p)) => {
+                open = open || begin_list(s, "endpoints");
+                s.string(&format!("{scheme}://{h}:{p}"));
+            }
             _ => bad += 1,
         }
     }
-    (good, bad)
+    if open {
+        s.end_array();
+    }
+    bad
+}
+
+/// Opens the array of `key`; always true, for the caller's "is it open" flag.
+fn begin_list(s: &mut Writer<'_>, key: &str) -> bool {
+    s.key(key);
+    s.begin_array();
+    true
 }
 
 /// The SSH protocol from a banner's extra information: `protocol 2.0` gives `2.0`.
@@ -550,12 +554,17 @@ fn close_protocol(j: &mut Writer<'_>) {
     j.end_object();
 }
 
-/// One `{name, value}` property.
-fn property(j: &mut Writer<'_>, name: &str, value: &str) {
-    j.begin_object();
-    j.pair("name", name);
-    j.pair("value", value);
-    j.end_object();
+/// The `properties` array: one `{name, value}` per entry, each name `prefix` + its own part.
+fn properties(j: &mut Writer<'_>, prefix: &str, props: &mut dyn Iterator<Item = (&str, &str)>) {
+    j.key("properties");
+    j.begin_array();
+    for (name, value) in props {
+        j.begin_object();
+        j.pair("name", &format!("{prefix}{name}"));
+        j.pair("value", value);
+        j.end_object();
+    }
+    j.end_array();
 }
 
 /// True when the text is one or more `CERTIFICATE` PEM blocks and nothing else but blank lines.
@@ -589,7 +598,7 @@ fn is(e: &BytesStart<'_>, name: &str) -> bool {
 }
 
 /// The `key` of an element with this name.
-fn key_of(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, String> {
+fn key_of<'a>(e: &'a BytesStart<'_>, name: &str) -> Result<Option<Cow<'a, str>>, String> {
     if !is(e, name) {
         return Ok(None);
     }

@@ -145,6 +145,7 @@ fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], 
 ///
 /// An `OUT` that exists and is not a plain file (a device such as /dev/null, or a pipe) cannot
 /// be replaced by a rename, so it is written straight.
+/// The nmap converter has its own copy (`write_atomic` in converters/nmap/src/out.rs).
 fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
     let fail = |e: io::Error| cannot_write(out, &e);
     let keep = match old_permissions(out).map_err(fail)? {

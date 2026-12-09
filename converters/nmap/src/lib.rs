@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::cognitive_complexity)]
 
+use std::borrow::Cow;
 use std::io::{self, BufRead, Write};
 
 use quick_xml::XmlVersion;
@@ -29,6 +30,13 @@ pub struct Limits {
     /// Output larger than this is still written, with a warning.
     pub warn_output: u64,
 }
+
+/// Name prefix of an SSH algorithm list property; PQCHunter's reader uses the same names.
+pub const SSH_LIST: &str = "pqchunter:ssh:";
+/// Name of the certificate (PEM) property.
+pub const PEM: &str = "pqchunter:pem";
+/// Name prefix of the scan coverage counts in `metadata.properties`.
+pub const COVERAGE: &str = "pqchunter:scan:";
 
 /// The limits the program uses.
 pub const LIMITS: Limits = Limits { event: 16 << 20, depth: 64, attributes: 32, warn_output: 16 << 20 };
@@ -170,7 +178,7 @@ impl<'f, 'w> Scan<'f, 'w> {
         match (tag, self.port.as_mut()) {
             (Tag::Port, _) => return self.end_port(),
             (Tag::Host, _) => self.host = Host::default(),
-            (t, Some(p)) if t.keeps_text() => p.end(t, parent, &self.text, self.facts),
+            (t, Some(p)) if t.keeps_text() => p.end(t, parent, &mut self.text, self.facts),
             _ => {}
         }
         Ok(())
@@ -178,7 +186,7 @@ impl<'f, 'w> Scan<'f, 'w> {
 
     /// The root: its version is kept, and the head of the CBOM is written, `bomFormat` first.
     fn on_nmaprun(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
-        self.nmap_version = attr(e, "version")?;
+        self.nmap_version = attr(e, "version")?.map(Cow::into_owned);
         self.head();
         Ok(Tag::Root)
     }
@@ -290,7 +298,7 @@ fn write_metadata(j: &mut Writer<'_>, nmap_version: Option<&str>, tool_version: 
 
 /// The scan coverage counts, each only when above 0, and the key only when one is.
 fn write_coverage(j: &mut Writer<'_>, notes: &Notes) {
-    let counts = [("pqchunter:scan:hosts_timed_out", notes.timed_out), ("pqchunter:scan:targets_skipped", notes.skipped)];
+    let counts = [("hosts_timed_out", notes.timed_out), ("targets_skipped", notes.skipped.total)];
     if counts.iter().all(|(_, n)| *n == 0) {
         return;
     }
@@ -298,7 +306,7 @@ fn write_coverage(j: &mut Writer<'_>, notes: &Notes) {
     j.begin_array();
     for (name, n) in counts.iter().filter(|(_, n)| *n > 0) {
         j.begin_object();
-        j.pair("name", name);
+        j.pair("name", &format!("{COVERAGE}{name}"));
         j.pair("value", &n.to_string());
         j.end_object();
     }
@@ -324,10 +332,8 @@ struct Notes {
     hosts_down: u64,
     hosts_total: u64,
     timed_out: u64,
-    skipped: u64,
-    skipped_examples: Vec<String>,
-    other: u64,
-    other_examples: Vec<String>,
+    skipped: Examples,
+    other: Examples,
     bad_endpoints: u64,
     /// One warning per certificate whose PEM was not copied.
     certs: Vec<String>,
@@ -336,13 +342,12 @@ struct Notes {
 impl Notes {
     /// `<target>`: a target nmap skipped is counted, and the first few are named.
     fn on_target(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        if attr(e, "status")?.is_none_or(|s| s != "skipped") {
+        let [status, spec, reason, ..] = attrs(e, &["status", "specification", "reason"])?;
+        if status.is_none_or(|s| s != "skipped") {
             return Ok(());
         }
-        let spec = shown(&attr(e, "specification")?.unwrap_or_default());
-        let reason = shown(&attr(e, "reason")?.unwrap_or_default());
-        self.skipped += 1;
-        example(&mut self.skipped_examples, || format!("{spec} ({reason})"));
+        let (spec, reason) = (spec.unwrap_or_default(), reason.unwrap_or_default());
+        self.skipped.add(|| format!("{} ({})", shown(&spec), shown(&reason)));
         Ok(())
     }
 
@@ -351,8 +356,9 @@ impl Notes {
         match e.name().as_ref() {
             "finished" => on_finished(e),
             "hosts" => {
-                let count = |name| attr(e, name).map(|v| v.and_then(|n| n.parse().ok()).unwrap_or(0));
-                (self.hosts_up, self.hosts_down, self.hosts_total) = (count("up")?, count("down")?, count("total")?);
+                let count = |v: Option<Cow<'_, str>>| v.and_then(|n| n.parse().ok()).unwrap_or(0);
+                let [up, down, total, ..] = attrs(e, &["up", "down", "total"])?;
+                (self.hosts_up, self.hosts_down, self.hosts_total) = (count(up), count(down), count(total));
                 Ok(())
             }
             _ => Ok(()),
@@ -369,8 +375,7 @@ impl Notes {
             self.certs.push(format!("the certificate of {} was not copied: it holds a block that is not a certificate", host.place(p.id())));
         }
         if kind == Kind::Other {
-            self.other += 1;
-            example(&mut self.other_examples, || format!("{} {}", host.place(p.id()), shown(p.service_name(kind, facts))));
+            self.other.add(|| format!("{} {}", host.place(p.id()), shown(p.service_name(kind, facts))));
         }
     }
 
@@ -383,11 +388,11 @@ impl Notes {
     }
 
     fn skipped_text(&self) -> Option<String> {
-        (self.skipped > 0).then(|| {
+        (self.skipped.total > 0).then(|| {
             format!(
                 "{} target(s) were skipped by nmap: {}; an IPv6 target needs its own nmap run with -6, and an IPv4 target its own run without it",
-                self.skipped,
-                examples(&self.skipped_examples, self.skipped)
+                self.skipped.total,
+                self.skipped.joined()
             )
         })
     }
@@ -412,11 +417,11 @@ impl Notes {
     }
 
     fn other_text(&self) -> Option<String> {
-        (self.other > 0).then(|| {
+        (self.other.total > 0).then(|| {
             format!(
                 "{} other open ports were not SSH or TLS as far as nmap could tell (for example {})",
-                self.other,
-                examples(&self.other_examples, self.other)
+                self.other.total,
+                self.other.joined()
             )
         })
     }
@@ -433,27 +438,39 @@ impl Notes {
     }
 }
 
-/// The size warning, when the output is over the limit.
+/// The size warning, when the output is over the limit. The size PQCHunter reads is the
+/// program's own limit, also when a test lowers the warning limit.
 fn size_text(bytes: u64, limits: &Limits) -> Option<String> {
     (bytes > limits.warn_output).then(|| {
         format!(
-            "the CBOM is {} MiB, but PQCHunter reads at most 16 MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path",
-            bytes.div_ceil(MIB)
+            "the CBOM is {} MiB, but PQCHunter reads at most {} MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path",
+            bytes.div_ceil(MIB),
+            LIMITS.warn_output / MIB
         )
     })
 }
 
-/// Keeps one more example while there are fewer than `EXAMPLES`.
-fn example(list: &mut Vec<String>, make: impl FnOnce() -> String) {
-    if list.len() < EXAMPLES {
-        list.push(make());
-    }
+/// A count and its first few examples (at most `EXAMPLES`).
+#[derive(Default)]
+struct Examples {
+    total: u64,
+    list: Vec<String>,
 }
 
-/// The examples joined by `, `, with `...` when there were more.
-fn examples(list: &[String], total: u64) -> String {
-    let more = if total > list.len() as u64 { ", ..." } else { "" };
-    format!("{}{more}", list.join(", "))
+impl Examples {
+    /// Counts one more; `make` gives its example while there are fewer than `EXAMPLES`.
+    fn add(&mut self, make: impl FnOnce() -> String) {
+        self.total += 1;
+        if self.list.len() < EXAMPLES {
+            self.list.push(make());
+        }
+    }
+
+    /// The examples joined by `, `, with `...` when there were more.
+    fn joined(&self) -> String {
+        let more = if self.total > self.list.len() as u64 { ", ..." } else { "" };
+        format!("{}{more}", self.list.join(", "))
+    }
 }
 
 /// A value as a warning shows it: at most 300 bytes, and every character that is not printable
@@ -480,19 +497,29 @@ fn on_finished(e: &BytesStart<'_>) -> Result<(), String> {
     }
 }
 
-/// The value of one attribute, unescaped; the first one when the name is given twice. Read
-/// without quick-xml's duplicate check, as every attribute is. The reader has already read every
-/// attribute and value of the element, so an error here means the same broken element it would
-/// have refused.
-fn attr(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, String> {
+/// The value of one attribute (see `attrs`).
+fn attr<'a>(e: &'a BytesStart<'_>, name: &str) -> Result<Option<Cow<'a, str>>, String> {
+    attrs(e, &[name]).map(|[v, ..]| v)
+}
+
+/// The most attributes `attrs` reads at once.
+const MOST_ATTRS: usize = 6;
+
+/// The values of these attributes (at most `MOST_ATTRS`), in the same order, unescaped and read
+/// in one pass; the first one when a name is given twice. A value is borrowed from the element
+/// unless it holds an entity, so the caller copies only what it keeps. Read without quick-xml's
+/// duplicate check, as every attribute is. The reader has already read every attribute and value
+/// of the element, so an error here means the same broken element it would have refused.
+fn attrs<'a>(e: &'a BytesStart<'_>, names: &[&str]) -> Result<[Option<Cow<'a, str>>; MOST_ATTRS], String> {
+    let mut out = [const { None }; MOST_ATTRS];
     for a in e.attributes().with_checks(false) {
         let a = a.map_err(|_| String::from("not valid nmap XML"))?;
-        if a.key.as_ref() == name {
-            let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|_| String::from(limit::ENTITIES))?;
-            return Ok(Some(v.into_owned()));
+        let Some(i) = names.iter().position(|n| *n == a.key.as_ref()) else { continue };
+        if out[i].is_none() {
+            out[i] = Some(a.normalized_value(XmlVersion::Implicit1_0).map_err(|_| String::from(limit::ENTITIES))?);
         }
     }
-    Ok(None)
+    Ok(out)
 }
 
 // Each assert counts towards the complexity limit, so the limit is for the code, not its tests.

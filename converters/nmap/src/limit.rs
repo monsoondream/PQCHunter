@@ -96,9 +96,7 @@ pub(crate) enum Item<'a> {
 pub(crate) struct Input<'l, R> {
     reader: Reader<EventLimit<R>>,
     buf: Vec<u8>,
-    limits: &'l Limits,
-    root: &'static str,
-    not_root: &'static str,
+    rules: Rules<'l>,
     depth: usize,
     ended: bool,
 }
@@ -110,7 +108,8 @@ impl<'l, R: BufRead> Input<'l, R> {
         check_head(inner.fill_buf().map_err(|e| read_error(&e))?)?;
         let mut reader = Reader::from_reader(EventLimit::new(inner, limits.event));
         reader.config_mut().expand_empty_elements = true;
-        Ok(Self { reader, buf: Vec::new(), limits, root, not_root, depth: 0, ended: false })
+        let rules = Rules { limits, root, not_root, at: 0 };
+        Ok(Self { reader, buf: Vec::new(), rules, depth: 0, ended: false })
     }
 
     /// The next piece of the document, or the reason the file is refused.
@@ -119,12 +118,13 @@ impl<'l, R: BufRead> Input<'l, R> {
         let event = self.reader.read_event_into(&mut self.buf);
         self.reader.get_mut().reset();
         let event = event.map_err(|e| xml_error(&e, self.reader.error_position()))?;
-        let rules = Rules { limits: self.limits, root: self.root, not_root: self.not_root, at: self.reader.buffer_position() };
-        on_event(event, &mut self.depth, &mut self.ended, rules)
+        self.rules.at = self.reader.buffer_position();
+        on_event(event, &mut self.depth, &mut self.ended, self.rules)
     }
 }
 
-/// What `on_event` needs to know besides the event.
+/// What `on_event` needs to know besides the event: the fixed rules of the input, and where the
+/// event ends.
 #[derive(Clone, Copy)]
 struct Rules<'l> {
     limits: &'l Limits,

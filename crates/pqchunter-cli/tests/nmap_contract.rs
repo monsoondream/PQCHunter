@@ -21,19 +21,6 @@ fn rate(name: &str) -> Output {
     run(&["--no-system-ca", "all", "--path", &golden(name)])
 }
 
-/// The block of the report that starts with line `head`: that line and its indented lines.
-fn block<'e>(err: &'e str, head: &str) -> &'e str {
-    let start = err.find(&format!("{head}\n")).unwrap_or_else(|| panic!("no '{head}' in:\n{err}"));
-    let rest = &err[start..];
-    let end = rest.match_indices('\n').map(|(i, _)| i + 1).find(|&i| i < rest.len() && !rest[i..].starts_with(' ')).unwrap_or(rest.len());
-    &rest[..end]
-}
-
-/// The lines of the Programs block.
-fn programs(err: &str) -> Vec<&str> {
-    err.split_once("Programs:\n").map_or_else(Vec::new, |(_, p)| p.lines().take_while(|l| l.starts_with("  ")).map(str::trim_start).collect())
-}
-
 /// No TLS row of the report reads PASS or INTERIM: only a certificate or an SSH list may.
 fn assert_tls_rows_never_pass_or_interim(err: &str) {
     let lines: Vec<&str> = err.lines().collect();

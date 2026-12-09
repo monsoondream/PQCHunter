@@ -2,12 +2,13 @@
 //! or MAC address, no scratch path and no service fingerprint. Real scans keep only documentation
 //! addresses and names; their certificates are the throwaway test containers' public ones.
 
+mod common;
+
+use common::FAKE_KEY;
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
-/// The body of the one fake key block allowed, in hand-made XML only: base64 of "NOT A REAL KEY".
-const FAKE_KEY: &str = "Tk9UIEEgUkVBTCBLRVk=";
 
 /// Every file under `dir`, folders included, sorted.
 fn files_in(dir: &Path, all: &mut Vec<PathBuf>) {

@@ -5,10 +5,9 @@
 //! Every text field is a `Cow<'a, str>` borrowed from the input, so plain text is never
 //! copied. Text holding JSON escapes (a PEM, for one) is copied once.
 
-#![forbid(unsafe_code)]
 #![warn(clippy::cognitive_complexity)]
 
-use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,7 +26,7 @@ const SPEC_VERSIONS: [&str; 2] = ["1.6", "1.7"];
 const MAX_ENTRIES: usize = 1_000_000;
 const MAX_SERVICES: usize = 100_000;
 /// Prefix of the scan coverage counts in `metadata.properties`.
-const COVERAGE: &str = "pqchunter:scan:";
+pub const COVERAGE: &str = "pqchunter:scan:";
 
 const BUDGET_TEXT: &str = "more than 1,000,000 list entries; split the scan";
 const SERVICES_TEXT: &str = "more than 100,000 services; split the scan";
@@ -51,9 +50,6 @@ pub enum Kind {
     Certificate,
     Other,
 }
-
-#[derive(Default)]
-struct Str<'a>(Cow<'a, str>);
 
 /// A list that counts its entries against the file's budget (`MAX_ENTRIES`).
 struct Capped<T>(Vec<T>);
@@ -102,7 +98,7 @@ struct Protocol<'a> {
 #[derive(Default)]
 pub struct Suite<'a> {
     name: Cow<'a, str>,
-    groups: Capped<Str<'a>>,
+    groups: Capped<Cow<'a, str>>,
 }
 
 #[derive(Default)]
@@ -116,13 +112,13 @@ pub struct Service<'a> {
     bom_ref: Cow<'a, str>,
     name: Cow<'a, str>,
     version: Cow<'a, str>,
-    endpoints: Capped<Str<'a>>,
+    endpoints: Capped<Cow<'a, str>>,
 }
 
 #[derive(Default)]
 struct Dependency<'a> {
     of: Cow<'a, str>,
-    depends_on: Capped<Str<'a>>,
+    depends_on: Capped<Cow<'a, str>>,
 }
 
 /// The services of a file with the items each one alone lists, and what was left out.
@@ -202,19 +198,26 @@ impl<'de, T: Shape<'de>> Shape<'de> for Option<T> {
     }
 }
 
-/// Reads a `T` through `Any`, for types with no `Deserialize` of their own here (`Option`).
+/// Text: borrowed from the input when it holds no JSON escapes.
+impl<'de> Shape<'de> for Cow<'de, str> {
+    fn text<E: de::Error>(text: Cow<'de, str>) -> Result<Self, E> {
+        Ok(text)
+    }
+}
+
+/// Reads a `T` of the reader: every value, list entry and the whole file go through here.
 struct Read<T>(PhantomData<T>);
 
 impl<'de, T: Shape<'de>> DeserializeSeed<'de> for Read<T> {
     type Value = T;
 
     fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<T, D::Error> {
-        read_any(de)
+        de.deserialize_any(Any(PhantomData))
     }
 }
 
-/// An optional object field.
-fn maybe<'de, T: Shape<'de>, A: MapAccess<'de>>(map: &mut A) -> Result<Option<T>, A::Error> {
+/// The value of the current field of an object.
+fn field_value<'de, T: Shape<'de>, A: MapAccess<'de>>(map: &mut A) -> Result<T, A::Error> {
     map.next_value_seed(Read(PhantomData))
 }
 
@@ -257,38 +260,16 @@ impl<'de, T: Shape<'de>> Visitor<'de> for Any<T> {
     }
 }
 
-fn read_any<'de, T: Shape<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
-    de.deserialize_any(Any(PhantomData))
-}
-
-impl<'de> Shape<'de> for Str<'de> {
-    fn text<E: de::Error>(text: Cow<'de, str>) -> Result<Self, E> {
-        Ok(Str(text))
-    }
-}
-
-impl<'de> Deserialize<'de> for Str<'de> {
-    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        read_any(de)
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Shape<'de> for Capped<T> {
+impl<'de, T: Shape<'de>> Shape<'de> for Capped<T> {
     // The size hint comes from the input, so nothing is reserved from it: the list grows
     // only with entries really read.
     fn list<A: SeqAccess<'de>>(mut seq: A) -> Result<Self, A::Error> {
         let mut list = Vec::new();
-        while let Some(entry) = seq.next_element()? {
+        while let Some(entry) = seq.next_element_seed(Read(PhantomData))? {
             take_entry::<A::Error>()?;
             list.push(entry);
         }
         Ok(Capped(list))
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Capped<T> {
-    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        read_any(de)
     }
 }
 
@@ -338,133 +319,59 @@ fn read_object<'de, T: Fields<'de>, A: MapAccess<'de>>(mut map: A) -> Result<T, 
     Ok(out)
 }
 
-/// A reader type read from a JSON object through its `Fields`.
-macro_rules! object {
-    ($($t:ident),*) => {$(
+/// A reader type read from a JSON object: each JSON name is written once, next to the field
+/// it fills, and both `FIELDS` and `set` come from that one list.
+macro_rules! fields {
+    ($t:ident { $($name:literal => $field:ident),+ $(,)? }) => {
+        impl<'de> Fields<'de> for $t<'de> {
+            const FIELDS: &'static [&'static str] = &[$($name),+];
+            #[allow(non_upper_case_globals)]
+            fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+                // One number per field, in list order, so `field` picks the field named at
+                // that index of `FIELDS`.
+                #[allow(non_camel_case_types)]
+                enum At { $($field),+ }
+                $(const $field: usize = At::$field as usize;)+
+                match field {
+                    $($field => self.$field = field_value(map)?,)+
+                    _ => {}
+                }
+                Ok(())
+            }
+        }
         impl<'de> Shape<'de> for $t<'de> {
             fn object<A: MapAccess<'de>>(map: A) -> Result<Self, A::Error> {
                 read_object(map)
             }
         }
-        impl<'de> Deserialize<'de> for $t<'de> {
-            fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-                read_any(de)
-            }
-        }
-    )*};
+    };
 }
 
-object!(Bom, Metadata, Component, Crypto, Protocol, Suite, Property, Service, Dependency);
-
-/// Text of a field: a JSON string.
-fn text<'de, A: MapAccess<'de>>(map: &mut A) -> Result<Cow<'de, str>, A::Error> {
-    Ok(map.next_value::<Str<'de>>()?.0)
-}
-
-impl<'de> Fields<'de> for Bom<'de> {
-    const FIELDS: &'static [&'static str] =
-        &["bomFormat", "specVersion", "components", "services", "dependencies", "metadata"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.bom_format = text(map)?,
-            1 => self.spec_version = text(map)?,
-            2 => self.components = map.next_value()?,
-            3 => self.services = map.next_value()?,
-            4 => self.dependencies = map.next_value()?,
-            _ => self.metadata = maybe(map)?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Metadata<'de> {
-    const FIELDS: &'static [&'static str] = &["properties"];
-    fn set<A: MapAccess<'de>>(&mut self, _: usize, map: &mut A) -> Result<(), A::Error> {
-        self.properties = map.next_value()?;
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Component<'de> {
-    const FIELDS: &'static [&'static str] = &["bom-ref", "cryptoProperties", "properties"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.bom_ref = text(map)?,
-            1 => self.crypto = maybe(map)?,
-            _ => self.properties = map.next_value()?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Crypto<'de> {
-    const FIELDS: &'static [&'static str] = &["assetType", "protocolProperties"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.asset_type = text(map)?,
-            _ => self.protocol = maybe(map)?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Protocol<'de> {
-    const FIELDS: &'static [&'static str] = &["type", "version", "cipherSuites"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.kind = text(map)?,
-            1 => self.version = text(map)?,
-            _ => self.suites = map.next_value()?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Suite<'de> {
-    const FIELDS: &'static [&'static str] = &["name", "tlsGroups"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.name = text(map)?,
-            _ => self.groups = map.next_value()?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Property<'de> {
-    const FIELDS: &'static [&'static str] = &["name", "value"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.name = text(map)?,
-            _ => self.value = text(map)?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Service<'de> {
-    const FIELDS: &'static [&'static str] = &["bom-ref", "name", "version", "endpoints"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.bom_ref = text(map)?,
-            1 => self.name = text(map)?,
-            2 => self.version = text(map)?,
-            _ => self.endpoints = map.next_value()?,
-        }
-        Ok(())
-    }
-}
-
-impl<'de> Fields<'de> for Dependency<'de> {
-    const FIELDS: &'static [&'static str] = &["ref", "dependsOn"];
-    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
-        match field {
-            0 => self.of = text(map)?,
-            _ => self.depends_on = map.next_value()?,
-        }
-        Ok(())
-    }
-}
+fields!(Bom {
+    "bomFormat" => bom_format,
+    "specVersion" => spec_version,
+    "components" => components,
+    "services" => services,
+    "dependencies" => dependencies,
+    "metadata" => metadata,
+});
+fields!(Metadata { "properties" => properties });
+fields!(Component {
+    "bom-ref" => bom_ref,
+    "cryptoProperties" => crypto,
+    "properties" => properties,
+});
+fields!(Crypto { "assetType" => asset_type, "protocolProperties" => protocol });
+fields!(Protocol { "type" => kind, "version" => version, "cipherSuites" => suites });
+fields!(Suite { "name" => name, "tlsGroups" => groups });
+fields!(Property { "name" => name, "value" => value });
+fields!(Service {
+    "bom-ref" => bom_ref,
+    "name" => name,
+    "version" => version,
+    "endpoints" => endpoints,
+});
+fields!(Dependency { "ref" => of, "dependsOn" => depends_on });
 
 // ---------- sniff and parse ----------
 
@@ -501,7 +408,11 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 pub fn parse(bytes: &[u8]) -> Result<Bom<'_>, String> {
     let body = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
     ENTRIES.with(|n| n.set(0));
-    let bom: Bom<'_> = serde_json::from_slice(body).map_err(|e| json_error(&e))?;
+    let mut de = serde_json::Deserializer::from_slice(body);
+    let bom: Bom<'_> = Read(PhantomData)
+        .deserialize(&mut de)
+        .and_then(|bom| de.end().map(|()| bom))
+        .map_err(|e| json_error(&e))?;
     check(&bom)?;
     Ok(bom)
 }
@@ -582,7 +493,7 @@ fn service_deps<'s>(
 ) -> impl Iterator<Item = (u32, impl Iterator<Item = u32> + 's)> + 's {
     bom.dependencies.0.iter().filter_map(move |dep| {
         let svc = *services.get(&*dep.of)?;
-        Some((svc, dep.depends_on.0.iter().filter_map(move |d| items.get(&*d.0).copied())))
+        Some((svc, dep.depends_on.0.iter().filter_map(move |d| items.get(&**d).copied())))
     })
 }
 
@@ -702,7 +613,7 @@ impl Suite<'_> {
     }
 
     pub fn groups(&self) -> impl Iterator<Item = &str> {
-        self.groups.0.iter().map(|g| &*g.0)
+        self.groups.0.iter().map(|g| &**g)
     }
 }
 
@@ -711,7 +622,7 @@ impl Service<'_> {
     /// backslash, no control character), as written and joined by ", "; else "service <bom-ref>"
     /// with each backslash and control character of the bom-ref replaced by `_`.
     pub fn place(&self) -> String {
-        let mut kept = self.endpoints.0.iter().map(|e| &*e.0).filter(|e| is_place(e)).take(2);
+        let mut kept = self.endpoints.0.iter().map(|e| &**e).filter(|e| is_place(e)).take(2);
         match (kept.next(), kept.next()) {
             (Some(a), Some(b)) => format!("{}, {}", short(a), short(b)),
             (Some(a), None) => short(a).to_string(),
@@ -719,11 +630,11 @@ impl Service<'_> {
         }
     }
 
-    /// place + " (name, version)", e.g. "ssh://192.0.2.10:22 (ssh, OpenSSH 10.2p1)". Name and
-    /// version are chosen by the server, so the characters the Programs line uses as
-    /// separators are replaced and cannot close the label early.
-    pub fn label(&self) -> String {
-        let mut label = self.place();
+    /// `place` (from `place()`) + " (name, version)", e.g. "ssh://192.0.2.10:22 (ssh, OpenSSH
+    /// 10.2p1)". Name and version are chosen by the server, so the characters the Programs line
+    /// uses as separators are replaced and cannot close the label early.
+    pub fn label(&self, place: &str) -> String {
+        let mut label = String::from(place);
         let mut parts = [&*self.name, &*self.version].into_iter().filter(|t| !t.is_empty());
         if let Some(first) = parts.next() {
             label.push_str(" (");

@@ -1,6 +1,9 @@
 //! The converter as a user runs it: arguments, exit codes, refused input and the output file.
 //! Every failure is exit 2 and leaves no new file; an old OUT stays byte-identical.
 
+mod common;
+
+use common::data;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -18,11 +21,6 @@ const TOO_LARGE: &str = "an XML element is larger than 16 MiB; this is not nmap 
 const TOO_DEEP: &str = "the XML nests deeper than 64 levels; this is not nmap output";
 const TOO_MANY: &str = "an XML element has more than 32 attributes; this is not nmap output";
 const SAME_FILE: &str = "OUT is the input file; choose another name";
-
-/// A file in `tests/data/`.
-fn data(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(name)
-}
 
 /// A folder of its own for one test, removed at the end.
 struct Dir(PathBuf);

@@ -17,6 +17,13 @@ pub struct Facts {
     tls_suites: Box<str>,
     tls_cert: Box<str>,
     tls_tunnel: Box<str>,
+    tables: Tables,
+}
+
+/// The facts given as many elements: TLS service names, version keys, renames and the texts that
+/// mark a value as no group. Filled while reading, then kept as they are.
+#[derive(Default)]
+struct Tables {
     tls_services: HashSet<Box<str>>,
     versions: HashMap<Box<str>, Box<str>>,
     suites: HashMap<Box<str>, Box<str>>,
@@ -54,11 +61,7 @@ enum Place {
 struct Reading {
     ssh: Option<[Box<str>; 2]>,
     tls: Option<[Box<str>; 3]>,
-    tls_services: HashSet<Box<str>>,
-    versions: HashMap<Box<str>, Box<str>>,
-    suites: HashMap<Box<str>, Box<str>>,
-    groups: HashMap<Box<str>, Box<str>>,
-    drop_groups: Vec<Box<str>>,
+    tables: Tables,
     in_tls: bool,
 }
 
@@ -111,9 +114,9 @@ impl Reading {
                 self.in_tls = true;
                 once(&mut self.tls, [a, b, c], name)
             }
-            "version" => new_key(&mut self.versions, a, b),
-            "suite" => new_key(&mut self.suites, a, b),
-            "group" => new_key(&mut self.groups, a, b),
+            "version" => new_key(&mut self.tables.versions, a, b),
+            "suite" => new_key(&mut self.tables.suites, a, b),
+            "group" => new_key(&mut self.tables.groups, a, b),
             _ => {
                 self.keep_one(name, a);
                 Ok(())
@@ -125,9 +128,9 @@ impl Reading {
     fn keep_one(&mut self, name: &str, a: Box<str>) {
         match name {
             "service" => {
-                self.tls_services.insert(a);
+                self.tables.tls_services.insert(a);
             }
-            "drop-group" => self.drop_groups.push(a),
+            "drop-group" => self.tables.drop_groups.push(a),
             _ => {}
         }
     }
@@ -138,18 +141,7 @@ impl Reading {
             (Some(s), Some(t)) => (s, t),
             _ => return Err(String::from("facts: <ssh> and <tls> are both needed")),
         };
-        Ok(Facts {
-            ssh_script,
-            ssh_service,
-            tls_suites,
-            tls_cert,
-            tls_tunnel,
-            tls_services: self.tls_services,
-            versions: self.versions,
-            suites: self.suites,
-            groups: self.groups,
-            drop_groups: self.drop_groups,
-        })
+        Ok(Facts { ssh_script, ssh_service, tls_suites, tls_cert, tls_tunnel, tables: self.tables })
     }
 }
 
@@ -213,25 +205,25 @@ impl Facts {
 
     /// True when this service name means TLS on its port.
     pub fn is_tls_service(&self, name: &str) -> bool {
-        self.tls_services.contains(name)
+        self.tables.tls_services.contains(name)
     }
 
     /// The CBOM version for one of nmap's version table keys, if it is one.
     pub fn tls_version(&self, key: &str) -> Option<&str> {
-        self.versions.get(key).map(|v| &**v)
+        self.tables.versions.get(key).map(|v| &**v)
     }
 
     /// The IANA name for a suite name nmap writes; other names stay as they are.
     pub fn suite<'a>(&'a self, name: &'a str) -> &'a str {
-        self.suites.get(name).map_or(name, |v| v)
+        self.tables.suites.get(name).map_or(name, |v| v)
     }
 
     /// The IANA name for a group nmap writes, or None when the value is not a group.
     pub fn group<'a>(&'a self, name: &'a str) -> Option<&'a str> {
-        if self.drop_groups.iter().any(|d| name.contains(&**d)) {
+        if self.tables.drop_groups.iter().any(|d| name.contains(&**d)) {
             return None;
         }
-        Some(self.groups.get(name).map_or(name, |v| v))
+        Some(self.tables.groups.get(name).map_or(name, |v| v))
     }
 }
 

@@ -19,3 +19,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The parser optimized in test builds too, so the tests over large inputs run fast; release
+# builds are not changed.
+[profile.dev.package.quick-xml]
+opt-level = 2

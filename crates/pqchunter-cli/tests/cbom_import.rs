@@ -5,6 +5,7 @@
 
 mod common;
 
+use common::cbom::*;
 use common::*;
 use serde_json::{json, Value};
 use std::process::Output;
@@ -26,51 +27,7 @@ fn import(paths: &[&str]) -> Output {
     run(&args)
 }
 
-/// The block of the report that starts with line `head`: that line and its indented lines.
-fn block<'e>(err: &'e str, head: &str) -> &'e str {
-    let start = err.find(&format!("{head}\n")).unwrap_or_else(|| panic!("no '{head}' in:\n{err}"));
-    let rest = &err[start..];
-    // The block ends before the next line that is not indented.
-    let end = rest.match_indices('\n').map(|(i, _)| i + 1).find(|&i| i < rest.len() && !rest[i..].starts_with(' ')).unwrap_or(rest.len());
-    &rest[..end]
-}
-
-/// The lines of the Programs block.
-fn programs(err: &str) -> Vec<&str> {
-    err.split_once("Programs:\n").map_or_else(Vec::new, |(_, p)| p.lines().take_while(|l| l.starts_with("  ")).map(str::trim_start).collect())
-}
-
 // ---------- small CBOMs written by the tests ----------
-
-fn ssh_item(id: &str, version: &str, lists: &[(&str, &str)]) -> Value {
-    let props: Vec<Value> = lists.iter().map(|(f, v)| json!({ "name": format!("pqchunter:ssh:{f}"), "value": v })).collect();
-    json!({ "type": "cryptographic-asset", "bom-ref": id,
-        "cryptoProperties": { "assetType": "protocol", "protocolProperties": { "type": "ssh", "version": version } },
-        "properties": props })
-}
-
-fn tls_item(id: &str, version: &str, suites: &[(&str, &[&str])]) -> Value {
-    let suites: Vec<Value> = suites.iter().map(|(n, g)| json!({ "name": n, "tlsGroups": g })).collect();
-    json!({ "type": "cryptographic-asset", "bom-ref": id,
-        "cryptoProperties": { "assetType": "protocol", "protocolProperties": { "type": "tls", "version": version, "cipherSuites": suites } } })
-}
-
-fn cert_item(id: &str, pem: &str) -> Value {
-    json!({ "type": "cryptographic-asset", "bom-ref": id, "cryptoProperties": { "assetType": "certificate" },
-        "properties": [{ "name": "pqchunter:pem", "value": pem }] })
-}
-
-fn service(id: &str, name: &str, version: &str, endpoint: &str) -> Value {
-    json!({ "bom-ref": id, "name": name, "version": version, "endpoints": [endpoint] })
-}
-
-fn doc(services: Vec<Value>, components: Vec<Value>, deps: &[(&str, &[&str])], coverage: &[(&str, &str)]) -> String {
-    let deps: Vec<Value> = deps.iter().map(|(r, d)| json!({ "ref": r, "dependsOn": d })).collect();
-    let props: Vec<Value> = coverage.iter().map(|(n, v)| json!({ "name": n, "value": v })).collect();
-    json!({ "bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "metadata": { "properties": props },
-        "services": services, "components": components, "dependencies": deps })
-    .to_string()
-}
 
 /// An SSH server set up for CNSA 1.0: the best an SSH service can read.
 fn interim_ssh() -> (Value, Value) {
@@ -80,7 +37,7 @@ fn interim_ssh() -> (Value, Value) {
         ("encryption_algorithms", "aes256-gcm@openssh.com"),
         ("mac_algorithms", "hmac-sha2-512"),
     ];
-    (service("s", "ssh", "", "ssh://192.0.2.40:22"), ssh_item("s-ssh", "2.0", &lists))
+    (service("s", "ssh", "", "ssh://192.0.2.40:22"), ssh_item("s-ssh", Some("2.0"), &lists))
 }
 
 fn interim_ssh_doc(coverage: &[(&str, &str)]) -> String {
@@ -169,7 +126,7 @@ fn tls_never_reads_pass_or_interim() {
     let t = Temp::new("cbom-best-tls");
     let best = doc(
         vec![service("s", "https", "", "tls://192.0.2.41:443")],
-        vec![tls_item("t", "1.3", &[("TLS_AES_256_GCM_SHA384", &["MLKEM1024"])]), cert_item("c", &p384_root())],
+        vec![tls_item("t", Some("1.3"), &[("TLS_AES_256_GCM_SHA384", &["MLKEM1024"])]), cert_item("c", Some(&p384_root()))],
         &[("s", &["t", "c"])],
         &[],
     );
@@ -210,7 +167,7 @@ fn one_programs_line_per_service() {
     let place = "tls://192.0.2.42:443";
     let two = doc(
         vec![service("a", "https", "", place), service("b", "alt", "", place)],
-        vec![tls_item("ta", "1.3", &[]), tls_item("tb", "1.2", &[])],
+        vec![tls_item("ta", Some("1.3"), &[]), tls_item("tb", Some("1.2"), &[])],
         &[("a", &["ta"]), ("b", &["tb"])],
         &[],
     );
@@ -225,7 +182,7 @@ fn one_programs_line_per_service() {
 #[test]
 fn server_chosen_labels_cannot_fake_a_status() {
     let t = Temp::new("cbom-label");
-    let tame = doc(vec![service("s", "https", "x) : PASS; (y", "tls://192.0.2.43:443")], vec![tls_item("t", "1.3", &[])], &[("s", &["t"])], &[]);
+    let tame = doc(vec![service("s", "https", "x) : PASS; (y", "tls://192.0.2.43:443")], vec![tls_item("t", Some("1.3"), &[])], &[("s", &["t"])], &[]);
     let f = t.file("label.cbom.json", &tame);
     let err = stderr(&import(&[&f]));
     assert_eq!(programs(&err), [format!("tls://192.0.2.43:443 (https, x_ _ PASS_ _y): NOT RATED (1 NOT RATED); {f}")]);
@@ -236,7 +193,7 @@ fn server_chosen_labels_cannot_fake_a_status() {
 #[test]
 fn a_partial_scan_never_reads_interim() {
     let t = Temp::new("cbom-cover");
-    let f = t.file("cover.cbom.json", &interim_ssh_doc(&[("pqchunter:scan:hosts_timed_out", "3")]));
+    let f = t.file("cover.cbom.json", &interim_ssh_doc(&[("hosts_timed_out", "3")]));
     let o = import(&[&f]);
     let err = stderr(&o);
     assert_eq!(code(&o), 4, "never 3: {err}");
@@ -250,7 +207,7 @@ fn a_partial_scan_never_reads_interim() {
 #[test]
 fn a_scan_that_rated_nothing_still_shows_its_coverage() {
     let t = Temp::new("cbom-cover-none");
-    let f = t.file("none.cbom.json", &doc(vec![], vec![], &[], &[("pqchunter:scan:hosts_timed_out", "5"), ("pqchunter:scan:targets_skipped", "1")]));
+    let f = t.file("none.cbom.json", &doc(vec![], vec![], &[], &[("hosts_timed_out", "5"), ("targets_skipped", "1")]));
     let o = import(&[&f]);
     let err = stderr(&o);
     assert_eq!(code(&o), 4, "not 2: {err}");
@@ -264,13 +221,13 @@ fn a_scan_that_rated_nothing_still_shows_its_coverage() {
 #[test]
 fn an_unknown_coverage_name_counts_only_above_zero() {
     let t = Temp::new("cbom-cover-new");
-    let f = t.file("new.cbom.json", &interim_ssh_doc(&[("pqchunter:scan:ports_filtered", "2")]));
+    let f = t.file("new.cbom.json", &interim_ssh_doc(&[("ports_filtered", "2")]));
     let o = import(&[&f]);
     let err = stderr(&o);
     assert_eq!(code(&o), 4, "{err}");
     let row = block(&err, "[CHECK] NOT RATED ports_filtered 2");
     assert!(row.contains("the file records 2 of something the scan did not finish, under a name this release of PQCHunter does not know"), "{row}");
-    let g = t.file("zero.cbom.json", &interim_ssh_doc(&[("pqchunter:scan:ports_filtered", "0"), ("pqchunter:scan:hosts_timed_out", "0")]));
+    let g = t.file("zero.cbom.json", &interim_ssh_doc(&[("ports_filtered", "0"), ("hosts_timed_out", "0")]));
     let o = import(&[&g]);
     let err = stderr(&o);
     assert_eq!(code(&o), 3, "{err}");
@@ -280,7 +237,7 @@ fn an_unknown_coverage_name_counts_only_above_zero() {
 #[test]
 fn a_bad_coverage_count_is_flagged() {
     let t = Temp::new("cbom-cover-bad");
-    let f = t.file("bad.cbom.json", &interim_ssh_doc(&[("pqchunter:scan:hosts_timed_out", "many")]));
+    let f = t.file("bad.cbom.json", &interim_ssh_doc(&[("hosts_timed_out", "many")]));
     let o = import(&[&f]);
     let err = stderr(&o);
     assert_eq!(code(&o), 4, "{err}");
@@ -291,7 +248,7 @@ fn a_bad_coverage_count_is_flagged() {
 // ---------- files that rate nothing ----------
 
 /// The run read nothing: one `Not scanned:` line for `path` with `why`, and exit 2.
-fn assert_not_scanned(o: &Output, path: &str, why: &str) {
+fn assert_cbom_not_scanned(o: &Output, path: &str, why: &str) {
     let err = stderr(o);
     assert_eq!(code(o), 2, "{err}");
     assert!(err.contains(&format!("Not scanned: {path} ({why}")), "want '{why}':\n{err}");
@@ -303,11 +260,11 @@ fn assert_not_scanned(o: &Output, path: &str, why: &str) {
 fn files_without_services_are_not_scanned() {
     let t = Temp::new("cbom-noservice");
     let empty = t.file("empty.cbom.json", &doc(vec![], vec![], &[], &[]));
-    assert_not_scanned(&import(&[&empty]), &empty, NO_SERVICE);
+    assert_cbom_not_scanned(&import(&[&empty]), &empty, NO_SERVICE);
     let sbom = json!({ "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
         "components": [{ "type": "library", "bom-ref": "pkg:cargo/serde@1", "name": "serde", "version": "1.0.0" }] });
     let sbom = t.file("sbom.cdx.json", &sbom.to_string());
-    assert_not_scanned(&import(&[&sbom]), &sbom, NO_SERVICE);
+    assert_cbom_not_scanned(&import(&[&sbom]), &sbom, NO_SERVICE);
 }
 
 #[test]
@@ -317,7 +274,7 @@ fn a_pqchunter_report_is_not_imported_as_a_scan() {
     let o = run(&["--no-system-ca", "--output", &out.to_string_lossy(), "configs", &fixture("sshd/sshd_config")]);
     assert_ne!(code(&o), 2, "{}", stderr(&o));
     let p = out.to_string_lossy().into_owned();
-    assert_not_scanned(&import(&[&p]), &p, NO_SERVICE);
+    assert_cbom_not_scanned(&import(&[&p]), &p, NO_SERVICE);
 }
 
 #[test]
@@ -326,7 +283,7 @@ fn services_without_items_give_only_the_count_line() {
     let bare = doc(vec![service("a", "http", "", "tcp://192.0.2.44:80"), service("b", "http", "", "tcp://192.0.2.44:8080")], vec![], &[], &[]);
     let f = t.file("bare.cbom.json", &bare);
     let o = import(&[&f]);
-    assert_not_scanned(&o, &f, "2 service(s) in this file have no SSH or TLS item of their own");
+    assert_cbom_not_scanned(&o, &f, "2 service(s) in this file have no SSH or TLS item of their own");
     assert!(programs(&stderr(&o)).is_empty());
 }
 
@@ -334,7 +291,7 @@ fn services_without_items_give_only_the_count_line() {
 fn items_no_single_service_lists_are_counted() {
     let t = Temp::new("cbom-unread");
     let (svc, item) = interim_ssh();
-    let loose = tls_item("loose", "1.3", &[]);
+    let loose = tls_item("loose", Some("1.3"), &[]);
     let f = t.file("unread.cbom.json", &doc(vec![svc], vec![item, loose], &[("s", &["s-ssh"])], &[]));
     let o = import(&[&f]);
     let err = stderr(&o);
@@ -352,21 +309,21 @@ fn refused_cbom_files_say_why() {
     ];
     for (name, body, why) in cases {
         let f = t.file(name, body);
-        assert_not_scanned(&import(&[&f]), &f, why);
+        assert_cbom_not_scanned(&import(&[&f]), &f, why);
     }
     let mut utf16 = vec![0xFF, 0xFE];
     utf16.extend(std::fs::read_to_string(root().join(SSH)).unwrap().encode_utf16().flat_map(u16::to_le_bytes));
     let p = t.path("utf16.cbom.json");
     std::fs::write(&p, utf16).unwrap();
     let p = p.to_string_lossy().into_owned();
-    assert_not_scanned(&import(&[&p]), &p, "this file is UTF-16 (PowerShell 5.1 `>` and Out-File write UTF-16); save it as UTF-8 or let the tool write the file itself");
+    assert_cbom_not_scanned(&import(&[&p]), &p, "this file is UTF-16 (PowerShell 5.1 `>` and Out-File write UTF-16); save it as UTF-8 or let the tool write the file itself");
     let mut big = b"{\"bomFormat\": \"CycloneDX\", \"specVersion\": \"1.7\", \"services\": []".to_vec();
     big.resize(17 << 20, b' ');
     big.push(b'}');
     let p = t.path("big.cbom.json");
     std::fs::write(&p, big).unwrap();
     let p = p.to_string_lossy().into_owned();
-    assert_not_scanned(&import(&[&p]), &p, "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+    assert_cbom_not_scanned(&import(&[&p]), &p, "larger than 16 MiB, the most PQCHunter reads from one file; split it");
 }
 
 #[test]
@@ -414,7 +371,7 @@ fn the_rated_cbom_names_each_place() {
 #[test]
 fn piped_output_has_no_colour() {
     let t = Temp::new("cbom-colour");
-    let cover = t.file("cover.cbom.json", &interim_ssh_doc(&[("pqchunter:scan:hosts_timed_out", "1")]));
+    let cover = t.file("cover.cbom.json", &interim_ssh_doc(&[("hosts_timed_out", "1")]));
     for path in [SSH, TLS, CERT, cover.as_str()] {
         let o = run_env(&["--no-system-ca", "all", "--path", path], None, "xterm-256color");
         assert!(!o.stderr.contains(&ESC), "{path}: {}", stderr(&o));
