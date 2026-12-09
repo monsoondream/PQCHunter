@@ -269,18 +269,22 @@ fn tokens<'a>(value: &'a str, dialect: ListDialect, topic: &Topic) -> Vec<Tok<'a
         out.push(Tok::Grow(mark));
     }
     for raw in body.split(SEPARATORS).filter(|t| !t.is_empty()) {
-        out.push(match dialect {
-            ListDialect::OpenSsh if ssh_mark == Some("-") => Tok::Remove(raw),
-            ListDialect::OpenSsh if raw.contains(['*', '?', '!']) => Tok::Grow(raw),
-            ListDialect::OpenSsh => Tok::Add(raw),
-            ListDialect::OpenSslGroups => openssl_group_tok(raw),
-            ListDialect::OpenSslCiphers => openssl_cipher_tok(raw, topic),
-            ListDialect::Plain => plain_tok(raw),
-            ListDialect::GoSuites if GO_TLS13_NAMES.contains(&raw) => Tok::Order,
-            ListDialect::GoSuites => Tok::Add(raw),
-        });
+        out.push(if ssh_mark == Some("-") { Tok::Remove(raw) } else { token(raw, dialect, topic) });
     }
     out
+}
+
+/// Reads one list entry. A whole-list OpenSSH mark is not seen here; `tokens` handles it.
+fn token<'a>(raw: &'a str, dialect: ListDialect, topic: &Topic) -> Tok<'a> {
+    match dialect {
+        ListDialect::OpenSsh if raw.contains(['*', '?', '!']) => Tok::Grow(raw),
+        ListDialect::OpenSsh => Tok::Add(raw),
+        ListDialect::OpenSslGroups => openssl_group_tok(raw),
+        ListDialect::OpenSslCiphers => openssl_cipher_tok(raw, topic),
+        ListDialect::Plain => plain_tok(raw),
+        ListDialect::GoSuites if GO_TLS13_NAMES.contains(&raw) => Tok::Order,
+        ListDialect::GoSuites => Tok::Add(raw),
+    }
 }
 
 /// Result of rating a list: the weakest and best entries offered.
@@ -380,16 +384,20 @@ pub fn rate_list<'a>(value: &'a str, dialect: ListDialect, topic: &Topic) -> Res
 
 /// Rates a list and writes the message: what decided it, the advisory lines, and the fix.
 pub fn classify_list(value: &str, dialect: ListDialect, topic: &Topic) -> RiskAssessment {
-    let r = match rate_list(value, dialect, topic) {
-        Ok(r) => r,
-        Err(why) => {
-            let rules: &[&Rule] = match why {
-                Unrated::Unclear(e) => e.rules,
-                _ => &[],
-            };
-            return RiskAssessment::not_rated(&why.reason()).citing(rules);
-        }
+    rate_list(value, dialect, topic).map_or_else(unrated, |r| describe(r, topic))
+}
+
+/// The message for a list that cannot be rated.
+fn unrated(why: Unrated<'_>) -> RiskAssessment {
+    let rules: &[&Rule] = match why {
+        Unrated::Unclear(e) => e.rules,
+        _ => &[],
     };
+    RiskAssessment::not_rated(&why.reason()).citing(rules)
+}
+
+/// The message for a rated list: what decided it, the advisory lines, and the fix.
+fn describe(r: ListRange, topic: &Topic) -> RiskAssessment {
     let (verdict, level) = verdict_of(r.worst).unwrap_or((Verdict::Fail, 0));
     let (category, what) = (topic.describe)(verdict);
     let mut text = format!("{what} Decided by: {}.", r.worst.name);
@@ -409,6 +417,58 @@ pub fn classify_list(value: &str, dialect: ListDialect, topic: &Topic) -> RiskAs
     let mut risk = RiskAssessment::rated(verdict, category, level, &text).advised(&rules, topic.advice);
     risk.best_offered = best.map(|b| b.0);
     risk
+}
+
+// ---------------------------------------------------------------- seen on the network
+
+/// Why a network scan can prove only a FAIL.
+const SEEN_ONLY: &str = "a network scan shows only what the server accepted out of what the scanner tried, \
+    so only a FAIL is exact; the server may accept something weaker that the scanner did not try.";
+
+/// The verdict a network scan may show for what it saw: a FAIL stays, PASS and INTERIM become NOT RATED.
+pub const fn seen(v: Verdict) -> Verdict {
+    match v {
+        Verdict::Pass | Verdict::Interim => Verdict::NotRated,
+        other => other,
+    }
+}
+
+/// A result from a network scan: a FAIL stays (the server accepts it); a PASS or INTERIM becomes
+/// NOT RATED, with what was seen and its advisory lines. A seen INTERIM keeps its CNSA 2.0 target:
+/// the server accepted something CNSA 2.0 does not allow, so that advice is exact. A PASS has no fix.
+pub fn seen_only(risk: RiskAssessment) -> RiskAssessment {
+    if seen(risk.verdict) == risk.verdict {
+        return risk;
+    }
+    let mut out = RiskAssessment::not_rated(&format!("{SEEN_ONLY} What the scan saw: {}", risk.rationale));
+    out.advisory = risk.advisory;
+    out.fix = risk.fix;
+    out
+}
+
+/// Rates names a network scan saw a server accept. Names the table does not know, or that the
+/// dialect would not read as one plain name (for example an SSH name with '@' among TLS groups),
+/// are left out: in a list that was only seen, an unknown name cannot hide a FAIL. When no name is
+/// known, the message names the first plain name, or says no name could be read. File scans never use this.
+pub fn classify_seen(names: &[&str], dialect: ListDialect, topic: &Topic) -> RiskAssessment {
+    let known: Vec<&str> = names.iter().copied().filter(|n| is_plain_name(n, dialect, topic)).collect();
+    if known.is_empty() {
+        let first = names.iter().copied().find(|n| reads_as_name(n, dialect, topic));
+        return unrated(first.map_or(Unrated::Empty, Unrated::UnknownName));
+    }
+    rate_list(&known.join(","), dialect, topic).map_or_else(unrated, |r| seen_only(describe(r, topic)))
+}
+
+/// True when the dialect reads `name` on its own as exactly that one added name.
+fn reads_as_name(name: &str, dialect: ListDialect, topic: &Topic) -> bool {
+    !name.is_empty()
+        && !name.contains(SEPARATORS)
+        && matches!(token(name, dialect, topic), Tok::Add(n) if n.len() == name.len())
+}
+
+/// True when `name` is read as one added name and the table knows it.
+fn is_plain_name(name: &str, dialect: ListDialect, topic: &Topic) -> bool {
+    reads_as_name(name, dialect, topic) && topic.position(name, dialect).is_some()
 }
 
 // ---------------------------------------------------------------- key exchange
@@ -1310,5 +1370,454 @@ mod tests {
         let e = tls12("AES256-GCM-SHA384", Verdict::Interim);
         assert_eq!(e, TLS12_TABLE[0]);
         assert_eq!((e.level, e.note, e.rules), (0, "", R_TLS12));
+    }
+}
+
+/// The seen rule: what a network scan saw a server accept is FAIL or NOT RATED, never better.
+#[cfg(test)]
+mod seen_tests {
+    use super::*;
+    use crate::advisory::{FIX_CIPHER, FIX_KEY_EXCHANGE, FIX_TLS_VERSION};
+    use crate::model::Fix;
+
+    /// The start of every seen message, after its label.
+    const SEEN_TEXT: &str = "NOT RATED: a network scan shows only what the server accepted out of what the scanner \
+        tried, so only a FAIL is exact; the server may accept something weaker that the scanner did not try. \
+        What the scan saw: ";
+
+    /// `seen` must stay usable in constants.
+    const SEEN_PASS: Verdict = seen(Verdict::Pass);
+
+    const TOPICS: [&Topic; 4] = [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES];
+    const DIALECTS: [ListDialect; 5] =
+        [ListDialect::OpenSslGroups, ListDialect::OpenSsh, ListDialect::OpenSslCiphers, ListDialect::Plain, ListDialect::GoSuites];
+
+    /// The TLS 1.2 suites nmap 7.94 saw a test server accept on port 8444.
+    const PORT_8444: [&str; 25] = [
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+        "TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384",
+        "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+        "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+        "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+        "TLS_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_RSA_WITH_AES_256_CCM",
+        "TLS_RSA_WITH_ARIA_256_GCM_SHA384",
+        "TLS_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_RSA_WITH_AES_128_CCM",
+        "TLS_RSA_WITH_ARIA_128_GCM_SHA256",
+        "TLS_RSA_WITH_AES_256_CBC_SHA256",
+        "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
+        "TLS_RSA_WITH_AES_128_CBC_SHA256",
+        "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+        "TLS_RSA_WITH_AES_256_CBC_SHA",
+        "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA",
+        "TLS_RSA_WITH_AES_128_CBC_SHA",
+        "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
+    ];
+
+    fn groups(v: &str) -> RiskAssessment {
+        classify_list(v, ListDialect::OpenSslGroups, &KEY_EXCHANGE)
+    }
+
+    fn seen_groups(names: &[&str]) -> RiskAssessment {
+        classify_seen(names, ListDialect::OpenSslGroups, &KEY_EXCHANGE)
+    }
+
+    /// Checks a seen result: NOT RATED, the seen text before what was rated, and the rest kept
+    /// as the rule says (advisory lines and fix kept, nothing else).
+    fn assert_seen(got: &RiskAssessment, rated: &RiskAssessment) {
+        assert_eq!(got.verdict, Verdict::NotRated, "{got:?}");
+        assert_eq!(got.rationale, format!("{SEEN_TEXT}{}", rated.rationale));
+        assert_eq!(got.advisory, rated.advisory);
+        assert!(!got.advisory.is_empty(), "the advisory lines of what was seen are kept");
+        assert_eq!(got.fix, rated.fix);
+        assert_eq!(got.category, RiskCategory::Inventory);
+        assert_eq!((got.quantum_security_level, got.policy_compliant, got.best_offered), (0, false, None));
+        assert!(got.facts.is_empty());
+    }
+
+    /// One result of each verdict.
+    fn one_of_each() -> [RiskAssessment; 5] {
+        [
+            groups("x25519"),
+            groups("secp384r1"),
+            groups("MLKEM1024"),
+            RiskAssessment::info("an algorithm name found in a program"),
+            groups("bikel1"),
+        ]
+    }
+
+    #[test]
+    fn seen_on_all_five_verdicts() {
+        assert_eq!(seen(Verdict::Fail), Verdict::Fail);
+        assert_eq!(seen(Verdict::Interim), Verdict::NotRated);
+        assert_eq!(seen(Verdict::Pass), Verdict::NotRated);
+        assert_eq!(seen(Verdict::Info), Verdict::Info);
+        assert_eq!(seen(Verdict::NotRated), Verdict::NotRated);
+        assert_eq!(SEEN_PASS, Verdict::NotRated);
+    }
+
+    #[test]
+    fn library_exports_the_seen_rule() {
+        let _: fn(Verdict) -> Verdict = crate::seen;
+        let _: fn(RiskAssessment) -> RiskAssessment = crate::seen_only;
+        let _: fn(&[&str], ListDialect, &Topic) -> RiskAssessment = crate::classify_seen;
+    }
+
+    #[test]
+    fn seen_only_text_is_written_once() {
+        assert_eq!(
+            SEEN_ONLY,
+            "a network scan shows only what the server accepted out of what the scanner tried, so only a FAIL is \
+             exact; the server may accept something weaker that the scanner did not try."
+        );
+    }
+
+    #[test]
+    fn seen_only_gives_the_verdict_of_seen_for_all_five() {
+        let all = one_of_each();
+        let verdicts: Vec<Verdict> = all.iter().map(|r| r.verdict).collect();
+        assert_eq!(verdicts, [Verdict::Fail, Verdict::Interim, Verdict::Pass, Verdict::Info, Verdict::NotRated]);
+        for r in all {
+            let s = seen_only(r.clone());
+            assert_eq!(s.verdict, seen(r.verdict), "{r:?}");
+            if seen(r.verdict) == r.verdict {
+                assert_eq!(s, r, "a FAIL, INFO or NOT RATED result is kept as it is");
+            } else {
+                assert_seen(&s, &r);
+            }
+        }
+    }
+
+    #[test]
+    fn seen_only_keeps_fail_with_everything_it_says() {
+        let r = groups("MLKEM1024:X25519:DEFAULT");
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.fix.as_ref().is_some_and(|f| f.interim.is_some()));
+        assert_eq!(seen_only(r.clone()), r);
+        let best = groups("MLKEM1024:X25519");
+        assert_eq!(best.best_offered, Some(Verdict::Pass));
+        assert_eq!(seen_only(best.clone()), best);
+    }
+
+    #[test]
+    fn seen_interim_keeps_its_cnsa_2_target() {
+        let r = groups("secp384r1:MLKEM1024");
+        assert_eq!((r.verdict, r.best_offered), (Verdict::Interim, Some(Verdict::Pass)));
+        let s = seen_only(r.clone());
+        assert_seen(&s, &r);
+        assert_eq!(
+            s.rationale,
+            format!(
+                "{SEEN_TEXT}INTERIM: the weakest key exchange offered is CNSA 1.0: the approved classical fallback, \
+                 not quantum-resistant. Decided by: secp384r1. Best offered: PASS (MLKEM1024) for peers that support it."
+            )
+        );
+        // The CNSA 2.0 target stays; there is no interim step, as for any INTERIM.
+        assert_eq!(s.fix, Some(Fix { target: String::from(FIX_KEY_EXCHANGE.target), interim: None }));
+    }
+
+    #[test]
+    fn seen_pass_has_no_fix() {
+        let r = classify_list("TLS_AES_256_GCM_SHA384", ListDialect::Plain, &TLS13_SUITES);
+        let s = seen_only(r.clone());
+        assert_seen(&s, &r);
+        assert_eq!(
+            s.rationale,
+            format!(
+                "{SEEN_TEXT}PASS: only TLS_AES_256_GCM_SHA384 (AES-256, SHA-384) is offered for TLS 1.3. \
+                 Decided by: TLS_AES_256_GCM_SHA384."
+            )
+        );
+        assert!(s.fix.is_none());
+    }
+
+    #[test]
+    fn seen_tls_versions() {
+        let what = "The scan saw the server accept";
+        let t13 = classify_oldest_tls(TlsVersion::Tls13, what);
+        let s13 = seen_only(t13.clone());
+        assert_seen(&s13, &t13);
+        assert_eq!(s13.rationale, format!("{SEEN_TEXT}PASS: The scan saw the server accept TLS 1.3 only."));
+        assert!(s13.fix.is_none());
+
+        let t12 = classify_oldest_tls(TlsVersion::Tls12, what);
+        let s12 = seen_only(t12.clone());
+        assert_seen(&s12, &t12);
+        assert!(s12.rationale.starts_with(&format!("{SEEN_TEXT}INTERIM: The scan saw the server accept TLS 1.2.")));
+        assert_eq!(s12.fix, Some(Fix { target: String::from(FIX_TLS_VERSION.target), interim: None }));
+
+        for old in [TlsVersion::Ssl2, TlsVersion::Ssl3, TlsVersion::Tls10, TlsVersion::Tls11] {
+            let r = classify_oldest_tls(old, what);
+            assert_eq!(seen_only(r.clone()), r);
+        }
+    }
+
+    #[test]
+    fn a_seen_fail_is_found_among_unknown_names() {
+        let r = seen_groups(&["bikel1", "MLKEM1024", "x25519", "frodo640"]);
+        assert_eq!(r, groups("MLKEM1024,x25519"));
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.contains("Decided by: x25519."), "{}", r.rationale);
+        // The table order names what decided it, not the order the scan saw.
+        assert_eq!(seen_groups(&["secp256r1", "x25519"]), seen_groups(&["x25519", "secp256r1"]));
+        // An unclear name does not hide a FAIL.
+        assert_eq!(seen_groups(&["secp521r1", "x25519"]).verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn a_seen_interim_list_is_not_rated() {
+        let r = seen_groups(&["secp384r1", "P-384"]);
+        assert_seen(&r, &groups("secp384r1,P-384"));
+        assert!(r.rationale.contains("What the scan saw: INTERIM: ") && r.rationale.contains("Decided by: secp384r1."));
+        assert_eq!(r.fix, Some(Fix { target: String::from(FIX_KEY_EXCHANGE.target), interim: None }));
+
+        let ssh = |names: &[&str]| classify_seen(names, ListDialect::OpenSsh, &KEY_EXCHANGE);
+        let kex = ssh(&["ecdh-sha2-nistp384", "diffie-hellman-group16-sha512"]);
+        assert_seen(&kex, &classify_list("ecdh-sha2-nistp384,diffie-hellman-group16-sha512", ListDialect::OpenSsh, &KEY_EXCHANGE));
+        assert!(kex.rationale.contains("Decided by: ecdh-sha2-nistp384."));
+        // In an SSH list an '@' name is a plain name.
+        let fail = ssh(&["ecdh-sha2-nistp384", "curve25519-sha256@libssh.org"]);
+        assert_eq!(fail.verdict, Verdict::Fail);
+        assert!(fail.rationale.contains("Decided by: curve25519-sha256@libssh.org."));
+    }
+
+    #[test]
+    fn a_seen_pass_list_is_not_rated() {
+        let tls13 = classify_seen(&["TLS_AES_256_GCM_SHA384"], ListDialect::Plain, &TLS13_SUITES);
+        assert_seen(&tls13, &classify_list("TLS_AES_256_GCM_SHA384", ListDialect::Plain, &TLS13_SUITES));
+        assert!(tls13.fix.is_none());
+        let kex = seen_groups(&["MLKEM1024", "mlkem1024"]);
+        assert_seen(&kex, &groups("MLKEM1024"));
+        assert!(kex.rationale.contains("What the scan saw: PASS: ") && kex.fix.is_none());
+        // A TLS 1.3 FAIL suite stays FAIL with its fix.
+        let weak = classify_seen(&["TLS_AES_256_GCM_SHA384", "TLS_AES_128_CCM_SHA256"], ListDialect::Plain, &TLS13_SUITES);
+        assert_eq!(weak.verdict, Verdict::Fail);
+        assert_eq!(weak.fix, Some(Fix { target: String::from(FIX_CIPHER.target), interim: None }));
+    }
+
+    #[test]
+    fn only_unclear_names_give_the_unclear_text() {
+        for names in [&["secp521r1"][..], &["secp521r1", "bikel1"], &["bikel1", "P-521"]] {
+            let r = seen_groups(names);
+            assert_eq!(r.verdict, Verdict::NotRated, "{names:?}");
+            assert!(r.rationale.starts_with("NOT RATED: the advisory does not say whether '"), "{}", r.rationale);
+            assert!(!r.rationale.contains(SEEN_ONLY) && !r.advisory.is_empty() && r.fix.is_none());
+        }
+        assert_eq!(seen_groups(&["secp521r1"]), groups("secp521r1"));
+        // An unclear name with an INTERIM one: the advisory does not decide it, and nothing is FAIL.
+        let mixed = seen_groups(&["secp384r1", "ffdhe3072"]);
+        assert_eq!(mixed, groups("secp384r1,ffdhe3072"));
+        assert!(mixed.rationale.contains("'ffdhe3072'"));
+    }
+
+    #[test]
+    fn only_unknown_names_give_the_unknown_text_for_the_first() {
+        let r = seen_groups(&["bikel1", "frodo640", "hqc256"]);
+        assert_eq!(r, groups("bikel1"));
+        assert_eq!(
+            r.rationale,
+            "NOT RATED: 'bikel1' is not in the scanner's checked list of names, so this setting is not rated. \
+             If it is a real algorithm, please report it so it can be added from its standard."
+        );
+        // TLS 1.3 names keep their case, so a lower-case name is unknown; SM4 and NULL suites are not in the table.
+        for name in ["tls_aes_256_gcm_sha384", "TLS_SM4_GCM_SM3", "TLS_SHA384_SHA384"] {
+            let r = classify_seen(&[name], ListDialect::Plain, &TLS13_SUITES);
+            assert_eq!(r, classify_list(name, ListDialect::Plain, &TLS13_SUITES), "{name}");
+            assert!(r.rationale.contains(&format!("'{name}' is not in the scanner's checked list")));
+        }
+    }
+
+    #[test]
+    fn an_empty_list_is_not_rated() {
+        for topic in TOPICS {
+            for dialect in DIALECTS {
+                let r = classify_seen(&[], dialect, topic);
+                assert_eq!(r, classify_list("", dialect, topic));
+                assert_eq!(r.rationale, "NOT RATED: no name could be read from this setting, so it is not rated.");
+                assert!(r.advisory.is_empty() && r.fix.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn group_names_match_without_regard_to_case() {
+        let interim = seen_groups(&["SECP384R1"]);
+        assert_seen(&interim, &groups("secp384r1"));
+        assert!(interim.rationale.contains("Decided by: secp384r1."));
+        let fail = seen_groups(&["X25519", "MLKEM1024"]);
+        assert_eq!(fail, groups("X25519,MLKEM1024"));
+        assert!(fail.rationale.contains("Decided by: x25519."));
+    }
+
+    #[test]
+    fn names_that_are_not_plain_names_are_left_out() {
+        // Each of these could read as a FAIL if it were taken as a name; none is a plain group name.
+        let odd = [
+            "curve25519-sha256@libssh.org",
+            "-x25519",
+            "*x25519",
+            "?x25519",
+            "x25519*",
+            "!x25519",
+            "DEFAULT",
+            "x25519:secp256r1",
+            "x25519 secp256r1",
+            "x25519,secp256r1",
+        ];
+        for name in odd {
+            let with_interim = seen_groups(&["secp384r1", name]);
+            assert_seen(&with_interim, &groups("secp384r1"));
+            // Alone, no plain name is left, so none is named as unknown.
+            let alone = seen_groups(&[name]);
+            assert_eq!(alone.verdict, Verdict::NotRated, "{name}");
+            assert_eq!(alone.rationale, "NOT RATED: no name could be read from this setting, so it is not rated.");
+            // With an unknown plain name, that name is the one named.
+            let with_unknown = seen_groups(&[name, "bikel1"]);
+            assert_eq!(with_unknown, groups("bikel1"), "{name}");
+        }
+        // The empty name is left out too.
+        assert_seen(&seen_groups(&["", "secp384r1"]), &groups("secp384r1"));
+        // In other dialects too: an SSH wildcard and a TLS 1.3 wildcard.
+        let ssh = classify_seen(&["ecdh-sha2-nistp384", "curve25519*"], ListDialect::OpenSsh, &KEY_EXCHANGE);
+        assert_seen(&ssh, &classify_list("ecdh-sha2-nistp384", ListDialect::OpenSsh, &KEY_EXCHANGE));
+        let tls13 = classify_seen(&["TLS_AES_256_GCM_SHA384", "TLS_AES_128*"], ListDialect::Plain, &TLS13_SUITES);
+        assert_seen(&tls13, &classify_list("TLS_AES_256_GCM_SHA384", ListDialect::Plain, &TLS13_SUITES));
+    }
+
+    #[test]
+    fn repeated_names_rate_as_one() {
+        assert_eq!(seen_groups(&["x25519", "x25519"]), seen_groups(&["x25519"]));
+        assert_eq!(seen_groups(&["secp384r1", "secp384r1", "secp384r1"]), seen_groups(&["secp384r1"]));
+        assert_eq!(seen_groups(&["secp384r1", "SECP384R1"]), seen_groups(&["secp384r1"]));
+        assert_eq!(seen_groups(&["bikel1", "bikel1"]), seen_groups(&["bikel1"]));
+    }
+
+    #[test]
+    fn port_8444_suites_fail_by_the_weakest_in_table_order() {
+        // Names with no row in the table (ARIA, Camellia, CCM) are left out; the rest hold FAIL suites.
+        let r = classify_seen(&PORT_8444, ListDialect::Plain, &GO_TLS12_SUITES);
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.contains("Decided by: TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA."), "{}", r.rationale);
+        let known: Vec<&str> = PORT_8444.iter().copied().filter(|n| GO_TLS12_SUITES.find(n, ListDialect::Plain).is_some()).collect();
+        assert_eq!(r, classify_list(&known.join(","), ListDialect::Plain, &GO_TLS12_SUITES));
+    }
+
+    #[test]
+    fn a_seen_list_is_never_pass_or_interim() {
+        for topic in TOPICS {
+            let names: Vec<&str> = topic.table.iter().map(|e| e.name).collect();
+            for dialect in DIALECTS {
+                for (i, name) in names.iter().enumerate() {
+                    let pair = [*name, names[(i * 7 + 3) % names.len()]];
+                    for list in [&pair[..1], &pair[..]] {
+                        let r = classify_seen(list, dialect, topic);
+                        assert!(matches!(r.verdict, Verdict::Fail | Verdict::NotRated), "{list:?} {dialect:?}: {r:?}");
+                        // A FAIL a file scan of the same names finds is found too, decided by the same
+                        // name. (The file scan may add that the rest comes from a built-in list: a name
+                        // that is not plain counts there, and is left out here.)
+                        let file = classify_list(&list.join(","), dialect, topic);
+                        if file.verdict == Verdict::Fail {
+                            assert_eq!(r.verdict, Verdict::Fail, "{list:?} {dialect:?}");
+                            assert!(file.rationale.starts_with(&r.rationale), "{list:?} {dialect:?}: {r:?}");
+                        }
+                    }
+                }
+                let r = classify_seen(&names, dialect, topic);
+                assert!(matches!(r.verdict, Verdict::Fail | Verdict::NotRated), "whole table {dialect:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn is_plain_name_needs_a_plain_entry_the_table_knows() {
+        let g = ListDialect::OpenSslGroups;
+        assert!(is_plain_name("x25519", g, &KEY_EXCHANGE));
+        assert!(is_plain_name("X25519", g, &KEY_EXCHANGE));
+        assert!(is_plain_name("secp521r1", g, &KEY_EXCHANGE), "an unclear name is still a plain, known name");
+        assert!(!is_plain_name("bikel1", g, &KEY_EXCHANGE), "read as a name, but unknown");
+        assert!(!is_plain_name("curve25519-sha256@libssh.org", g, &KEY_EXCHANGE), "known, but not read as a name");
+        assert!(!is_plain_name("*x25519", g, &KEY_EXCHANGE));
+        assert!(!is_plain_name("", g, &KEY_EXCHANGE));
+        assert!(is_plain_name("curve25519-sha256@libssh.org", ListDialect::OpenSsh, &KEY_EXCHANGE));
+        assert!(!is_plain_name("X25519", ListDialect::OpenSsh, &KEY_EXCHANGE), "SSH names keep their case");
+        assert!(!is_plain_name("TLS_AES_256_GCM_SHA384", ListDialect::GoSuites, &GO_TLS12_SUITES));
+    }
+
+    /// A short form of a list entry, so two can be compared.
+    fn kind<'a>(t: &Tok<'a>) -> (&'static str, &'a str) {
+        match *t {
+            Tok::Add(n) => ("add", n),
+            Tok::Remove(n) => ("remove", n),
+            Tok::Ban(n) => ("ban", n),
+            Tok::Grow(n) => ("grow", n),
+            Tok::Shrink(n) => ("shrink", n),
+            Tok::Order => ("order", ""),
+        }
+    }
+
+    fn kinds<'a>(value: &'a str, dialect: ListDialect, topic: &Topic) -> Vec<(&'static str, &'a str)> {
+        tokens(value, dialect, topic).iter().map(kind).collect()
+    }
+
+    #[test]
+    fn an_openssh_minus_list_still_removes_every_entry() {
+        let k = |v| kinds(v, ListDialect::OpenSsh, &KEY_EXCHANGE);
+        assert_eq!(k("-name,other"), [("grow", "-"), ("remove", "name"), ("remove", "other")]);
+        assert_eq!(k("-curve25519*,x?"), [("grow", "-"), ("remove", "curve25519*"), ("remove", "x?")]);
+        assert_eq!(k("+name,other*"), [("grow", "+"), ("add", "name"), ("grow", "other*")]);
+        assert_eq!(k("^name"), [("grow", "^"), ("add", "name")]);
+        assert_eq!(k("name,-other"), [("add", "name"), ("add", "-other")]);
+    }
+
+    #[test]
+    fn token_reads_one_entry_as_tokens_does() {
+        let raws = [
+            "x25519", "X25519", "*x25519", "?x25519", "-x25519", "!x25519", "+x25519", "@STRENGTH", "@SECLEVEL=2",
+            "DEFAULT", "auto", "curve25519*", "curve25519-sha256@libssh.org", "AES128-SHA", "!AES128-SHA",
+            "-AES128-SHA", "!aNULL", "-aNULL", "+AES256-GCM-SHA384", "ecdh-sha2-nistp384", "P-384",
+            "TLS_AES_128_GCM_SHA256", "TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_FOO*",
+        ];
+        for topic in TOPICS {
+            for dialect in DIALECTS {
+                for raw in raws {
+                    // `tokens` reads a leading OpenSSH mark as a whole-list mark, so those are left out.
+                    if dialect == ListDialect::OpenSsh && raw.starts_with(['+', '-', '^']) {
+                        continue;
+                    }
+                    assert_eq!(kinds(raw, dialect, topic), [kind(&token(raw, dialect, topic))], "{raw} {dialect:?}");
+                }
+            }
+        }
+        // `token` has no whole-list mark: an OpenSSH entry that starts with '-' is a name.
+        assert_eq!(kind(&token("-x", ListDialect::OpenSsh, &KEY_EXCHANGE)), ("add", "-x"));
+    }
+
+    #[test]
+    fn describe_and_unrated_rebuild_classify_list() {
+        let lists = [
+            "MLKEM1024", "secp384r1:MLKEM1024", "x25519:DEFAULT", "secp521r1", "bikel1", "", "DEFAULT:-X25519",
+            "TLS_AES_256_GCM_SHA384", "AES128-SHA:!aNULL", "HIGH:AES128-SHA", "-diffie-hellman-group1-sha1",
+        ];
+        for topic in TOPICS {
+            for dialect in DIALECTS {
+                for v in lists {
+                    let rebuilt = match rate_list(v, dialect, topic) {
+                        Ok(r) => describe(r, topic),
+                        Err(why) => unrated(why),
+                    };
+                    assert_eq!(rebuilt, classify_list(v, dialect, topic), "{v:?} {dialect:?}");
+                }
+            }
+        }
+        assert_eq!(unrated(Unrated::Empty), RiskAssessment::not_rated(&Unrated::Empty.reason()));
+        let e = KEY_EXCHANGE.lookup("ffdhe4096").expect("in table");
+        assert_eq!(unrated(Unrated::Unclear(e)), RiskAssessment::not_rated(&Unrated::Unclear(e).reason()).citing(e.rules));
     }
 }

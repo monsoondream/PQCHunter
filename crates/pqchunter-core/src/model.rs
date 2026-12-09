@@ -86,7 +86,8 @@ pub struct RiskAssessment {
     /// The advisory lines the verdict rests on, quoted (`cite: "quote"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub advisory: Vec<String>,
-    /// What to do; absent for PASS and for items that are not rated.
+    /// What to do; absent for PASS and INFO, and for NOT RATED items except a network-scan result that
+    /// saw something only CNSA 1.0 allows, which keeps the CNSA 2.0 target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<Fix>,
     /// Extra facts for tools that read the report: (name, value), shown as `pqchunter:<name>`.
