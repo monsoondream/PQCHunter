@@ -75,7 +75,7 @@ jobs:
       - name: Size check (slim build)
         run: |
           cargo build -p pqchunter-cli --release --no-default-features --features slim --locked
-          scripts/size-check.sh target/release/pqchunter-cli 2669112
+          scripts/size-check.sh target/release/pqchunter-cli 2729224
 
   macos:
     name: Tests (macOS)
@@ -110,6 +110,8 @@ jobs:
         run: cargo test -p pqchunter-cli --locked --bin pqchunter-cli
       - name: CBOM reader tests
         run: cargo test -p pqchunter-cdx --locked
+      - name: CBOM import tests
+        run: cargo test -p pqchunter-cli --locked --test cbom_import --test nmap_contract
       - name: Converter tests
         run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
 

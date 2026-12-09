@@ -2,60 +2,15 @@
 //! End-to-end tests: run the built `pqchunter-cli` binary on the fixtures in `tests/fixtures`
 //! and check the exit code, the text findings on stderr and the CycloneDX report on stdout.
 
+mod common;
+
+use common::*;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 /// The shipped rule packs, from the repository root.
 const RULES: &str = "crates/pqchunter-rulepack/rules/vendors";
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn fixture(rel: &str) -> String {
-    root().join("tests/fixtures").join(rel).to_string_lossy().into_owned()
-}
-
-/// The binary with these arguments, run from the repository root.
-fn bin<S: AsRef<OsStr>>(args: impl IntoIterator<Item = S>) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
-    cmd.args(args).current_dir(root());
-    cmd
-}
-
-fn run(args: &[&str]) -> Output {
-    bin(args).output().expect("binary runs")
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-fn report(o: &Output) -> serde_json::Value {
-    serde_json::from_slice(&o.stdout).expect("stdout is the CycloneDX JSON report")
-}
-
-/// The CycloneDX report written to file `p`.
-fn report_file(p: &Path) -> serde_json::Value {
-    serde_json::from_slice(&std::fs::read(p).expect("the report file is written")).expect("the report file is whole JSON")
-}
-
-/// Values of property `name` over all components.
-fn props(bom: &serde_json::Value, name: &str) -> Vec<String> {
-    bom["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|c| c["properties"].as_array().into_iter().flatten())
-        .filter(|p| p["name"] == name)
-        .map(|p| p["value"].as_str().unwrap_or_default().to_string())
-        .collect()
-}
-
-fn code(o: &Output) -> i32 {
-    o.status.code().expect("exit code")
-}
 
 #[test]
 fn nginx_hybrid_is_interim_with_advisory_and_fix() {
@@ -269,50 +224,6 @@ fn output_file_is_written() {
     let bad = run(&["--output", "/nonexistent/dir/x.json", "nginx", &fixture("nginx/pass.conf")]);
     assert_eq!(code(&bad), 2);
     std::fs::remove_dir_all(&dir).ok();
-}
-
-/// A temp folder for one test, removed at the end.
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(tag: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("pqchunter-e2e-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&p).unwrap();
-        Self(p)
-    }
-
-    /// The path of `name` in the folder.
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-
-    fn file(&self, name: &str, body: &str) -> String {
-        let p = self.path(name);
-        std::fs::write(&p, body).unwrap();
-        p.to_string_lossy().into_owned()
-    }
-
-    /// Every name in the folder, sorted.
-    fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        names.sort();
-        names
-    }
-
-    /// Makes file `name` writable again, so the folder can be removed on every system.
-    #[allow(clippy::permissions_set_readonly_false)]
-    fn make_writable(&self, name: &str) {
-        let p = self.path(name);
-        let mut perm = std::fs::metadata(&p).unwrap().permissions();
-        perm.set_readonly(false);
-        std::fs::set_permissions(p, perm).unwrap();
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 #[test]
@@ -1241,20 +1152,6 @@ fn a_normal_run_replaces_the_output_and_an_old_part_file_does_not_block() {
     assert_eq!(std::fs::read(&leftover).unwrap(), b"left by a killed run\n", "the leftover is not touched");
     assert_eq!(t.names(), ["r.cdx.json", "r.cdx.json.0.part"], "no new .part file is left");
 }
-
-/// Runs the binary with a terminal-like environment (TERM set, NO_COLOR as given) while its
-/// output still goes into a pipe.
-fn run_env(args: &[&str], no_color: Option<&str>, term: &str) -> Output {
-    let mut cmd = bin(args);
-    cmd.env("TERM", term).env("COLORTERM", "truecolor");
-    match no_color {
-        Some(v) => cmd.env("NO_COLOR", v),
-        None => cmd.env_remove("NO_COLOR"),
-    };
-    cmd.output().expect("binary runs")
-}
-
-const ESC: u8 = 0x1b;
 
 #[test]
 fn piped_output_never_has_an_escape_byte() {

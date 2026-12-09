@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use pqchunter_cdx::write_cyclonedx_1_6;
-use pqchunter_core::walk::{self, Unread};
+use pqchunter_core::walk::{self, Head, Unread};
 use pqchunter_core::{Collector, CollectorOutput, ScanContext, Verdict};
 use std::env;
 use std::fmt;
@@ -27,6 +27,8 @@ fn say_args(a: fmt::Arguments) {
     let _ = err.write_fmt(a).and_then(|()| err.write_all(b"\n"));
 }
 
+#[cfg(all(feature = "configs", feature = "certs"))]
+mod import;
 mod programs;
 mod route;
 
@@ -313,7 +315,7 @@ const BANNER: &str = concat!(
 
 fn print_usage() {
     say!(
-        "{BANNER}\n\nUsage:\n  pqchunter-cli [-h|--help] [-V|--version] [--target <name>] [--relaxed-policy] [--brief] [--ca-path <file|dir>]... [--no-system-ca] [--no-live-openssl] [--root <folder>] [--jobs <n>] [--one-file-system] [--output <file.cdx.json>] <subcommand> [args...]\n\nSubcommands:\n  all [--rules-dir <dir>] [--path <path>]... [--max-depth <n>]   (without --rules-dir: the built-in rule packs)\n  openssl-live                                      (requires feature `live-openssl`)\n  rulepack [--rules-dir <dir>] [config-file]...    (requires feature `rulepack`)\n  binary <path-to-binary>...                        (requires feature `binaries`)\n  certs [--max-depth <n>] [cert-path]...            (requires feature `certs`)\n  docker [path]...                                  (requires feature `docker`)\n  k8s [path]...                                     (requires feature `k8s`)\n  nginx [path]...                                   (requires feature `nginx`)\n  postgres [path]...                                (requires feature `postgres`)\n  configs [path]...                                 (requires feature `configs`)"
+        "{BANNER}\n\nUsage:\n  pqchunter-cli [-h|--help] [-V|--version] [--target <name>] [--relaxed-policy] [--brief] [--ca-path <file|dir>]... [--no-system-ca] [--no-live-openssl] [--root <folder>] [--jobs <n>] [--one-file-system] [--output <file.cdx.json>] <subcommand> [args...]\n\nSubcommands:\n  all [--rules-dir <dir>] [--path <path>]... [--max-depth <n>]   (without --rules-dir: the built-in rule packs)\n  all --path <scan.cbom.json>   rates the SSH and TLS services in a CycloneDX file from a network scan\n  openssl-live                                      (requires feature `live-openssl`)\n  rulepack [--rules-dir <dir>] [config-file]...    (requires feature `rulepack`)\n  binary <path-to-binary>...                        (requires feature `binaries`)\n  certs [--max-depth <n>] [cert-path]...            (requires feature `certs`)\n  docker [path]...                                  (requires feature `docker`)\n  k8s [path]...                                     (requires feature `k8s`)\n  nginx [path]...                                   (requires feature `nginx`)\n  postgres [path]...                                (requires feature `postgres`)\n  configs [path]...                                 (requires feature `configs`)"
     );
 }
 
@@ -422,7 +424,13 @@ fn run_every_collector(ctx: &ScanContext, packs: Option<&RulePacks>, explicit: &
 
 /// A named file that no configuration reader accepts: a program file (binary scanner) or a file a
 /// rule pack reads; otherwise one clear "not scanned" line, with the reason from the head read.
-fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, unread: Option<&Unread>) -> Vec<CollectorOutput> {
+fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, head: &Result<Head, Unread>) -> Vec<CollectorOutput> {
+    // A CycloneDX file of network services (for example from the nmap-to-cbom converter) is rated
+    // as it is; any other file goes on to the readers below.
+    #[cfg(all(feature = "configs", feature = "certs"))]
+    if let Some(outs) = head.as_ref().ok().and_then(|h| import::read_named(ctx, path, h)) {
+        return outs;
+    }
     #[cfg_attr(not(any(feature = "rulepack", feature = "binaries")), allow(unused_mut))]
     let mut outs: Vec<CollectorOutput> = Vec::new();
     #[cfg(feature = "rulepack")]
@@ -439,7 +447,7 @@ fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, u
     if outs.iter().any(has_items) {
         return keep_relevant_errors(path, outs);
     }
-    vec![route::not_scanned(Path::new(path), unscanned_why(unread))]
+    vec![route::not_scanned(Path::new(path), unscanned_why(head.as_ref().err()))]
 }
 
 /// Why a named file that nothing reads was not scanned: why its first part could not be read,
@@ -449,7 +457,8 @@ fn unscanned_why(unread: Option<&Unread>) -> String {
         || {
             String::from(
                 "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
-                 MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned",
+                 MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate, a CycloneDX file of network services (not in \
+                 the micro build) or a program file, so nothing was scanned",
             )
         },
         Unread::to_string,
@@ -735,9 +744,10 @@ fn main() {
                         outputs.extend(route::walk_folder(&ctx, &readers, p));
                     } else {
                         // The head is read once: it tells what the file is, or why it was not read.
-                        match readers.file(p) {
-                            Ok(Some(ident)) => files.push((p.to_path_buf(), ident)),
-                            other => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, other.err().as_ref())),
+                        let head = walk::try_read_head(p);
+                        match head.as_ref().ok().and_then(|h| readers.identify(h)) {
+                            Some(ident) => files.push((p.to_path_buf(), ident)),
+                            None => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, &head)),
                         }
                     }
                 }

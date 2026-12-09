@@ -28,7 +28,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Done | 2026-12-09. `read.rs` with borrowed strings, the entry budget and the service cap; 90 tests; 100,000-service link test 0.19 s in debug. `validate-cbom.py` picks the schema by `specVersion` (cache folder per version, `PQCHUNTER_SCHEMA_DIR` is now the parent). Root `clippy.toml` (limit 5); a scratch function at 6 fails clippy. The `sshd` group in the same bench file panics in setup (old, not from this step), so the `cbom` numbers were taken with that group left out for one run. |
 | 15 | Converter skeleton: input limits, streaming writer, output file | Done | 2026-12-09. quick-xml `=0.42.0` (still the newest). 97 tests. musl size 479,960 bytes (budget 491,520; 11,560 left for step 16's mapping). The no-hosts output passes `validate-cbom.py` (1.7). One RED test fixed: its wrapper element itself had 3 attributes, so the lowered limit is 3, not 2. Unknown entities are refused in any attribute or text; only options must be UTF-8, paths are kept as given. |
 | 16 | nmap mapping, real samples, golden outputs, nmap on Windows | Done (Windows nmap check pending: needs a Windows machine) | 2026-12-09. Two new scans of a local Ubuntu 26.04 test container (removed with its keys): `nmap -sV -n --resolve-all --script "ssh2-enum-algos,ssl-enum-ciphers,ssl-cert"`, raw SHA-256 `70852f99…3284` (mixed) and `6e6cd07a…872b` (CNSA 1.0, `-p 8445`; nmap saw only `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384`, `secp384r1`, a P-384 certificate). Six samples scrubbed; golden outputs reviewed line by line and cross-checked; all pass `validate-cbom.py` 1.7. Size 512,728 bytes: budget raised to 512 KiB (see below). Memory: 50,000 services, 96 MB XML, 17 MB peak, 0.76 s; 304 bytes kept per service. |
-| 17 | Importer glue and the hook in `all` | Not started | |
+| 17 | Importer glue and the hook in `all` | Done | 2026-12-09. `import.rs`, the hook in `unidentified_file`, the shared `tests/common`; `cbom_import` (23) and `nmap_contract` (9) tests; the real 7.94 report equals LLD 7.2 line by line. LLD 6.1 BAD_FILE text and the 12.7 mldsa row corrected. Slim grew 138 KB (budget raised, see below); micro unchanged (806,744; the hook is not in micro). |
 | 18 | Fuzz targets, dictionaries, `corpus_rates_safely` | Not started | |
 | 19 | Converter release workflow and the shared signing action | Not started | |
 | 20 | Docs | Not started | |
@@ -89,6 +89,14 @@ A code-quality pass over steps 2 to 9. Behaviour is the same except for the firs
 - **`-sV` warning rule used:** warn when no open port was probed and some open port has neither a `<service>` element nor one of the SSH/TLS scripts. (The plain "every open port is table-only" rule fails the single-port certificate tests.)
 - **Names kept in Rust:** script ids, service names, the tunnel value, version keys and suite renames come from `nmap-facts.xml`; nmap's element and attribute names and the script table keys stay in the code.
 - Small choices: the first user host name per host is kept; one copied value is capped at 16 MiB; a repeated version table on one port is skipped so each bom-ref stays unique; a certificate item needs a subject, issuer or PEM; warnings name up to three examples.
+
+### Step 17: importer (2026-12-09)
+
+- **Slim size budget raised to 2,729,224 bytes** (the size after this step, 2,696,456, plus 32 KiB). The import adds about 138 KB to slim, against the design's 60 KiB: about 56 KB is serde_json's reader (new to slim), 29 KB the import code. A size pass first cut 26 KB: the reader no longer uses serde derives (one generic visitor; serde_json's typed-read error path pulled in a 17 KB float table). The only remaining cut would be a hand-written JSON parser for untrusted input, which was not done (risk and size of code to keep right).
+- Side effect of the size pass: a CycloneDX object written as a JSON array (fields in order) is now refused as "not valid CycloneDX JSON"; serde's derive used to accept it.
+- Four RED test lines fixed against the real files and texts (the reader's real BAD_FILE text; 7.993 groups are combined per port, so no port is decided by `X25519MLKEM768`; a "TLS 1.3" check that matched the standard fix lines; SSH PASS rows allowed in the TLS-never-PASS helper).
+- An SSH item with no algorithm lists gives only the "SSH algorithm lists" row, so a 1.99 banner on such an item is not shown (the service is NOT RATED anyway).
+- `import.rs` is about 440 lines plus tests (the design guessed 220); most of the extra is reason texts and comments.
 
 ### Step 1: Anneal check (2026-12-09)
 
@@ -162,7 +170,7 @@ Local builds on `x86_64-unknown-linux-gnu` (micro, slim, full) and `x86_64-unkno
 | Build | Before (step 1) | CI runner (step 8) | CI budget | After (step 21) |
 |---|---|---|---|---|
 | micro (`release-micro`) | 800,048 | pending (local step 8: 806,256) | 810,352 (local step 8 + 4,096) | |
-| slim | 2,549,560 | pending (local step 8: 2,566,712) | 2,669,112 (local step 8 + 102,400) | |
+| slim | 2,549,560 | pending (local step 8: 2,566,712) | 2,729,224 (was 2,669,112 = local step 8 + 102,400; raised in step 17) | |
 | full | 4,176,088 | (ci.yml release-build step summary only) | not gated | |
 | `nmap-to-cbom` (musl, size profile) | new (step 15: 479,960; step 16: 512,728) | | 524,288 (was 491,520) | |
 

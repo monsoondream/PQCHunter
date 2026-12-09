@@ -2,14 +2,13 @@
 //! checks the format, keeps memory inside fixed budgets, and links each service to the
 //! items only it lists. It rates nothing.
 //!
-//! Every text field is written as `Cow<'a, str>` with `#[serde(borrow)]`, never behind an
-//! alias: serde borrows from the input only for a field spelled `Cow` in the derive, so
-//! plain text is never copied. Text holding JSON escapes (a PEM, for one) is copied once.
+//! Every text field is a `Cow<'a, str>` borrowed from the input, so plain text is never
+//! copied. Text holding JSON escapes (a PEM, for one) is copied once.
 
 #![forbid(unsafe_code)]
 #![warn(clippy::cognitive_complexity)]
 
-use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -53,8 +52,8 @@ pub enum Kind {
     Other,
 }
 
-#[derive(serde::Deserialize)]
-struct Str<'a>(#[serde(borrow)] Cow<'a, str>);
+#[derive(Default)]
+struct Str<'a>(Cow<'a, str>);
 
 /// A list that counts its entries against the file's budget (`MAX_ENTRIES`).
 struct Capped<T>(Vec<T>);
@@ -65,89 +64,64 @@ impl<T> Default for Capped<T> {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 pub struct Bom<'a> {
-    #[serde(rename = "bomFormat", default, borrow)]
     bom_format: Cow<'a, str>,
-    #[serde(rename = "specVersion", default, borrow)]
     spec_version: Cow<'a, str>,
-    #[serde(default, borrow)]
     components: Capped<Component<'a>>,
-    #[serde(default, borrow)]
     services: Capped<Service<'a>>,
-    #[serde(default, borrow)]
     dependencies: Capped<Dependency<'a>>,
-    #[serde(default, borrow)]
     metadata: Option<Metadata<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 struct Metadata<'a> {
-    #[serde(default, borrow)]
     properties: Capped<Property<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 pub struct Component<'a> {
-    #[serde(rename = "bom-ref", default, borrow)]
     bom_ref: Cow<'a, str>,
-    #[serde(rename = "cryptoProperties", default, borrow)]
     crypto: Option<Crypto<'a>>,
-    #[serde(default, borrow)]
     properties: Capped<Property<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 struct Crypto<'a> {
-    #[serde(rename = "assetType", default, borrow)]
     asset_type: Cow<'a, str>,
-    #[serde(rename = "protocolProperties", default, borrow)]
     protocol: Option<Protocol<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 struct Protocol<'a> {
-    #[serde(rename = "type", default, borrow)]
     kind: Cow<'a, str>,
-    #[serde(default, borrow)]
     version: Cow<'a, str>,
-    #[serde(rename = "cipherSuites", default, borrow)]
     suites: Capped<Suite<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 pub struct Suite<'a> {
-    #[serde(default, borrow)]
     name: Cow<'a, str>,
-    #[serde(rename = "tlsGroups", default, borrow)]
     groups: Capped<Str<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 struct Property<'a> {
-    #[serde(default, borrow)]
     name: Cow<'a, str>,
-    #[serde(default, borrow)]
     value: Cow<'a, str>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 pub struct Service<'a> {
-    #[serde(rename = "bom-ref", default, borrow)]
     bom_ref: Cow<'a, str>,
-    #[serde(default, borrow)]
     name: Cow<'a, str>,
-    #[serde(default, borrow)]
     version: Cow<'a, str>,
-    #[serde(default, borrow)]
     endpoints: Capped<Str<'a>>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default)]
 struct Dependency<'a> {
-    #[serde(rename = "ref", default, borrow)]
     of: Cow<'a, str>,
-    #[serde(rename = "dependsOn", default, borrow)]
     depends_on: Capped<Str<'a>>,
 }
 
@@ -186,18 +160,123 @@ fn over_budget() -> bool {
     ENTRIES.with(Cell::get) > MAX_ENTRIES
 }
 
-struct CappedVisitor<T>(PhantomData<T>);
+// ---------- reading JSON values ----------
+//
+// Every value is read with `deserialize_any`, and every wrong JSON type is refused with one
+// fixed text. serde_json's own type-error text formats floating-point numbers, which would
+// link a large float-printing table into the binary just for a message that is never shown
+// (errors give only line and column).
 
-impl<'de, T: Deserialize<'de>> Visitor<'de> for CappedVisitor<T> {
-    type Value = Capped<T>;
+/// The text of every value of the wrong JSON type; never shown, see `json_error`.
+const WRONG_TYPE: &str = "wrong JSON type";
+/// The text of an object that names one field twice; never shown, see `json_error`.
+const TWICE: &str = "field given twice";
+
+fn wrong<T, E: de::Error>() -> Result<T, E> {
+    Err(E::custom(WRONG_TYPE))
+}
+
+/// The JSON shapes a reader type takes; every other shape is refused.
+trait Shape<'de>: Sized {
+    fn text<E: de::Error>(_text: Cow<'de, str>) -> Result<Self, E> {
+        wrong()
+    }
+    fn list<A: SeqAccess<'de>>(_seq: A) -> Result<Self, A::Error> {
+        wrong()
+    }
+    fn object<A: MapAccess<'de>>(_map: A) -> Result<Self, A::Error> {
+        wrong()
+    }
+    fn null<E: de::Error>() -> Result<Self, E> {
+        wrong()
+    }
+}
+
+/// An object that may also be given as `null`.
+impl<'de, T: Shape<'de>> Shape<'de> for Option<T> {
+    fn object<A: MapAccess<'de>>(map: A) -> Result<Self, A::Error> {
+        T::object(map).map(Some)
+    }
+    fn null<E: de::Error>() -> Result<Self, E> {
+        Ok(None)
+    }
+}
+
+/// Reads a `T` through `Any`, for types with no `Deserialize` of their own here (`Option`).
+struct Read<T>(PhantomData<T>);
+
+impl<'de, T: Shape<'de>> DeserializeSeed<'de> for Read<T> {
+    type Value = T;
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<T, D::Error> {
+        read_any(de)
+    }
+}
+
+/// An optional object field.
+fn maybe<'de, T: Shape<'de>, A: MapAccess<'de>>(map: &mut A) -> Result<Option<T>, A::Error> {
+    map.next_value_seed(Read(PhantomData))
+}
+
+/// The one visitor of the reader: hands each JSON shape to the type being read.
+struct Any<T>(PhantomData<T>);
+
+impl<'de, T: Shape<'de>> Visitor<'de> for Any<T> {
+    type Value = T;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a list")
+        f.write_str("a CycloneDX value")
     }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<T, E> {
+        wrong()
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<T, E> {
+        wrong()
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<T, E> {
+        wrong()
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<T, E> {
+        wrong()
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<T, E> {
+        T::null()
+    }
+    fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<T, E> {
+        T::text(Cow::Borrowed(v))
+    }
+    // Text holding JSON escapes, decoded into a scratch buffer: copied once.
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<T, E> {
+        T::text(Cow::Owned(v.to_owned()))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<T, A::Error> {
+        T::list(seq)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        T::object(map)
+    }
+}
 
+fn read_any<'de, T: Shape<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
+    de.deserialize_any(Any(PhantomData))
+}
+
+impl<'de> Shape<'de> for Str<'de> {
+    fn text<E: de::Error>(text: Cow<'de, str>) -> Result<Self, E> {
+        Ok(Str(text))
+    }
+}
+
+impl<'de> Deserialize<'de> for Str<'de> {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        read_any(de)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Shape<'de> for Capped<T> {
     // The size hint comes from the input, so nothing is reserved from it: the list grows
     // only with entries really read.
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Capped<T>, A::Error> {
+    fn list<A: SeqAccess<'de>>(mut seq: A) -> Result<Self, A::Error> {
         let mut list = Vec::new();
         while let Some(entry) = seq.next_element()? {
             take_entry::<A::Error>()?;
@@ -209,7 +288,181 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for CappedVisitor<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Capped<T> {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        de.deserialize_seq(CappedVisitor(PhantomData))
+        read_any(de)
+    }
+}
+
+/// A JSON object read field by field: `FIELDS` are the JSON names, `set` reads the value of
+/// the field at that index. Other fields are skipped; a field given twice is refused.
+trait Fields<'de>: Default {
+    const FIELDS: &'static [&'static str];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error>;
+}
+
+/// The index of an object key in a `FIELDS` list, None for a field not read.
+struct Key(&'static [&'static str]);
+
+impl<'de> DeserializeSeed<'de> for Key {
+    type Value = Option<usize>;
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Option<usize>, D::Error> {
+        de.deserialize_any(self)
+    }
+}
+
+impl Visitor<'_> for Key {
+    type Value = Option<usize>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a field name")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Option<usize>, E> {
+        Ok(self.0.iter().position(|name| *name == v))
+    }
+}
+
+fn read_object<'de, T: Fields<'de>, A: MapAccess<'de>>(mut map: A) -> Result<T, A::Error> {
+    let mut out = T::default();
+    let mut seen = 0u32;
+    while let Some(key) = map.next_key_seed(Key(T::FIELDS))? {
+        let Some(i) = key else {
+            map.next_value::<IgnoredAny>()?;
+            continue;
+        };
+        if seen & (1 << i) != 0 {
+            return Err(de::Error::custom(TWICE));
+        }
+        seen |= 1 << i;
+        out.set(i, &mut map)?;
+    }
+    Ok(out)
+}
+
+/// A reader type read from a JSON object through its `Fields`.
+macro_rules! object {
+    ($($t:ident),*) => {$(
+        impl<'de> Shape<'de> for $t<'de> {
+            fn object<A: MapAccess<'de>>(map: A) -> Result<Self, A::Error> {
+                read_object(map)
+            }
+        }
+        impl<'de> Deserialize<'de> for $t<'de> {
+            fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+                read_any(de)
+            }
+        }
+    )*};
+}
+
+object!(Bom, Metadata, Component, Crypto, Protocol, Suite, Property, Service, Dependency);
+
+/// Text of a field: a JSON string.
+fn text<'de, A: MapAccess<'de>>(map: &mut A) -> Result<Cow<'de, str>, A::Error> {
+    Ok(map.next_value::<Str<'de>>()?.0)
+}
+
+impl<'de> Fields<'de> for Bom<'de> {
+    const FIELDS: &'static [&'static str] =
+        &["bomFormat", "specVersion", "components", "services", "dependencies", "metadata"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.bom_format = text(map)?,
+            1 => self.spec_version = text(map)?,
+            2 => self.components = map.next_value()?,
+            3 => self.services = map.next_value()?,
+            4 => self.dependencies = map.next_value()?,
+            _ => self.metadata = maybe(map)?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Metadata<'de> {
+    const FIELDS: &'static [&'static str] = &["properties"];
+    fn set<A: MapAccess<'de>>(&mut self, _: usize, map: &mut A) -> Result<(), A::Error> {
+        self.properties = map.next_value()?;
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Component<'de> {
+    const FIELDS: &'static [&'static str] = &["bom-ref", "cryptoProperties", "properties"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.bom_ref = text(map)?,
+            1 => self.crypto = maybe(map)?,
+            _ => self.properties = map.next_value()?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Crypto<'de> {
+    const FIELDS: &'static [&'static str] = &["assetType", "protocolProperties"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.asset_type = text(map)?,
+            _ => self.protocol = maybe(map)?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Protocol<'de> {
+    const FIELDS: &'static [&'static str] = &["type", "version", "cipherSuites"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.kind = text(map)?,
+            1 => self.version = text(map)?,
+            _ => self.suites = map.next_value()?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Suite<'de> {
+    const FIELDS: &'static [&'static str] = &["name", "tlsGroups"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.name = text(map)?,
+            _ => self.groups = map.next_value()?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Property<'de> {
+    const FIELDS: &'static [&'static str] = &["name", "value"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.name = text(map)?,
+            _ => self.value = text(map)?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Service<'de> {
+    const FIELDS: &'static [&'static str] = &["bom-ref", "name", "version", "endpoints"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.bom_ref = text(map)?,
+            1 => self.name = text(map)?,
+            2 => self.version = text(map)?,
+            _ => self.endpoints = map.next_value()?,
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Fields<'de> for Dependency<'de> {
+    const FIELDS: &'static [&'static str] = &["ref", "dependsOn"];
+    fn set<A: MapAccess<'de>>(&mut self, field: usize, map: &mut A) -> Result<(), A::Error> {
+        match field {
+            0 => self.of = text(map)?,
+            _ => self.depends_on = map.next_value()?,
+        }
+        Ok(())
     }
 }
 
