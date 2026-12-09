@@ -10,36 +10,36 @@ Steps 2 to 6 fix bugs `pqchunter-cli` has today (LLD 8.5). Each is marked **exis
 
 | # | Step | LLD | Needs | Main files |
 |---|---|---|---|---|
-| 1 | Baseline: backup, saved scans, outputs, sizes, first commit, draft pull request | 10.4, 12.8 | | the four feature documents |
-| 2 | Existing bug B1: a failed stderr write never aborts | 8.5 | | `main.rs`, `e2e.rs` |
+| 1 | Baseline: backup, saved scans, outputs, sizes, Anneal check, first commit, draft pull request | 10.4, 12.8 | | the four feature documents |
+| 2 | Existing bug B1: a failed stderr or stdout write never aborts | 8.5 | | `main.rs`, `e2e.rs` |
 | 3 | Existing bug B2: a non-UTF-8 argument is refused | 8.5 | | `main.rs`, `e2e.rs` |
-| 4 | Existing bug B3: the right "not scanned" reason and count | 8.5, 8.3 | | `main.rs`, `route.rs`, `e2e.rs`, `usage.md` |
-| 5 | Existing bug B4: a failed `--output` write keeps the old report | 8.5, 9.8 | | `main.rs`, `e2e.rs` |
+| 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | 8.5, 8.3, 4.1 | | `main.rs`, `route.rs`, core `walk.rs`, `e2e.rs`, `usage.md` |
+| 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | 8.5, 9.8 | | `main.rs`, `e2e.rs` |
 | 6 | Existing bug B5: the merge never opens a network place as a path | 8.5, 9.4 | | `main.rs` |
 | 7 | Windows CI lints and unit-tests the CLI | 11.5, 12.11 | | `ci.yml`, `programs.rs` |
-| 8 | Size gates in CI | 10.4, 12.13 | 1 | `scripts/size-check.sh`, `ci.yml`, `release.yml` |
+| 8 | Size gates in CI | 10.4, 12.13 | 1 | `scripts/size-check.sh`, `ci.yml` |
 | 9 | Colour and bidi escapes in every report | 4.8, 7, 9.5 | | `report.rs`, `programs.rs`, `main.rs`, `usage.md` |
-| 10 | Seen rule in core | 4.3, 6.1, 6.2 | | `policy.rs`, `lib.rs`, `model.rs` |
+| 10 | Seen rule in core | 4.3, 4.12, 6.1, 6.2 | | `policy.rs`, `lib.rs`, `model.rs` |
 | 11 | IANA TLS 1.2 names in core | 4.4 | 10 | `policy.rs`, `classification_doc.rs`, classification guide |
 | 12 | SSH KEXINIT facts in configs | 4.5, 6.2 | | `ssh.rs` |
 | 13 | Certificates from bytes | 4.6, 9.6 | | certs `lib.rs` |
-| 14 | CBOM checker reads 1.7 and services | 4.10 | | `validate-cbom.py` |
-| 15 | CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | 4.2, 5, 10.3 | 14 | cdx `read.rs`, `tests/data/`, `clippy.toml`, bench |
-| 16 | Converter skeleton: input limits, streaming writer, output file | 4.9, 8.4, 9.7, 9.8 | 14 | `converters/nmap/`, `.gitignore` |
-| 17 | nmap mapping, real samples, golden outputs, nmap on Windows | 4.9, 12.7, 12.9 | 1, 16 | `converters/nmap/` |
-| 18 | Importer glue and the hook in `all` | 4.1, 4.7, 6, 7.2, 12.5, 12.7 | 4, 6, 9, 10, 11, 12, 13, 15, 17 | `import.rs`, `main.rs`, `tests/` |
-| 19 | Fuzz targets, dictionaries, replay tests | 4.11, 12.10 | 15, 17, 18 | `fuzz/`, `converters/nmap/fuzz/`, `fuzz.sh` |
-| 20 | Converter release workflow and the shared signing action | 13 | 8, 17 | `converters.yml`, `.github/actions/sign-release/`, `release.yml` |
-| 21 | Docs | 5.9, 11, 14 | 17, 18, 20 | `docs/`, `README.md`, `AGENTS.md`, converter README |
-| 22 | Final checks, long fuzz, sizes, performance, checks by hand | 10, 12 | all | status file only |
+| 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | 4.2, 4.10, 5, 10.3 | | `validate-cbom.py`, cdx `read.rs`, `tests/data/`, `clippy.toml`, bench |
+| 15 | Converter skeleton: input limits, streaming writer, output file | 4.9, 8.4, 9.7, 9.8 | 14 | `converters/nmap/`, `.gitignore` |
+| 16 | nmap mapping, real samples, golden outputs, nmap on Windows | 4.9, 12.7, 12.9 | 1, 15 | `converters/nmap/` |
+| 17 | Importer glue and the hook in `all` | 4.1, 4.7, 6, 7.2, 12.5, 12.7 | 4, 5, 6, 9, 10, 11, 12, 13, 14, 16 | `import.rs`, `main.rs`, `tests/` |
+| 18 | Fuzz targets, dictionaries, `corpus_rates_safely` | 4.11, 12.10 | 14, 16, 17 | `fuzz/`, `converters/nmap/fuzz/`, `fuzz.sh`, `import.rs` |
+| 19 | Converter release workflow and the shared signing action | 13 | 8, 16 | `converters.yml`, `.github/actions/sign-release/`, `release.yml` |
+| 20 | Docs | 5.9, 11, 14 | 16, 17, 19 | `docs/`, `README.md`, `AGENTS.md`, converter README |
+| 21 | Final checks, long fuzz, sizes, performance, checks by hand | 10, 12 | all before | status file only |
+| 22 | Formal proof of the seen rule with Anneal (optional; not a required check) | 4.12, 12.15 | 10 | `verify/`, `verify.yml`, `development.md` |
 
-Steps 2 to 17 depend on each other only where "Needs" says so. Step 18 joins them; it needs step 9 for safety (server-chosen certificate subjects need the bidi escapes), and steps 4 and 6 because it uses `route::not_scanned` and the place rule of the merge.
+Steps 2 to 16 depend on each other only where "Needs" says so. Step 17 joins them; it needs step 9 for safety (server-chosen certificate subjects need the bidi escapes), step 4 for the one head read and `route::not_scanned`, step 5 for the safe output file, and step 6 for the place rule of the merge. Step 22 is last so the proof can never hold up the feature.
 
 ## Rules for every step
 
 - **One commit per step**, plain message (for example `0004 step 10: seen rule in core`), no co-author or trailer lines. Step 1's commit holds only the four feature documents.
 - **Code comments** in plain words, never citing this plan, the LLD or decision numbers.
-- **Every new function** has a cyclomatic complexity of 5 or less (LLD N10); new modules carry `#![warn(clippy::cognitive_complexity)]` (from step 15).
+- **Every new function** has a cyclomatic complexity of 5 or less (LLD N10); new modules carry `#![warn(clippy::cognitive_complexity)]` (from step 14) and `#![forbid(unsafe_code)]`. The only `unsafe` in the change is the Windows console block of step 9, with its `SAFETY` comment.
 - **No secrets or private keys** in fixtures, tests or commits. A "key" block in a test is made-up text that is not a key.
 - **Status file** updated at the end of every step: status, notes, and anything that differs from the plan under "Changes from the plan". A result known only after a push is written with the next step's commit.
 - **CI** runs only on pull requests and pushes to `main` (ci.yml:5-8). Step 1 opens a draft pull request into `develop` (with the user's OK); a step is done only when CI is green on its push.
@@ -57,29 +57,23 @@ cargo check --manifest-path fuzz/Cargo.toml --bins --locked
 cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
 ```
 
-**X: Windows and macOS targets** (from Linux, after `rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin`):
+**X: Windows target** (from Linux, after `rustup target add x86_64-pc-windows-msvc`):
 
 ```sh
 cargo check --locked -p pqchunter-core -p pqchunter-cdx -p pqchunter-configs --target x86_64-pc-windows-msvc
-cargo check --locked -p pqchunter-core -p pqchunter-cdx -p pqchunter-configs --target aarch64-apple-darwin
 cargo clippy --locked -p pqchunter-cli --no-default-features --features micro --target x86_64-pc-windows-msvc -- -D warnings
-cargo clippy --locked -p pqchunter-cli --no-default-features --features micro --target aarch64-apple-darwin -- -D warnings
 ```
 
-pqchunter-certs and the slim and full CLI need a C compiler for the target (`ring`), so CI builds and tests them on Windows and macOS.
+macOS, pqchunter-certs and the slim and full CLI (which need a C compiler for the target, for `ring`) are built and tested by CI.
 
 **S: shell scripts:** `shellcheck scripts/*.sh`
 
-**C: converter checks** (from step 16; its own workspace, so A does not see it):
+**C: converter checks** (from step 15; its own workspace, so A does not see it; CI runs its tests on Windows and macOS too):
 
 ```sh
 cargo test --locked --manifest-path converters/nmap/Cargo.toml
 cargo clippy --locked --manifest-path converters/nmap/Cargo.toml --all-targets -- -D warnings
-cargo check --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-pc-windows-msvc
-cargo check --locked --manifest-path converters/nmap/Cargo.toml --target aarch64-apple-darwin
 ```
-
-**F: fuzz replay** (from step 19): `cargo test --locked --manifest-path fuzz/Cargo.toml --lib` and `cargo test --locked --manifest-path converters/nmap/fuzz/Cargo.toml --lib`.
 
 **U: file scans unchanged** (LLD 12.8). Compare the release smoke scan with the step 1 baseline, without the serial number and time:
 
@@ -99,12 +93,12 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 
 ## Step 1: baseline
 
-- **Goal:** record the starting point (outputs, sizes, the real nmap scans), commit the documents, get CI running.
+- **Goal:** record the starting point (outputs, sizes, the real nmap scans), check that Anneal can be used, commit the documents, get CI running.
 - **LLD:** 10.4, 12.8, 16.
 - **Files:** the four feature documents (status file gets the numbers).
 - **Commands:**
   1. `git branch backup/0004-before-cbom-import e0643f3` (stays local).
-  2. Check the four design scans in `$HOME/pqchunter-0004/nmap-raw/` against their SHA-256 in the status file (`sha256sum`). Not committed here (not scrubbed); step 17 scrubs and commits them. If lost, step 17 scans again and LLD 7.2 is updated.
+  2. Check the four design scans in `$HOME/pqchunter-0004/nmap-raw/` against their SHA-256 in the status file (`sha256sum`). Not committed here (not scrubbed); step 16 scrubs and commits them. If lost, step 16 scans again and LLD 7.2 is updated.
   3. Build the three tiers for `x86_64-unknown-linux-gnu` and note each size with `wc -c` (copy each binary aside first; they share one path):
      ```sh
      cargo build --locked --release -p pqchunter-cli
@@ -112,18 +106,19 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
      cargo build --locked --profile release-micro -p pqchunter-cli --no-default-features --features micro
      ```
   4. Fill `$BASE` (check U). Run A and X.
+  4a. Anneal check (LLD 4.12, about 30 minutes, Linux x86_64 only, on a scratch copy outside the repo): `cargo install --locked cargo-anneal@=0.2.0-alpha.16` and `cargo anneal setup` (it downloads about 883 MB and checks a pinned SHA-256). Add a scratch copy of `seen` (LLD 4.12) to a scratch copy of `pqchunter-core` and run `cargo anneal verify --manifest-path <copy>/Cargo.toml --proof-dir <dir> --select <path to seen> --batch`. Record in the status file the exact `--select` form, whether capture works for a crate with dependencies, and the exit code. With the user's OK, run the same once on a GitHub `ubuntu-24.04` runner (`workflow_dispatch` on a scratch branch) and record which sandbox tier works there, without ever turning the sandbox off. If it does not work, step 22 is skipped (decision 57); `seen` is still made in step 10.
   5. Commit: `0004 step 1: feature plan, design and baseline`. With the user's OK, push and open a draft pull request into `develop`.
-- **Done when:** the backup branch exists; hashes match; sizes and `$BASE` are in the committed status file; A and X pass; CI ran on the draft pull request (recorded with step 2).
+- **Done when:** the backup branch exists; hashes match; sizes, `$BASE` and the Anneal check are in the committed status file; A and X pass; CI ran on the draft pull request (recorded with step 2).
 
-## Step 2: existing bug B1, a failed stderr write never aborts
+## Step 2: existing bug B1, a failed stderr or stdout write never aborts
 
 **Existing bug: can ship on its own branch first.**
 
-- **Goal:** `pqchunter-cli` ends with the verdict's exit code even when stderr cannot be written (today: SIGABRT, exit 134).
+- **Goal:** `pqchunter-cli` ends with the verdict's exit code even when stderr cannot be written (today: SIGABRT, exit 134); `--version` does not abort when stdout fails.
 - **LLD:** 8.5 (B1), 12.14 (F1).
-- **Files:** `crates/pqchunter-cli/src/main.rs` (a `say!` macro; the 26 `eprintln!` become `say!`), `crates/pqchunter-cli/tests/e2e.rs`.
+- **Files:** `crates/pqchunter-cli/src/main.rs` (a `say!` macro; the 26 `eprintln!` become `say!`; the `println!` at :422 becomes a `writeln!` to stdout whose error is dropped), `crates/pqchunter-cli/tests/e2e.rs`.
 - **Commands:** A, X, U.
-- **Done when:** the new e2e test (Unix: stderr on `/dev/full`, with and without `--output`) passes; `grep -c 'eprintln!' crates/pqchunter-cli/src/*.rs` gives 0 for every file; U shows no change.
+- **Done when:** the new e2e tests (Unix: stderr on `/dev/full`, with and without `--output`; `--version` with stdout on `/dev/full`) pass; `grep -c 'eprintln!\|println!' crates/pqchunter-cli/src/*.rs` gives 0 for every file; U shows no change.
 
 ## Step 3: existing bug B2, a non-UTF-8 argument is refused
 
@@ -135,25 +130,25 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 - **Commands:** A, X, U.
 - **Done when:** the e2e test (Unix, `OsStr::from_bytes(b"\xff")`) gives exit 2 and the message; U shows no change.
 
-## Step 4: existing bug B3, the right "not scanned" reason and count
+## Step 4: existing bug B3, the right "not scanned" reason and count, from one head read
 
 **Existing bug: can ship on its own branch first.**
 
-- **Goal:** a named file that no reader takes says why: missing, not a regular file, empty, unreadable, larger than 16 MiB, or not a supported content; the summary counts NOT SCANNED notes, not paths.
-- **LLD:** 8.5 (B3), 8.3, 12.14 (F3).
-- **Files:** `main.rs` (:143, :299-309, a pure `unscanned_why`), `route.rs` (`not_scanned` :99 becomes `pub(crate)`), `e2e.rs` (:300 and one test per reason), `docs/guides/usage.md` (:156).
+- **Goal:** a named file that no reader takes says why: missing, not a regular file, empty, unreadable, larger than 16 MiB, or not a supported content; the summary counts NOT SCANNED notes, not paths. A named file's head is read once, and the reason comes from that read's error.
+- **LLD:** 8.5 (B3), 8.3, 4.1 ("The head is read once"), 12.14 (F3).
+- **Files:** `crates/pqchunter-core/src/walk.rs` (`try_read_head` and `Unread`; `read_head` becomes `try_read_head(path).ok()`), `main.rs` (:143, :299-309, :556: one `try_read_head`, then `readers.identify`; `unidentified_file` takes the head result; a pure `unscanned_why`), `route.rs` (`not_scanned` :99 becomes `pub(crate)`), `e2e.rs` (:300 and one test per reason), `docs/guides/usage.md` (:156).
 - **Commands:** A, X, U (only the summary wording may differ).
-- **Done when:** each reason has an e2e test (a sparse 17 MiB file via `File::set_len`; an empty file; on Unix a `mkfifo` pipe that must not block, and a `chmod 000` file when not run as root); usage.md matches.
+- **Done when:** each reason has an e2e test (a sparse 17 MiB file via `File::set_len`; an empty file; on Unix a `mkfifo` pipe that must not block, and a `chmod 000` file when not run as root); a `walk.rs` unit test gives each `Unread` value; usage.md matches.
 
-## Step 5: existing bug B4, a failed `--output` write keeps the old report
+## Step 5: existing bug B4, a failed `--output` write keeps the old report and never replaces an input
 
 **Existing bug: can ship on its own branch first.**
 
-- **Goal:** `--output` is written through `OUT.part` (opened with `create_new`, synced) and renamed; on any error the `.part` is removed and the old file kept; a read-only `OUT` is refused on every system; the wrong comment at main.rs:100 is corrected.
+- **Goal:** `--output` is written through `OUT.<pid>.part` (opened with `create_new`, synced) and renamed; on any error the `.part` is removed and the old file kept; a read-only `OUT` is refused on every system; an `--output` that names a `--path` file is refused before the scan; the wrong comment at main.rs:100 is corrected.
 - **LLD:** 8.5 (B4), 9.8, 12.14 (F4 to F6).
 - **Files:** `main.rs` (`write_report` :101-116, a new `write_atomic`), `e2e.rs`.
 - **Commands:** A, X, U.
-- **Done when:** e2e tests pass for: output in a missing folder, a read-only `OUT`, an existing `OUT.part`, and (Unix) a link planted at `OUT.part` whose target stays unchanged; the old `OUT` is byte-identical after each; no `.part` is left; a normal run replaces `OUT`; the Windows job runs them (from step 7).
+- **Done when:** e2e tests pass for: output in a missing folder, a read-only `OUT`, `--output` equal to a `--path` file (exit 2, the file unchanged), and a leftover `.part` of another process id (does not block); `write_atomic` unit tests pass for `OUT.<pid>.part` planted with the test's own process id and (Unix) a link planted there whose target stays unchanged; the old `OUT` is byte-identical after each; no `.part` is left; a normal run replaces `OUT`; the Windows job runs them (from step 7).
 
 ## Step 6: existing bug B5, the merge never opens a network place as a path
 
@@ -175,9 +170,9 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 
 ## Step 8: size gates in CI
 
-- **Goal:** CI fails a pull request that grows micro, slim or (later) the converter past its budget; the release build shows the full sizes.
+- **Goal:** CI fails a pull request that grows micro, slim or (later) the converter past its budget; ci.yml's release-build job shows the full sizes.
 - **LLD:** 10.4, 12.13, decision 54.
-- **Files:** `scripts/size-check.sh` (new, about 10 lines, `wc -c`); `ci.yml` Linux job: build micro (`--profile release-micro`) and slim (`--release`), then `scripts/size-check.sh <binary> <budget>` for each; `release.yml` release-build job: one line appending each target's full size to `$GITHUB_STEP_SUMMARY`.
+- **Files:** `scripts/size-check.sh` (new, about 10 lines, `wc -c`); `ci.yml` Linux job: build micro (`--profile release-micro`) and slim (`--release`), then `scripts/size-check.sh <binary> <budget>` for each; `ci.yml` release-build job (:76): one line appending each target's full size to `$GITHUB_STEP_SUMMARY`. release.yml does not change here.
 - **Commands:** A, S. First push with the budgets set very high, read the runner's sizes from the job log, then set each budget to that size plus the growth of LLD 10.4 (micro +4 KiB, slim +100 KiB) and push again.
 - **Done when:** the size checks are green with the real budgets; the runner sizes and budgets are in the status file.
 
@@ -193,9 +188,9 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 ## Step 10: seen rule in core
 
 - **Goal:** `classify_seen` and `seen_only`, so facts seen on a network give only FAIL or NOT RATED; a seen INTERIM keeps its CNSA 2.0 fix target; file scans unchanged.
-- **LLD:** 4.3, 6.1 (SEEN), 6.2, decisions 9, 10, 38.
-- **Files:** `crates/pqchunter-core/src/policy.rs` (`token` out of `tokens` :272-281; `classify_list` :382 split into `rate_list` + `describe` + `unrated`; `SEEN_ONLY`, `seen_only`, `classify_seen`, `is_plain_name`), `lib.rs` (:22 re-exports), `model.rs` (:89 doc comment), `fuzz/src/bin/policy.rs`.
-- **Tests:** LLD 12.1, the seen-rule part.
+- **LLD:** 4.3, 4.12 (`seen`), 6.1 (SEEN), 6.2, decisions 9, 10, 38, 56.
+- **Files:** `crates/pqchunter-core/src/policy.rs` (`token` out of `tokens` :272-281; `classify_list` :382 split into `rate_list` + `describe` + `unrated`; `SEEN_ONLY`, `seen` (a plain `const fn`, LLD 4.12), `seen_only` (calls `seen`), `classify_seen`, `is_plain_name`), `lib.rs` (:22 re-exports), `model.rs` (:89 doc comment), `fuzz/src/bin/policy.rs`.
+- **Tests:** LLD 12.1, the seen-rule part; `seen` on all five verdicts (LLD 12.15).
 - **Commands:** A, X, U.
 - **Done when:** every existing core test passes unchanged and the new tests pass.
 
@@ -241,47 +236,46 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 - **Commands:** A, X, U.
 - **Done when:** all pass and every existing certificate test is unchanged.
 
-## Step 14: CBOM checker reads 1.7 and services
+## Step 14: CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench
 
-- **Goal:** one `scripts/validate-cbom.py` checks PQCHunter's 1.6 reports and the 1.7 contract files.
-- **LLD:** 4.10.
-- **Files:** `scripts/validate-cbom.py` (schema by `specVersion`, :18-19; service `bom-ref`s added to `known` at :54).
-- **Commands:** A, X; by hand (needs `jsonschema`; run without `-I`, as usage.md:209, because the files checked are the project's own):
+- **Goal:** one `scripts/validate-cbom.py` checks PQCHunter's 1.6 reports and the 1.7 contract files; read the contract from bytes inside fixed memory budgets and link services to their items; keep the three examples once, as files; measure speed and memory.
+- **LLD:** 4.2, 4.10, 5, 9.2 to 9.4, 10.1 to 10.3, decisions 2 to 4, 12, 18, 31, 32, 47.
+- **Files:**
+  - `scripts/validate-cbom.py` (schema by `specVersion`, :18-19; service `bom-ref`s added to `known` at :54).
+  - `crates/pqchunter-cdx/src/read.rs` (new, with `#![forbid(unsafe_code)]` and `#![warn(clippy::cognitive_complexity)]`), `src/lib.rs` (`pub mod read;`), `Cargo.toml` (description), `README.md`.
+  - `crates/pqchunter-cdx/tests/data/{ssh,tls,cert}.cbom.json` (LLD 5.5 to 5.7; the certificate example holds the public `tests/fixtures/certs/p384_sha384_root.pem`); LLD 5.5 to 5.7 link to the files.
+  - `clippy.toml` (new, root: `cognitive-complexity-threshold = 5`).
+  - `crates/pqchunter-bench/benches/scan.rs` (a `cbom` group; the generated 16 MiB CBOM is built in the bench, not committed).
+  - `ci.yml` Windows job: `cargo test -p pqchunter-cdx --locked`.
+- **Tests:** LLD 12.4, all items (borrowing, budget, service cap, coverage, label characters included); F9.
+- **Commands:** A, X, U. By hand (needs `jsonschema`; run without `-I`, as usage.md:209, because the files checked are the project's own):
   ```sh
   out="$(mktemp -d)"
   cargo run -q --locked -p pqchunter-cli -- --output "$out/r.cdx.json" all tests/fixtures --rules-dir crates/pqchunter-rulepack/rules/vendors 2>/dev/null
   python3 scripts/validate-cbom.py "$out/r.cdx.json"
+  python3 scripts/validate-cbom.py crates/pqchunter-cdx/tests/data/*.cbom.json
   ```
-  and a small 1.7 file with one service and one `dependsOn`.
-- **Done when:** both pass, recorded in the status file.
+  `cargo bench -p pqchunter-bench -- cbom`; peak memory of the 16 MiB case, reader alone (LLD 10.3 "How to measure").
+- **Done when:** all pass; the 100,000-service `link` test runs well under a second in a debug build; a scratch function over the complexity limit makes clippy fail (not committed); time and peak memory are recorded and within twice the LLD 10.3 numbers.
 
-## Step 15: CBOM reader in pqchunter-cdx, contract examples, `cbom` bench
+## Step 15: converter skeleton: input limits, streaming writer, output file
 
-- **Goal:** read the contract from bytes inside fixed memory budgets and link services to their items; keep the three examples once, as files; measure speed and memory.
-- **LLD:** 4.2, 5, 9.2 to 9.4, 10.1 to 10.3, decisions 2 to 4, 12, 18, 31, 32, 47.
-- **Files:** `crates/pqchunter-cdx/src/read.rs` (new, with `#![warn(clippy::cognitive_complexity)]`), `src/lib.rs` (`pub mod read;`), `Cargo.toml` (description), `README.md`; `crates/pqchunter-cdx/tests/data/{ssh,tls,cert}.cbom.json` (LLD 5.5 to 5.7; the certificate example holds the public `tests/fixtures/certs/p384_sha384_root.pem`); `clippy.toml` (new, root: `cognitive-complexity-threshold = 5`); `crates/pqchunter-bench/benches/scan.rs` (a `cbom` group; the generated 16 MiB CBOM is built in the bench, not committed); LLD 5.5 to 5.7 link to the files; `ci.yml` Windows job: `cargo test -p pqchunter-cdx --locked`.
-- **Tests:** LLD 12.4, all items (borrowing, budget, service cap, coverage included); F9.
-- **Commands:** A, X, U; the three examples pass `python3 scripts/validate-cbom.py` (1.7); `cargo bench -p pqchunter-bench -- cbom`; peak memory of the 16 MiB case (LLD 10.3 "How to measure").
-- **Done when:** all pass; the 100,000-service `link` test runs well under a second in a debug build; time and peak memory are recorded and within twice the LLD 10.3 numbers.
-
-## Step 16: converter skeleton: input limits, streaming writer, output file
-
-- **Goal:** an ultra-small `nmap-to-cbom` that refuses bad input inside its limits, streams a valid CBOM with no services, and writes its file safely; within its size budget. The host mapping comes in step 17.
+- **Goal:** an ultra-small `nmap-to-cbom` that refuses bad input inside its limits, streams a valid CBOM with no services, and writes its file safely; within its size budget. The host mapping comes in step 16.
 - **LLD:** 4.9 (folder, Cargo.toml, command line, library, how it reads, facts, output), 8.4, 9.7, 9.8, 10.4, decisions 5, 8, 24, 39, 42 to 44, 48 to 51.
-- **Files:** `converters/nmap/Cargo.toml` (quick-xml `=0.42.0`; check with `cargo search quick-xml --limit 1` that it is still the newest, else pin the newest and note it), `Cargo.lock` (`cargo generate-lockfile --manifest-path converters/nmap/Cargo.toml`, then always `--locked`), `clippy.toml`, `src/{main,lib,limit,facts,json,out}.rs`, `nmap-facts.xml`, `README.md` (short; finished in step 21), `tests/faults.rs`, `tests/data/{entity,doctype-subset,utf16,truncated,no-hosts}.xml` (hand-made); `.gitignore` (`/converters/*/target/`, `/converters/*/fuzz/target/`, `*.cbom.json` with its two exceptions); `ci.yml` (converter `cargo test` in the Linux, macOS and Windows jobs, clippy and `scripts/size-check.sh <musl binary> 491520` in the Linux job; that job first runs `rustup target add x86_64-unknown-linux-musl` and `sudo apt-get install -y musl-tools`, so the musl build never depends on what the runner image happens to hold).
-- **Tests:** LLD 12.9: facts, `json.rs`, refused, usage, output file, and the no-open-port warning (`no-hosts.xml`); faults F2, F4 to F7, F11, F12.
-- **Commands:** C; A (unchanged); the `no-hosts.xml` output passes `python3 scripts/validate-cbom.py` (1.7); size:
+- **Files:** `converters/nmap/Cargo.toml` (quick-xml `=0.42.0`; check with `cargo search quick-xml --limit 1` that it is still the newest, else pin the newest and note it), `Cargo.lock` (`cargo generate-lockfile --manifest-path converters/nmap/Cargo.toml`, then always `--locked`), `src/{main,lib,limit,facts,json,out}.rs` (`limit::EventLimit`; `#![forbid(unsafe_code)]` in `lib.rs` and `main.rs`), `nmap-facts.xml`, `README.md` (short; finished in step 20), `tests/faults.rs`, `tests/data/{entity,doctype-subset,utf16,truncated,no-hosts}.xml` (hand-made) and `no-hosts.cbom.json`; `.gitignore` (`/converters/*/target/`, `/converters/*/fuzz/target/`, `*.cbom.json` with its two exceptions); `ci.yml` (converter `cargo test` in the Linux, macOS and Windows jobs; clippy, `rustup target add x86_64-unknown-linux-musl` and `scripts/size-check.sh <musl binary> 491520` in the Linux job). No converter `clippy.toml`: the root one applies.
+- **Tests:** LLD 12.9: facts, `json.rs`, refused, usage, output file (`OUT.<pid>.part`), and the no-open-port warning (`no-hosts.xml`); faults F2, F4 to F7, F11, F12.
+- **Commands:** C; A (unchanged); the `no-hosts` output passes `python3 scripts/validate-cbom.py` (1.7); size:
   ```sh
   cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-unknown-linux-musl
   scripts/size-check.sh converters/nmap/target/x86_64-unknown-linux-musl/release/nmap-to-cbom 491520
   ```
 - **Done when:** C and A pass; CI runs the converter tests on all three systems; size and quick-xml version are in the status file.
 
-## Step 17: nmap mapping, real samples, golden outputs, nmap on Windows
+## Step 16: nmap mapping, real samples, golden outputs, nmap on Windows
 
 - **Goal:** turn real nmap XML into the contract; pin the output with real, scrubbed scans; learn what nmap on Windows needs before any Windows advice is written.
 - **LLD:** 4.9 (mapping, quirks), 8.4 (warnings), 9.6 (scrubbing), 10.3, 12.7, 12.9, 16; decisions 14, 25, 26, 36, 37, 52.
-- **Files:** `converters/nmap/src/host.rs` (new), `src/lib.rs` (host loop, warnings, coverage counts), `tests/golden.rs` (with the ignored `write_golden`), `tests/scrub.rs`, `tests/data/` (the six samples below with their `.cbom.json`, and `edge-cases.xml`).
+- **Files:** `converters/nmap/src/host.rs` (new), `src/lib.rs` (host loop, warnings, coverage counts), `tests/golden.rs` (with the ignored `write_golden`), `tests/scrub.rs`, `tests/data/` (the six samples below with their `.cbom.json`, and `edge-cases.xml` with `edge-cases.cbom.json`).
 
   | Saved scan (step 1) | Becomes |
   |---|---|
@@ -294,64 +288,78 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 
 - **Change:** check the saved scans' hashes; make the two new ones only on a local test container started for this and removed afterwards (Ubuntu 26.04); check nmap saw only `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` and `secp384r1` on the CNSA 1.0 port, and the `--resolve-all` output shape; scrub all six by LLD 9.6; delete the containers and their keys; write each golden file with `write_golden` and review it line by line. **nmap on Windows** (by hand, Windows 10 or 11, against a local test container): nmap.org install (Npcap) and winget install (no Npcap), each as a normal user and as Administrator; whether discovery and `-sV` work and whether `-sT -Pn` is needed; convert each with the Windows `nmap-to-cbom`.
 - **Tests:** LLD 12.9 golden, mapping, the other warnings, streaming, size warning and scrub; F10 (200 cut points), F13.
-- **Commands:** C; A (unchanged); the six golden CBOMs pass `validate-cbom.py` (1.7); converter peak memory on a large generated XML (LLD 10.3); musl size again.
+- **Commands:** C; A (unchanged); the golden CBOMs pass `validate-cbom.py` (1.7); converter peak memory on a large generated XML, and the kept bytes per service (LLD 10.3); musl size again.
 - **Done when:** C passes; `scrub.rs` passes; size inside budget; peak memory within twice LLD 10.3; the hand checks, the Windows nmap record included, are in the status file.
 
-## Step 18: importer glue and the hook in `all`
+## Step 17: importer glue and the hook in `all`
 
-- **Goal:** rate a CycloneDX file named in `all --path`, one Programs line per service, plus a `scan coverage` line when the scan did not finish everywhere.
-- **LLD:** 3.2, 4.1, 4.7, 6, 7.2, 8.1, 12.5, 12.7, decisions 1, 17, 19, 20, 34, 35, 42, 52.
+- **Goal:** rate a CycloneDX file named in `all --path`, one Programs line per service, plus a `scan coverage` line when the scan did not finish everywhere, even when no service was rated.
+- **LLD:** 3.2, 4.1, 4.7, 6, 7.2, 8.1, 12.5, 12.7, decisions 1, 17, 19, 20, 34, 35, 42, 47, 52.
 - **Files:**
-  - `crates/pqchunter-cli/src/import.rs` (new, with `#![warn(clippy::cognitive_complexity)]`; `TLS_VERSIONS` table; about 220 lines plus 150 lines of unit tests).
+  - `crates/pqchunter-cli/src/import.rs` (new, with `#![forbid(unsafe_code)]` and `#![warn(clippy::cognitive_complexity)]`; `read_named` takes the head main.rs read in step 4; `TLS_VERSIONS` table; coverage in all three `rate_bom` cases; SCAN_UNKNOWN; about 220 lines plus 150 lines of unit tests).
   - `main.rs`: `#[cfg(all(feature = "configs", feature = "certs"))] mod import;`, the hook at the top of `unidentified_file` (:282), the CycloneDX words in the content reason, the usage line (:173).
   - `tests/common/mod.rs` (new: `root`, `fixture`, `run`, `stderr`, `report`, `props`, `code` (e2e.rs:43) and `Temp` (e2e.rs:263-283) moved from e2e.rs, `#![allow(dead_code)]`); `tests/e2e.rs` (`mod common;`).
   - `tests/cbom_import.rs` (new): contract examples and self-written files only.
-  - `tests/nmap_contract.rs` (new): the only file outside `converters/nmap/` that names the converter's golden outputs.
+  - `tests/nmap_contract.rs` (new): the only file outside `converters/nmap/` that names the converter's golden outputs; it rates six and parses every `*.cbom.json` there.
   - `ci.yml` Windows job: `cargo test -p pqchunter-cli --locked --test cbom_import --test nmap_contract`.
-- **Tests:** LLD 12.5 all; LLD 12.7 all (the 7.94 report of LLD 7.2 line by line, `Result: FAIL (exit code 1)`; `cnsa1-scan-nmap7.94` exit 4); F8, F13, F14.
+- **Tests:** LLD 12.5 all (`corpus_rates_safely` comes with the seeds in step 18); LLD 12.7 all (the 7.94 report of LLD 7.2 line by line, `Result: FAIL (exit code 1)`; `cnsa1-scan-nmap7.94` exit 4); F8, F13, F14.
 - **Commands:** A (micro and slim clippy: the hook is not compiled in micro), X, U (folder walks import nothing).
 - **Done when:** all pass; the report for `ubuntu-nmap7.94.cbom.json` equals LLD 7.2 (a line that differs is fixed in the code, or the LLD corrected with the reason in "Changes from the plan"); `all --path crates/pqchunter-cdx/tests/data` imports nothing; `grep -l 'converters/nmap' crates/pqchunter-cli/tests/*.rs` lists only `nmap_contract.rs`.
 
-## Step 19: fuzz targets, dictionaries, replay tests
+## Step 18: fuzz targets, dictionaries, `corpus_rates_safely`
 
-- **Goal:** fuzz every function that reads CBOM or nmap input; keep every corpus as a test that runs in CI; reach `import.rs` through the binary.
+- **Goal:** fuzz every function that reads CBOM or nmap input; keep what fuzzing finds fixed by tests that already run; reach `import.rs` in every CI run.
 - **LLD:** 4.11, 12.10, decision 27.
-- **Files:** `fuzz/src/bin/cbom.rs` (new), `fuzz/src/lib.rs` (`cbom` and `corpus_replays`), `fuzz/corpus/cbom/` (new seeds), `fuzz/dict/cbom.dict` (new); `converters/nmap/fuzz/` (new crate: `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/bin/nmap.rs`, `corpus/nmap/`, `dict/nmap.dict`); `scripts/fuzz.sh` (`cbom` in the default list at :10, `-x dict/<t>.dict`, `FUZZ_DIR`); `ci.yml` Linux job: checks F and the converter fuzz crate's `cargo check --bins` and clippy.
-- **Commands:** A, X, S, C, F; then
+- **Files:** `fuzz/src/bin/cbom.rs` (new), `fuzz/src/lib.rs` (`cbom`), `fuzz/corpus/cbom/` (new seeds), `fuzz/dict/cbom.dict` (new); `crates/pqchunter-cli/src/import.rs` (the `corpus_rates_safely` test); `converters/nmap/fuzz/` (new crate: `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/bin/nmap.rs`, `corpus/nmap/`, `dict/nmap.dict`); `scripts/fuzz.sh` (`cbom` in the default list at :10, `-x dict/<t>.dict`, `FUZZ_DIR`); `ci.yml` Linux job: the converter fuzz crate's `cargo check --bins` and clippy.
+- **Commands:** A, X, S, C; then
   ```sh
   scripts/fuzz.sh 60 cbom policy configs certs
   FUZZ_DIR=converters/nmap/fuzz scripts/fuzz.sh 60 nmap
   ```
-  and the `cbom` queue replay through `pqchunter-cli` (LLD 4.11).
-- **Done when:** 0 crashes and 0 hangs, the replay finds no exit above 4; results in the status file's Fuzzing table.
+  and the `cbom` queue replay through `pqchunter-cli` with `timeout 10` (LLD 4.11).
+- **Done when:** 0 crashes and 0 hangs; the replay finds no exit above 4; any crash found is kept as a seed or a `faults.rs` case; results in the status file's Fuzzing table.
 
-## Step 20: converter release workflow and the shared signing action
+## Step 19: converter release workflow and the shared signing action
 
 - **Goal:** the converter is built, size-checked and signed on its own tag, with the same signing steps as `pqchunter-cli`, in a hardened workflow.
 - **LLD:** 13, decisions 7, 41, 46, 55.
 - **Files:** `.github/actions/sign-release/action.yml` (new composite action: the steps of release.yml:79-120 with inputs pattern, title and `publish`; `verify-blob` against `https://github.com/${GITHUB_WORKFLOW_REF}`); `release.yml` (`publish` job: `actions/checkout` then `uses: ./.github/actions/sign-release`; the file name and trigger do not change); `.github/workflows/converters.yml` (new: `workflow_dispatch` and tags `nmap-to-cbom-v*`; tag check; six-target build; size check; smoke conversion; archive; publish through the action; hardening of LLD 13.2); `.github/dependabot.yml` (two cargo directories).
-- **Commands:** C; `actionlint` on the three files if installed. With the user's OK, a `workflow_dispatch` dry run on the branch: six archives built, size check and smoke conversion pass, and the action signs and verifies with `publish: false`. The release builds install `musl-tools` the same way as the step 16 CI job.
+- **Commands:** C; `actionlint` on the three files if installed. With the user's OK, a `workflow_dispatch` dry run on the branch: six archives built, size check and smoke conversion pass, and the action signs and verifies with `publish: false`.
 - **Done when:** the dry run is green and recorded. The first real tag, `nmap-to-cbom-v1.0.0`, comes only after the feature is merged into `main` and a `pqchunter-cli` release with this feature is out, with the user's OK. The first `pqchunter-cli` release after this step is checked with `cosign verify-blob` against the release.yml identity before it is published.
 
-## Step 21: docs
+## Step 20: docs
 
 - **Goal:** users can follow the network scan from install to report on each system; the contract text lives in one place.
 - **LLD:** 5.9, 11, 13.2, 14, 16.
 - **Files:** `docs/guides/network-scan.md` (new), `docs/guides/usage.md`, `development.md`, `install.md`, `PQC-classification-method.md`, `README.md`, `AGENTS.md`, `docs/CONTRIBUTING.md`, `docs/SECURITY.md`, `crates/pqchunter-cdx/README.md`, `converters/nmap/README.md` (finished), and LLD 5.1 to 5.4 and 6.3 replaced by links.
-- **Change:** as LLD 14, except `.gitignore` (owned by step 16) and `.github/dependabot.yml` (owned by step 20). Windows advice from the step 17 record. Check and write down the Alpine package names and the winget ID before using them. The guide shows the one nmap command of LLD 3.1, the sizing rule (one /22 per run), dual-stack as two runs, quoting of extra options, and the `cosign verify-blob` line with the converters.yml identity.
+- **Change:** as LLD 14, except `.gitignore` (owned by step 15) and `.github/dependabot.yml` (owned by step 19). Windows advice from the step 16 record. Check and write down the Alpine package names and the winget ID before using them. The guide shows the one nmap command of LLD 3.1, the sizing rule (one /22 per run), `--host-timeout 30m` for slow hosts, dual-stack as two runs, quoting of extra options, that a leftover `*.part` file can be deleted, and the `cosign verify-blob` line with the converters.yml identity.
 - **Commands:** A, X. By hand: every command in `network-scan.md` run once on Linux as written; every relative link opens. `readme_links_the_guide` (classification_doc.rs) still passes.
 - **Done when:** the contract and exactness table exist only in `network-scan.md`; the hand checks and the checked package names are in the status file.
 
-## Step 22: final checks, long fuzz, sizes, performance, checks by hand
+## Step 21: final checks, long fuzz, sizes, performance, checks by hand
 
 - **Goal:** prove the whole feature before merge, and record it.
 - **LLD:** 10, 12.10 to 12.14, 16.
 - **Files:** `0004_implementation_status.md` only.
 - **Commands:**
-  1. A, X, S, C, F, U.
+  1. A, X, S, C, U.
   2. `scripts/fuzz.sh 600 cbom policy configs certs`, `FUZZ_DIR=converters/nmap/fuzz scripts/fuzz.sh 600 nmap`, and the `cbom` queue replay.
   3. Sizes of micro, slim, full and the converter against step 1 and the budgets.
   4. Performance: `cargo bench -p pqchunter-bench -- cbom`; peak memory of a 16 MiB CBOM through `pqchunter-cli` and of a large XML through the converter, on Linux (and on macOS and Windows where a machine is at hand), by LLD 10.3.
   5. By hand on Windows: colour in Windows Terminal, conhost (Windows 10), PowerShell 5.1 and 7, Git Bash; the three documented commands in PowerShell 5.1, PowerShell 7 and cmd.
-  6. CI green on the pull request, the release-build job on all six targets included.
+  6. CI green on the pull request, ci.yml's release-build job on all six targets included.
 - **Done when:** every item is in the status file; sizes inside budgets; performance within twice LLD 10.3; fuzzing found 0 crashes; "Open questions" says "None."
+
+## Step 22: formal proof of the seen rule with Anneal (optional; not a required check)
+
+- **Goal:** prove T1 (LLD 4.12) for `policy::seen`, the code that runs, in a setup the core file-scan proofs can join later.
+- **LLD:** 4.12, 12.15, 16, decisions 56 to 58.
+- **Needs:** step 10 (`seen`), and step 1's Anneal check passed. If that check failed, this step is skipped and the status file says why.
+- **Files:** `verify/Spec.lean`, `verify/Proof.lean`, `.github/workflows/verify.yml` (`ANNEAL_VERSION: "0.2.0-alpha.16"` in `env`; the one command; LLD 4.12 "CI"), three lines in `docs/guides/development.md`.
+- **Commands:** on Linux x86_64:
+  ```sh
+  cargo install --locked cargo-anneal@=0.2.0-alpha.16 && cargo anneal setup
+  cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --proof-dir verify --select pqchunter_core::policy::seen --batch
+  ```
+  (the `--select` form as step 1 recorded); A (nothing else changes). Then check that a wrong rule is caught: change `seen` to return `Interim` for `Interim` on a scratch copy and see T1 fail (not committed).
+- **Done when:** T1 passes locally and in `verify.yml` on the pull request; the workflow has no `continue-on-error`, is path-filtered, sandboxed and read-only, and is not a required check; the Anneal version and run time are in the status file.
