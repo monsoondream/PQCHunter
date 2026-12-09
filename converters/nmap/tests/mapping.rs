@@ -568,6 +568,27 @@ fn unknown_elements_and_attributes_are_skipped() {
     assert_eq!(a, b);
 }
 
+#[test]
+fn elements_in_odd_places_inside_the_scripts_are_skipped() {
+    let algos = ssh_algos(&[("kex_algorithms", &["mlkem768x25519-sha256"])]);
+    // An element straight in the SSH script, one in a table that is not an elem, and one
+    // inside an elem before its text.
+    let odd_algos = algos
+        .replace("<table key=\"kex_algorithms\">", "<elem key=\"loose\">x</elem>\n<table key=\"kex_algorithms\"><table key=\"inner\"/>")
+        .replace("<elem>mlkem", "<elem><b/>mlkem");
+    // An elem in the ciphers table beside the suites, and a table in the subject.
+    let suites = tls_enum(&[("TLSv1.3", suite("TLS_AES_256_GCM_SHA384", Some("secp384r1")))]);
+    let odd_suites = suites.replace("<table key=\"ciphers\">\n", "<table key=\"ciphers\">\n<elem key=\"loose\">x</elem>\n");
+    let cert = tls_cert(&[("commonName", "a.example.test")], &[], Some(&xml_pem(CERT)));
+    let odd_cert = cert.replace("<table key=\"subject\">\n", "<table key=\"subject\">\n<table key=\"inner\"/>\n");
+    assert_ne!((&odd_algos, &odd_suites, &odd_cert), (&algos, &suites, &cert));
+    let ports = |a: &str, s: &str, c: &str| [port("22", Some(PROBED_SSH), a), port("443", Some("name=\"https\" method=\"probed\" conf=\"10\""), &format!("{s}{c}"))];
+    let (_, odd) = run_ports(&ports(&odd_algos, &odd_suites, &odd_cert));
+    let (_, plain) = run_ports(&ports(&algos, &suites, &cert));
+    assert_eq!(odd, plain);
+    assert!(plain.contains("mlkem768x25519-sha256") && plain.contains("TLS_AES_256_GCM_SHA384") && plain.contains("a.example.test"), "{plain}");
+}
+
 // Hosts, addresses and names.
 
 #[test]

@@ -275,6 +275,39 @@ fn a_type_error_does_not_quote_the_input() {
 }
 
 #[test]
+fn true_and_whole_numbers_where_text_is_wanted_are_refused() {
+    // A JSON true, a positive and a negative whole number each take their own path in the
+    // reader; all three are the wrong type for a name.
+    for value in ["true", "7", "-7"] {
+        let e = refused(&doc(&format!(r#""services":[{{"bom-ref":"s","name":{value}}}]"#)));
+        assert!(e.starts_with("not valid CycloneDX JSON at line 1, column "), "{value}: {e}");
+    }
+}
+
+#[test]
+fn null_for_an_optional_object_reads_as_absent() {
+    let text = doc(
+        r#""metadata":null,"services":[{"bom-ref":"s","name":"x"}],
+           "components":[{"bom-ref":"c","cryptoProperties":null},
+                         {"bom-ref":"d","cryptoProperties":{"assetType":"protocol","protocolProperties":null}}],
+           "dependencies":[{"ref":"s","dependsOn":["c","d"]}]"#,
+    );
+    let bom = parse(&text);
+    assert_eq!(bom.coverage().count(), 0);
+    let linked = read::link(&bom);
+    assert!(linked.services.is_empty());
+    assert_eq!((linked.unread, linked.bare), (1, 1));
+    // null is still refused where text is wanted.
+    assert!(read::parse(doc(r#""services":[{"bom-ref":null}]"#).as_bytes()).is_err());
+}
+
+#[test]
+fn control_characters_in_the_spec_version_are_not_echoed() {
+    let e = refused(r#"{"bomFormat":"CycloneDX","specVersion":"1.\u001b[31m9"}"#);
+    assert_eq!(e, "CycloneDX 1.?[31m9 is not read; PQCHunter reads CycloneDX 1.6 and 1.7");
+}
+
+#[test]
 fn a_cut_file_names_line_and_column() {
     let cut = &SSH.as_bytes()[..SSH.len() / 2];
     assert_eq!(refused(std::str::from_utf8(cut).unwrap()), position_text(cut));

@@ -245,6 +245,16 @@ mod tests {
         assert_eq!(properties(&seen, &found).len(), 3);
     }
 
+    #[test]
+    fn with_no_program_seen_only_the_unchecked_ones_are_listed() {
+        assert_eq!(render(&[], &[], false), "");
+        let unchecked = [("Dovecot", String::from("/etc/dovecot/dovecot.conf"))];
+        assert_eq!(
+            render(&[], &unchecked, false),
+            "Found, not checked (no reader or rule pack for them ran in this scan):\n  Dovecot: /etc/dovecot/dovecot.conf\n"
+        );
+    }
+
     // ---- Colour ----
 
     use crate::report::{sgr, RESET};

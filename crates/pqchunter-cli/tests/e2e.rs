@@ -708,6 +708,29 @@ fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
     }
 }
 
+#[test]
+fn a_setting_the_rules_folder_marks_not_rated_is_shown_with_its_reason() {
+    let scan = Temp::new("ssh-facts-unrated-scan");
+    let config = scan.file("sshd_config", "Banner /etc/issue.net\nCiphers aes256-ctr\n");
+    // A copy of the shipped OpenSSH pack that adds one keyword: recorded, never rated.
+    let packs = concat!(env!("CARGO_MANIFEST_DIR"), "/../pqchunter-rulepack/rules/vendors");
+    let shipped = std::fs::read_to_string(format!("{packs}/openssh.toml")).unwrap();
+    let first = "[[settings]]\nnames = [\"KexAlgorithms\"]";
+    let added = format!("[[settings]]\nnames = [\"Banner\"]\nvalue = \"not-rated\"\nwhy = \"a greeting text, not cryptography\"\n\n{first}");
+    let changed = shipped.replacen(first, &added, 1);
+    assert_ne!(changed, shipped);
+    let own = Temp::new("ssh-facts-unrated-own");
+    own.file("openssh.toml", &changed);
+    let dir = own.0.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &scan.file("own.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
+    let report = std::fs::read_to_string(scan.path("own.json")).unwrap();
+    assert_eq!(code(&o), 4, "{}", stderr(&o));
+    assert!(report.contains("a greeting text, not cryptography"), "{report}");
+    for t in [scan, own] {
+        std::fs::remove_dir_all(&t.0).ok();
+    }
+}
+
 /// Runs the binary with its stderr (or, with `on_stdout`, its stdout) sent to `sink`; the other
 /// stream is captured as usual.
 #[cfg(unix)]

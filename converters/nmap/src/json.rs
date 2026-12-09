@@ -370,4 +370,15 @@ mod tests {
         assert_eq!(j.finish().err().map(|e| e.to_string()).as_deref(), Some("disk full"), "the first error is kept");
         assert!(write_string(&mut Full, "x").is_err());
     }
+
+    #[test]
+    fn a_write_error_inside_a_string_is_returned() {
+        // A one-byte buffer takes the opening quote, then is full. The write fails on the plain
+        // text before an escaped character, on the escape itself, and on the plain text at the end.
+        for s in ["a\"", "\"", "plain"] {
+            let mut room = [0u8; 1];
+            let mut w: &mut [u8] = &mut room;
+            assert!(write_string(&mut w, s).is_err(), "{s:?}");
+        }
+    }
 }

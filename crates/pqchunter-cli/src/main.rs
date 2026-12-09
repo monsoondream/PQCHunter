@@ -1021,6 +1021,36 @@ mod tests {
     }
 
     #[test]
+    fn errors_about_the_real_path_are_dropped_and_other_paths_kept() {
+        let dir = env::temp_dir().join(format!("pqchunter-real-path-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("f.conf"), b"x").unwrap();
+        // The same file named through ".": a scanner may report it under its real path.
+        let named = dir.join(".").join("f.conf").to_string_lossy().into_owned();
+        let real = real_path(Path::new(&named)).unwrap().to_string_lossy().into_owned();
+        assert_ne!(named, real);
+        let err = |id: &str, path: &str| CollectorOutput {
+            collector_id: id.into(),
+            errors: vec![pqchunter_core::ScanError { path: path.into(), message: "bad".into() }],
+            ..Default::default()
+        };
+        let kept = keep_relevant_errors(&named, vec![err("a", &real), err("b", "other.conf"), output_with(&[Verdict::Pass])]);
+        let left: Vec<&str> = kept.iter().flat_map(|o| &o.errors).map(|e| e.path.as_str()).collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(left, ["other.conf"]);
+    }
+
+    /// A report larger than the 64 KiB buffer fails while it is being written, not only at the
+    /// end, and the error names the output.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_large_report_to_a_full_device_is_an_error() {
+        let big = output_with(&[Verdict::Pass; 2000]);
+        let err = write_report(Some(Path::new("/dev/full")), "t", &[big], &[]).expect_err("/dev/full takes no bytes");
+        assert!(err.starts_with("cannot write /dev/full: "), "{err}");
+    }
+
+    #[test]
     fn empty_or_unreadable_scan_is_an_error() {
         assert!(nothing_scanned(&[]));
         let mut unreadable = CollectorOutput::default();
@@ -1329,6 +1359,20 @@ mod write_atomic_tests {
         write_atomic(out, |w| w.write_all(b"new\n")).expect("a device is written straight");
         assert!(fs::symlink_metadata(part(out)).is_err(), "no side file is made next to a device");
         assert!(!fs::metadata(out).unwrap().is_file(), "the device is still a device");
+    }
+
+    /// A folder at the report's name is not a plain file, so it is opened straight; the
+    /// open fails and nothing is written inside the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_at_the_reports_name_is_refused() {
+        let d = Dir::new("folder");
+        let out = d.0.join("r.cdx.json");
+        fs::create_dir(&out).unwrap();
+        let err = write_atomic(&out, |w| w.write_all(b"new\n")).expect_err("a folder cannot be written");
+        assert!(err.starts_with(&format!("cannot write {}: ", out.display())), "{err}");
+        assert!(fs::metadata(&out).unwrap().is_dir(), "the folder is left as it was");
+        assert_eq!(d.names(), ["r.cdx.json"], "no side file is made");
     }
 
     #[test]

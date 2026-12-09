@@ -358,5 +358,21 @@ mod tests {
         refused(&SMALL.replace("</nmap-facts>\n", ""));
         refused(&format!("{SMALL}<more/>"));
         refused("");
+        refused("<nmap-facts>\0</nmap-facts>");
+    }
+
+    #[test]
+    fn misplaced_or_missing_facts_are_refused() {
+        assert_eq!(refused(&SMALL.replace("<ssh ", "some text <ssh ")), "facts: text is not allowed");
+        // A TLS fact outside <tls>, and one nested a level too deep.
+        let outside = SMALL.replace("<tls ", "<suite from=\"X\" to=\"Y\"/><tls ");
+        assert_eq!(refused(&outside), "facts: <suite> is in the wrong place");
+        let deep = SMALL.replace("<service name=\"tls-a\"/>", "<service name=\"tls-a\"><service name=\"tls-b\"/></service>");
+        assert_eq!(refused(&deep), "facts: <service> is in the wrong place");
+        let no_ssh = SMALL.replace("<ssh script=\"s-algos\" service=\"s\"/>", "");
+        assert_eq!(refused(&no_ssh), "facts: <ssh> and <tls> are both needed");
+        assert_eq!(refused(&SMALL.replace(" service=\"s\"", "")), "facts: an attribute is missing");
+        let twice = SMALL.replace("<ssh script=\"s-algos\" service=\"s\"/>", "<ssh script=\"a\" service=\"s\"/><ssh script=\"b\" service=\"s\"/>");
+        assert_eq!(refused(&twice), "facts: <ssh> is given twice");
     }
 }

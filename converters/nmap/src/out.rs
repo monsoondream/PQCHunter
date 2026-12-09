@@ -359,6 +359,36 @@ mod tests {
         assert!(fs::symlink_metadata(part(&out)).is_err(), "this run's side file is gone");
     }
 
+    /// A folder at the output's name is not a plain file, so it is opened straight; the open
+    /// fails and nothing is made inside the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_at_the_outputs_name_is_refused() {
+        let d = Dir::new("folder");
+        let out = d.0.join("r.cbom.json");
+        fs::create_dir(&out).unwrap();
+        let err = write_atomic(&out, put(b"new\n")).expect_err("a folder cannot be written");
+        assert!(err.starts_with(&format!("cannot write {}: ", out.display())), "{err}");
+        assert_eq!(d.names(), ["r.cbom.json"], "no side file is made");
+    }
+
+    /// The body's own error comes back as it is when a device is written straight.
+    #[cfg(unix)]
+    #[test]
+    fn a_body_error_on_a_device_comes_back_as_it_is() {
+        let err = write_atomic::<()>(Path::new("/dev/null"), |_| Err(String::from("not nmap XML")));
+        assert_eq!(err, Err(String::from("not nmap XML")));
+    }
+
+    /// A device that takes no bytes fails when the buffer is written out at the end.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_device_fails_when_the_buffer_is_written_out() {
+        let out = Path::new("/dev/full");
+        let err = write_atomic(out, put(b"small\n")).expect_err("/dev/full takes no bytes");
+        assert!(err.starts_with("cannot write /dev/full: "), "{err}");
+    }
+
     #[test]
     fn large_output_is_written_whole() {
         let d = Dir::new("large");

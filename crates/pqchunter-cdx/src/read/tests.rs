@@ -205,3 +205,12 @@ fn f9_over_100000_services_gives_the_service_text() {
     let err = parse(text.as_bytes()).err().expect("over the cap");
     assert_eq!(err, "more than 100,000 services; split the scan");
 }
+
+#[test]
+fn an_item_without_crypto_properties_has_no_version_or_suites() {
+    let bom = parsed(r#"{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"bom-ref":"lib"}]}"#);
+    let item = &bom.components.0[0];
+    assert!(item.crypto.is_none());
+    assert_eq!(item.version(), "");
+    assert!(item.suites().is_empty());
+}

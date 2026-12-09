@@ -842,6 +842,98 @@ mod tests {
         assert!(run(wrap("<x a=\"1\" a=\"2\"/>").as_bytes()).0.is_ok(), "the duplicate check is off");
     }
 
+    /// Gives these bytes, then fails with an error that is not about the data.
+    struct Broken(&'static [u8]);
+
+    impl std::io::Read for Broken {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(io::Error::other("the disk went away"));
+            }
+            let n = self.0.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn an_input_that_cannot_be_read_is_an_error_with_its_reason() {
+        // At the very start, and in the middle of the file.
+        for good in [&b""[..], b"<nmaprun version=\"7.94\">\n<host>"] {
+            let mut out = Vec::new();
+            let input = std::io::BufReader::with_capacity(8, Broken(good));
+            let err = convert(input, &mut out, &shipped_facts(), "test", &LIMITS).expect_err("the read fails");
+            assert_eq!(err, "cannot read the input: the disk went away", "after {} bytes", good.len());
+        }
+    }
+
+    #[test]
+    fn text_before_the_first_element_is_refused() {
+        assert_eq!(refused(b"hello <nmaprun/>"), NOT_NMAP);
+    }
+
+    #[test]
+    fn an_attribute_without_a_value_gives_only_the_byte_position() {
+        let err = refused(wrap("<x secret/>").as_bytes());
+        assert!(err.starts_with("not valid nmap XML at byte "), "{err}");
+        assert!(!err.contains("secret"), "{err}");
+    }
+
+    #[test]
+    fn a_broken_character_reference_gives_only_the_byte_position() {
+        for r in ["&#xZZ;", "&#0;"] {
+            let err = refused(wrap(&format!("<x>{r}</x>")).as_bytes());
+            assert!(err.starts_with("not valid nmap XML at byte "), "{r}: {err}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_entity_in_text_is_refused() {
+        assert_eq!(refused(wrap("<x>&secret;</x>").as_bytes()), ENTITIES);
+    }
+
+    /// One open TLS port whose certificate script holds this PEM text.
+    fn tls_port_with_pem(pem: &str) -> String {
+        wrap(&format!(
+            "<host><status state=\"up\"/><address addr=\"192.0.2.10\" addrtype=\"ipv4\"/><ports><port protocol=\"tcp\" portid=\"443\"><state state=\"open\"/><script id=\"ssl-cert\"><elem key=\"pem\">{pem}</elem></script></port></ports></host>"
+        ))
+    }
+
+    #[test]
+    fn copied_text_over_the_limit_is_refused_even_in_small_pieces() {
+        // Each piece is its own event under the limit; together they are over it.
+        let pem = format!("{}&#xa;", "A".repeat(200)).repeat(3);
+        assert_eq!(refused_with(tls_port_with_pem(&pem).as_bytes(), &small(256, 64, 32)), limit::TOO_LARGE);
+        assert!(run_with(tls_port_with_pem("AAAA").as_bytes(), &small(256, 64, 32)).0.is_ok());
+    }
+
+    #[test]
+    fn a_failed_write_ends_the_run_at_the_first_service() {
+        // The input then breaks: the run stops at the port, before it reads that far. An empty
+        // buffer takes no byte.
+        let xml = tls_port_with_pem("AAAA").replace("</nmaprun>", "<broken");
+        let r = convert(xml.as_bytes(), &mut [0u8; 0][..], &shipped_facts(), "test", &LIMITS);
+        assert_eq!(r.err().as_deref(), Some("cannot write the CBOM: failed to write whole buffer"));
+    }
+
+    #[test]
+    fn other_elements_in_runstats_are_skipped() {
+        let xml = wrap("");
+        let (a, out_a) = run(xml.replace("<runstats>", "<runstats><future a=\"1\"/>").as_bytes());
+        let (b, out_b) = run(xml.as_bytes());
+        assert_eq!((a.is_ok(), out_a), (b.is_ok(), out_b));
+    }
+
+    #[test]
+    fn a_long_skipped_target_is_cut_in_the_warning() {
+        let spec = "1".repeat(400);
+        let xml = wrap(&format!("<target specification=\"{spec}\" status=\"skipped\" reason=\"invalid\"/>"));
+        let s = run(xml.as_bytes()).0.expect("the scan converts");
+        let all = s.warnings.concat();
+        assert!(all.contains(&"1".repeat(300)) && !all.contains(&"1".repeat(301)), "{all}");
+    }
+
     #[test]
     fn nothing_is_written_before_the_head_is_checked() {
         let (r, out) = run(UTF16);
