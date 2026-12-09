@@ -58,10 +58,15 @@ impl Program {
 
     /// One plain line, e.g. `nginx: FAIL (1 FAIL, 2 INFO); /etc/nginx/nginx.conf and 3 more file(s)`.
     pub fn line(&self) -> String {
+        format!("{}: {}{}", self.name, self.status().1, self.rest())
+    }
+
+    /// The part of `line()` after the status: the counts and the files, e.g. ` (1 FAIL); /a.conf`.
+    fn rest(&self) -> String {
         let counts: Vec<String> =
             ORDER.iter().zip(self.counts).filter(|(_, n)| *n > 0).map(|(v, n)| format!("{n} {}", v.label())).collect();
         let detail = if counts.is_empty() { String::from("no cryptography setting found") } else { counts.join(", ") };
-        let mut text = format!("{}: {} ({detail})", self.name, self.status().1);
+        let mut text = format!(" ({detail})");
         if let Some(first) = self.files.iter().next() {
             let _ = write!(text, "; {first}");
             if self.files.len() > 1 {
@@ -128,13 +133,16 @@ fn present(root: Option<&Path>, pattern: &str) -> Option<String> {
     candidates.into_iter().find(|c| walk::in_root(root, Path::new(c)).symlink_metadata().is_ok())
 }
 
-/// The text block shown after the findings.
-pub fn render(programs: &[Program], unchecked: &[(&str, String)]) -> String {
+/// The text block shown after the findings, with each program's status in colour when `colour` is on.
+pub fn render(programs: &[Program], unchecked: &[(&str, String)], colour: bool) -> String {
+    use crate::report::{clean, Paint};
     let mut out = String::new();
     if !programs.is_empty() {
         out.push_str("Programs:\n");
         for p in programs {
-            let _ = writeln!(out, "  {}", crate::report::clean(&p.line()));
+            let (i, status) = p.status();
+            let status = Paint(status, ORDER[i], colour);
+            let _ = writeln!(out, "  {}: {status}{}", clean(&p.name), clean(&p.rest()));
         }
     }
     if !unchecked.is_empty() {
@@ -222,8 +230,97 @@ mod tests {
             found,
             [("Dovecot", String::from("/etc/dovecot/dovecot.conf")), ("Java", String::from("/usr/lib/jvm/java-21/conf/security/java.security"))]
         );
-        let text = render(&seen, &found);
+        let text = render(&seen, &found, false);
         assert!(text.contains("Programs:\n  Postfix: NOTHING RATED") && text.contains("Found, not checked"), "{text}");
         assert_eq!(properties(&seen, &found).len(), 3);
+    }
+
+    // ---- Colour ----
+
+    const RED: &str = "\x1b[1;31m";
+    const MAGENTA: &str = "\x1b[1;35m";
+    const YELLOW: &str = "\x1b[1;33m";
+    const GREEN: &str = "\x1b[1;32m";
+    const RESET: &str = "\x1b[0m";
+
+    fn program(name: &str, files: &[&str], counts: [usize; 5]) -> Program {
+        Program { name: name.into(), files: files.iter().map(|f| f.to_string()).collect(), counts }
+    }
+
+    /// One program of each status, in the order `summarize` gives them.
+    fn every_status() -> Vec<Program> {
+        vec![
+            program("nginx", &["/etc/nginx/nginx.conf", "/etc/nginx/sites/a.conf"], [1, 0, 0, 1, 0]),
+            program("OpenSSH server", &["/etc/ssh/sshd_config"], [0, 1, 1, 0, 0]),
+            program("Postfix", &["/etc/postfix/main.cf"], [0, 0, 2, 0, 1]),
+            program("PostgreSQL", &["/var/lib/pgsql/data/postgresql.conf"], [0, 0, 0, 3, 0]),
+            program("Dovecot", &["/etc/dovecot/dovecot.conf"], [0, 0, 0, 0, 1]),
+            program("nginx-without-tls", &[], [0, 0, 0, 0, 0]),
+        ]
+    }
+
+    /// The block as it was written before colour existed.
+    const EVERY_STATUS_PLAIN: &str = "Programs:\n  nginx: FAIL (1 FAIL, 1 PASS); /etc/nginx/nginx.conf and 1 more file(s)\n  OpenSSH server: NOT RATED (1 NOT RATED, 1 INTERIM); /etc/ssh/sshd_config\n  Postfix: INTERIM (2 INTERIM, 1 INFO); /etc/postfix/main.cf\n  PostgreSQL: PASS (3 PASS); /var/lib/pgsql/data/postgresql.conf\n  Dovecot: NOTHING RATED (1 INFO); /etc/dovecot/dovecot.conf\n  nginx-without-tls: NOTHING RATED (no cryptography setting found)\nFound, not checked (no reader or rule pack for them ran in this scan):\n  Exim: /etc/exim4/exim4.conf.template\n";
+
+    #[test]
+    fn a_line_is_its_name_status_and_rest() {
+        for p in every_status() {
+            let line = p.line();
+            let rest = p.rest();
+            let status = p.status().1;
+            // The rest is everything after the status, so the line (and the CycloneDX property) is unchanged.
+            assert_eq!(line, format!("{}: {status}{}", p.name, &*rest), "{line}");
+        }
+        assert_eq!(&*every_status()[0].rest(), " (1 FAIL, 1 PASS); /etc/nginx/nginx.conf and 1 more file(s)");
+        assert_eq!(&*every_status()[5].rest(), " (no cryptography setting found)");
+    }
+
+    #[test]
+    fn plain_programs_block_is_byte_identical_to_before_colour() {
+        let unchecked = [("Exim", String::from("/etc/exim4/exim4.conf.template"))];
+        let programs = every_status();
+        assert_eq!(render(&programs, &unchecked, false), EVERY_STATUS_PLAIN);
+        // Each program line is still exactly `line()`, cleaned.
+        for p in &programs {
+            assert!(EVERY_STATUS_PLAIN.contains(&format!("  {}\n", crate::report::clean(&p.line()))));
+        }
+    }
+
+    #[test]
+    fn coloured_programs_block_paints_only_the_status() {
+        let unchecked = [("Exim", String::from("/etc/exim4/exim4.conf.template"))];
+        let text = render(&every_status(), &unchecked, true);
+        let want = EVERY_STATUS_PLAIN
+            .replace("nginx: FAIL (", &format!("nginx: {RED}FAIL{RESET} ("))
+            .replace("OpenSSH server: NOT RATED (", &format!("OpenSSH server: {MAGENTA}NOT RATED{RESET} ("))
+            .replace("Postfix: INTERIM (", &format!("Postfix: {YELLOW}INTERIM{RESET} ("))
+            .replace("PostgreSQL: PASS (", &format!("PostgreSQL: {GREEN}PASS{RESET} ("));
+        assert_eq!(text, want);
+        // NOTHING RATED, the counts in brackets and the not-checked list stay plain.
+        assert_eq!(text.matches('\u{1b}').count(), 8, "{text:?}");
+        assert!(text.contains("  Dovecot: NOTHING RATED (1 INFO)"));
+        assert!(text.contains("(1 NOT RATED, 1 INTERIM)"));
+    }
+
+    #[test]
+    fn names_and_files_are_cleaned_and_never_painted() {
+        let p = program("evil\u{1b}[1;32m PASS\u{202e}", &["/x\u{2066}/[OK] PASS\n.conf"], [1, 0, 0, 0, 0]);
+        let unchecked = [("Exim", String::from("/e\u{202e}\u{1b}"))];
+        let text = render(&[p], &unchecked, true);
+        assert_eq!(
+            text,
+            format!(
+                "Programs:\n  evil\\u{{1b}}[1;32m PASS\\u{{202e}}: {RED}FAIL{RESET} (1 FAIL); /x\\u{{2066}}/[OK] PASS\\n.conf\n\
+                 Found, not checked (no reader or rule pack for them ran in this scan):\n  Exim: /e\\u{{202e}}\\u{{1b}}\n"
+            )
+        );
+        assert_eq!(text.matches('\u{1b}').count(), 2, "{text:?}");
+    }
+
+    #[test]
+    fn the_cyclonedx_program_property_has_no_colour_and_does_not_change() {
+        let props = properties(&every_status(), &[]);
+        assert_eq!(props[0], (String::from("pqchunter:program_0"), String::from("nginx: FAIL (1 FAIL, 1 PASS); /etc/nginx/nginx.conf and 1 more file(s)")));
+        assert!(props.iter().all(|(_, v)| !v.contains('\u{1b}')));
     }
 }

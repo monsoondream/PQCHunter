@@ -1230,3 +1230,79 @@ fn a_normal_run_replaces_the_output_and_an_old_part_file_does_not_block() {
     assert_eq!(std::fs::read(&leftover).unwrap(), b"left by a killed run\n", "the leftover is not touched");
     assert_eq!(names_in(&t.0), ["r.cdx.json", "r.cdx.json.0.part"], "no new .part file is left");
 }
+
+/// Runs the binary with a terminal-like environment (TERM set, NO_COLOR as given) while its
+/// output still goes into a pipe.
+fn run_env(args: &[&str], no_color: Option<&str>, term: &str) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
+    cmd.args(args).current_dir(root()).env("TERM", term).env("COLORTERM", "truecolor");
+    match no_color {
+        Some(v) => cmd.env("NO_COLOR", v),
+        None => cmd.env_remove("NO_COLOR"),
+    };
+    cmd.output().expect("binary runs")
+}
+
+const ESC: u8 = 0x1b;
+
+#[test]
+fn piped_output_never_has_an_escape_byte() {
+    let t = Temp::new("no-esc");
+    // A value that carries an escape sequence of its own: it must come out escaped, not raw.
+    let evil = t.file("evil.conf", "http { server { ssl_ecdh_curve X25519\u{1b}[2J; } }\n");
+    let pass = fixture("nginx/pass.conf");
+    let runs: [&[&str]; 9] = [
+        &["--no-live-openssl", "nginx", &fixture("nginx/fail.conf")],
+        &["--no-live-openssl", "nginx", &fixture("nginx/nginx.conf")],
+        &["--no-live-openssl", "nginx", &fixture("nginx/notrated.conf")],
+        &["--no-live-openssl", "nginx", &pass],
+        &["--no-live-openssl", "nginx", &evil],
+        &["--no-system-ca", "certs", &fixture("certs")],
+        &["--no-live-openssl", "all", "--path", &pass, "--path", "/nonexistent/x.conf"],
+        &["--no-live-openssl", "all", "--path", "/nonexistent/x.conf"],
+        &["--no-live-openssl", "--brief", "nginx", &pass],
+    ];
+    for args in runs {
+        for (no_color, term) in [(None, "xterm-256color"), (Some(""), "xterm-256color"), (Some("1"), "xterm"), (None, "dumb")] {
+            let o = run_env(args, no_color, term);
+            assert!(!o.stderr.contains(&ESC), "{args:?} NO_COLOR={no_color:?} TERM={term}: {}", stderr(&o));
+            assert!(!o.stdout.contains(&ESC), "{args:?} NO_COLOR={no_color:?} TERM={term}: stdout");
+        }
+    }
+    let err = stderr(&run_env(&["--no-live-openssl", "nginx", &evil], None, "xterm-256color"));
+    assert!(err.contains("X25519\\u{1b}[2J"), "{err}");
+}
+
+#[test]
+fn piped_text_is_the_same_whatever_the_colour_settings() {
+    let args = ["--no-live-openssl", "all", "--path", &fixture("nginx/fail.conf"), "--path", &fixture("sshd"), "--path", "/nonexistent/x.conf"];
+    let plain = run_env(&args, Some("1"), "dumb");
+    assert_eq!(code(&plain), 1, "{}", stderr(&plain));
+    for (no_color, term) in [(None, "xterm-256color"), (Some(""), "xterm-256color"), (Some("1"), "xterm-256color"), (None, "dumb")] {
+        let o = run_env(&args, no_color, term);
+        assert_eq!(o.stderr, plain.stderr, "NO_COLOR={no_color:?} TERM={term}");
+        assert_eq!(code(&o), code(&plain));
+    }
+    let err = stderr(&plain);
+    assert!(err.contains("[HIGH] FAIL ssl_ecdh_curve X25519:secp384r1"), "{err}");
+    assert!(err.contains("[CHECK] NOT SCANNED /nonexistent/x.conf"), "{err}");
+    assert!(err.contains("Result: FAIL (exit code 1)"), "{err}");
+}
+
+#[test]
+fn bidi_characters_in_a_file_name_are_escaped() {
+    let t = Temp::new("bidi");
+    // A right-to-left override can make "fdp.conf" read as a different name on a terminal.
+    let f = t.file("a\u{202e}fdp.conf", "http { server { ssl_ecdh_curve X25519; } }\n");
+    let o = run(&["--no-live-openssl", "nginx", &f]);
+    assert_eq!(code(&o), 1);
+    let err = stderr(&o);
+    assert!(!err.contains('\u{202e}'), "{err:?}");
+    assert!(err.contains("a\\u{202e}fdp.conf:1"), "{err}");
+    // The same name given as a path that does not exist is escaped in the not-scanned note too.
+    let missing = t.0.join("b\u{2067}x\u{2069}.conf").to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "all", "--path", &missing]);
+    let err = stderr(&o);
+    assert!(!err.contains(['\u{2067}', '\u{2069}']), "{err:?}");
+    assert!(err.contains("b\\u{2067}x\\u{2069}.conf"), "{err}");
+}

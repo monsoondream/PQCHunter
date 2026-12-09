@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use chrono::Utc;
 use pqchunter_cdx::write_cyclonedx_1_6;
 use pqchunter_core::walk::{self, Head, Unread};
@@ -215,17 +217,26 @@ fn nothing_scanned(outputs: &[CollectorOutput]) -> bool {
     })
 }
 
-/// One plain summary line on stderr, so a pass with skipped files or unchecked programs is never silent.
-fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>, unchecked: usize) {
+/// The result word after `Result: `, the verdict that colours it, and the plain words after it.
+fn summary_head(code: i32, worst: Option<Verdict>) -> (&'static str, Verdict, String) {
+    match (code, worst) {
+        (EXIT_NOT_RATED, Some(v)) => {
+            ("NOT RATED", Verdict::NotRated, format!(" (some cryptography settings could not be rated; worst rated finding: {})", v.label()))
+        }
+        (EXIT_NOT_RATED, None) => ("NOT RATED", Verdict::NotRated, String::from(" (cryptography settings were found but could not be rated)")),
+        (_, Some(v)) => (v.label(), v, String::new()),
+        // Nothing was rated (INFO items are not rated), so never print PASS; INFO has no colour.
+        (_, None) => ("NOTHING RATED", Verdict::Info, String::from(" (no rated findings)")),
+    }
+}
+
+/// One summary line on stderr, so a pass with skipped files or unchecked programs is never silent.
+/// Only the result word is in colour, and only when `colour` is on.
+fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>, unchecked: usize, colour: bool) {
     // One NOT SCANNED note is printed for each error entry.
     let unreadable: usize = outputs.iter().map(|o| o.errors.len()).sum();
-    // Nothing was rated (INFO items are not rated), so never print PASS.
-    let label = match (code, worst) {
-        (EXIT_NOT_RATED, Some(v)) => format!("NOT RATED (some cryptography settings could not be rated; worst rated finding: {})", v.label()),
-        (EXIT_NOT_RATED, None) => String::from("NOT RATED (cryptography settings were found but could not be rated)"),
-        (_, Some(v)) => String::from(v.label()),
-        (_, None) => String::from("NOTHING RATED (no rated findings)"),
-    };
+    let (head, verdict, tail) = summary_head(code, worst);
+    let head = report::Paint(head, verdict, colour);
     let mut notes = Vec::new();
     if unreadable > 0 {
         notes.push(format!("{unreadable} NOT SCANNED note(s), see pqchunter:error_* in the report"));
@@ -234,9 +245,9 @@ fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>,
         notes.push(format!("{unchecked} program(s) were found but not checked, see the program list (pqchunter:not_checked_* in the report)"));
     }
     if notes.is_empty() {
-        say!("Result: {label} (exit code {code})");
+        say!("Result: {head}{tail} (exit code {code})");
     } else {
-        say!("Result: {label} (exit code {code}); {}", notes.join("; "));
+        say!("Result: {head}{tail} (exit code {code}); {}", notes.join("; "));
     }
 }
 
@@ -881,13 +892,14 @@ fn main() {
         process::exit(EXIT_ERROR);
     }
     let (code, worst) = exit_code(&outputs);
+    let colour = report::use_colour();
     if !brief {
         // One write of the whole text; a failed write to stderr is not worth failing the scan for.
-        let mut text = report::render(&outputs);
-        text.push_str(&programs::render(&found, &unchecked));
+        let mut text = report::render(&outputs, colour);
+        text.push_str(&programs::render(&found, &unchecked, colour));
         let _ = io::stderr().lock().write_all(text.as_bytes());
     }
-    print_summary(&outputs, code, worst, unchecked.len());
+    print_summary(&outputs, code, worst, unchecked.len(), colour);
     process::exit(code);
 }
 
@@ -990,6 +1002,68 @@ mod tests {
     fn worst_verdict_spans_all_outputs() {
         let outs = [output_with(&[Verdict::Pass]), output_with(&[Verdict::Fail])];
         assert_eq!(exit_code(&outs).0, EXIT_FAIL);
+    }
+
+    /// Every (exit code, worst verdict) pair a scan can give, with the words the result line
+    /// showed after `Result: ` before colour existed.
+    const SUMMARY_WORDS: [(i32, Option<Verdict>, &str); 8] = [
+        (EXIT_FAIL, Some(Verdict::Fail), "FAIL"),
+        (EXIT_INTERIM, Some(Verdict::Interim), "INTERIM"),
+        (EXIT_PASS, Some(Verdict::Pass), "PASS"),
+        (EXIT_NOT_RATED, Some(Verdict::Interim), "NOT RATED (some cryptography settings could not be rated; worst rated finding: INTERIM)"),
+        (EXIT_NOT_RATED, Some(Verdict::Pass), "NOT RATED (some cryptography settings could not be rated; worst rated finding: PASS)"),
+        (EXIT_NOT_RATED, None, "NOT RATED (cryptography settings were found but could not be rated)"),
+        (EXIT_PASS, None, "NOTHING RATED (no rated findings)"),
+        (EXIT_PASS, Some(Verdict::Info), "INFO"),
+    ];
+
+    #[test]
+    fn summary_head_gives_the_head_its_colour_and_the_plain_tail() {
+        assert_eq!(summary_head(EXIT_FAIL, Some(Verdict::Fail)), ("FAIL", Verdict::Fail, String::new()));
+        assert_eq!(summary_head(EXIT_INTERIM, Some(Verdict::Interim)), ("INTERIM", Verdict::Interim, String::new()));
+        assert_eq!(summary_head(EXIT_PASS, Some(Verdict::Pass)), ("PASS", Verdict::Pass, String::new()));
+        assert_eq!(
+            summary_head(EXIT_NOT_RATED, Some(Verdict::Interim)),
+            ("NOT RATED", Verdict::NotRated, String::from(" (some cryptography settings could not be rated; worst rated finding: INTERIM)"))
+        );
+        assert_eq!(
+            summary_head(EXIT_NOT_RATED, None),
+            ("NOT RATED", Verdict::NotRated, String::from(" (cryptography settings were found but could not be rated)"))
+        );
+        assert_eq!(summary_head(EXIT_PASS, None), ("NOTHING RATED", Verdict::Info, String::from(" (no rated findings)")));
+    }
+
+    #[test]
+    fn plain_summary_words_are_byte_identical_to_before_colour() {
+        for (code, worst, want) in SUMMARY_WORDS {
+            let (head, verdict, tail) = summary_head(code, worst);
+            assert_eq!(format!("{}{tail}", report::Paint(head, verdict, false)), want, "{code} {worst:?}");
+        }
+    }
+
+    #[test]
+    fn coloured_summary_paints_only_the_head_word() {
+        let (red, magenta, yellow, green, reset) = ("\x1b[1;31m", "\x1b[1;35m", "\x1b[1;33m", "\x1b[1;32m", "\x1b[0m");
+        let painted = |code, worst| {
+            let (head, verdict, tail) = summary_head(code, worst);
+            format!("{}{tail}", report::Paint(head, verdict, true))
+        };
+        assert_eq!(painted(EXIT_FAIL, Some(Verdict::Fail)), format!("{red}FAIL{reset}"));
+        assert_eq!(painted(EXIT_INTERIM, Some(Verdict::Interim)), format!("{yellow}INTERIM{reset}"));
+        assert_eq!(painted(EXIT_PASS, Some(Verdict::Pass)), format!("{green}PASS{reset}"));
+        // The worst-finding word in the tail is never painted.
+        assert_eq!(
+            painted(EXIT_NOT_RATED, Some(Verdict::Fail)),
+            format!("{magenta}NOT RATED{reset} (some cryptography settings could not be rated; worst rated finding: FAIL)")
+        );
+        assert_eq!(painted(EXIT_NOT_RATED, None), format!("{magenta}NOT RATED{reset} (cryptography settings were found but could not be rated)"));
+        // NOTHING RATED has no colour at all.
+        assert_eq!(painted(EXIT_PASS, None), "NOTHING RATED (no rated findings)");
+        // Stripping the codes gives the plain words back for every pair.
+        for (code, worst, want) in SUMMARY_WORDS {
+            let stripped = [red, magenta, yellow, green, reset].iter().fold(painted(code, worst), |t, c| t.replace(c, ""));
+            assert_eq!(stripped, want);
+        }
     }
 }
 

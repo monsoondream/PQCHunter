@@ -107,6 +107,10 @@ The findings are printed on stderr (the CBOM goes to stdout or `--output`). Each
     fix, interim (CNSA 1.0): ECDH P-384, or DH / RSA with at least a 3072-bit modulus (Table II; Actions 2 and 6).
 ```
 
+**Colour.** On a terminal the verdict words are in colour: FAIL red, NOT RATED and NOT SCANNED magenta, INTERIM yellow, PASS green. Only the words PQCHunter writes itself get colour (`[HIGH] FAIL`, the status in the program list, the word after `Result:`); text read from files never does. Colour is off when stderr goes to a file or a pipe (CI logs, `2> report.txt`), when `NO_COLOR` is set to any non-empty value (see no-color.org), or when `TERM=dumb`. Without colour the text is the same, byte for byte. On Windows 10 and later the console's colour mode is turned on for the run; an old console that refuses gets plain text.
+
+Text read from files (names, paths, certificate subjects) is shown with control characters and the 12 Unicode text-direction characters escaped (e.g. `\u{202e}`), so a file cannot fake a line or make a name read differently on screen.
+
 A certificate file with more than 3 certificates is shown as counts (e.g. `29 x FAIL: RSA with SHA-256`). How each value is rated, with the full tables: [PQC-classification-method.md](PQC-classification-method.md).
 
 Each finding in the CBOM has these properties:
