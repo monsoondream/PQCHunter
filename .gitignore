@@ -4,6 +4,8 @@ docs/LLD.md
 
 # Build output
 /target/
+/converters/*/target/
+/converters/*/fuzz/target/
 
 # Python caches
 __pycache__/
@@ -11,6 +13,9 @@ __pycache__/
 
 # Scan reports can contain host names, paths and certificate subjects
 *.cdx.json
+*.cbom.json
+!/converters/*/tests/data/*.cbom.json
+!/crates/pqchunter-cdx/tests/data/*.cbom.json
 
 # Release archives made by scripts/build-release.sh
 /dist/

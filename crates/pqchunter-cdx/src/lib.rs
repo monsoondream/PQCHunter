@@ -1,3 +1,9 @@
+//! CycloneDX 1.6 CBOM writer, and reader for network-service CBOMs (1.6, 1.7).
+
+#![forbid(unsafe_code)]
+
+pub mod read;
+
 use pqchunter_core::{
     redact_text, redact_value, CertRecord, CollectorOutput, ConfigObservation, CryptoFinding,
     ReferencedArtifact, RiskAssessment, RiskCategory, ScanError, Verdict,

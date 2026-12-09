@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "CycloneDX 1.6 CBOM serializer built directly on pqchunter-core domain types"
+description = "CycloneDX 1.6 CBOM writer, and reader for network-service CBOMs (1.6, 1.7)"
 readme = "README.md"
 
 [dependencies]

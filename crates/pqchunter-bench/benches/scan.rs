@@ -1,12 +1,13 @@
 //! Speed of the parts that grow with input size: list rating, secret masking, each parser,
-//! the CycloneDX writer, and a whole scan of the test fixtures (every collector, like `all`).
+//! the CycloneDX writer and reader, and a whole scan of the test fixtures (every collector, like `all`).
 //! Inputs are generated in a temp folder so the numbers do not depend on the host.
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
 use pqchunter_core::{
-    classify_key_exchange_groups, classify_tls12_ciphers, redact_text, Collector, CollectorOutput, ConfigObservation,
-    ListDialect, RiskAssessment, ScanContext,
+    classify_key_exchange_groups, classify_seen, classify_tls12_ciphers, redact_text, Collector, CollectorOutput,
+    ConfigObservation, ListDialect, RiskAssessment, ScanContext, IANA_TLS12_SUITES,
 };
+use std::fmt::Write as _;
 use std::fs;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -142,6 +143,113 @@ fn cdx(c: &mut Criterion) {
     let _ = RiskAssessment::info("x");
 }
 
+/// Largest CBOM read (the reader's file cap) and the reader's entry budget.
+const CBOM_BYTES: usize = 16 * 1024 * 1024;
+const CBOM_ENTRIES: usize = 1_000_000;
+const SUITES: [&str; 4] = ["TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"];
+const GROUPS: [&str; 4] = ["X25519MLKEM768", "secp384r1", "x25519", "secp256r1"];
+/// Suites per TLS item and groups per suite, chosen so that the file reaches both the byte cap
+/// and the entry budget at about the same time.
+const SUITES_PER_ITEM: usize = 6;
+const GROUPS_PER_SUITE: usize = 17;
+
+/// The TLS 1.2 suites nmap 7.94 saw a test server accept (LLD 12.1).
+const PORT_8444: [&str; 25] = [
+    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+    "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+    "TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+    "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256", "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+    "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_256_CCM",
+    "TLS_RSA_WITH_ARIA_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_GCM_SHA256", "TLS_RSA_WITH_AES_128_CCM",
+    "TLS_RSA_WITH_ARIA_128_GCM_SHA256", "TLS_RSA_WITH_AES_256_CBC_SHA256", "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256",
+    "TLS_RSA_WITH_AES_128_CBC_SHA256", "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256", "TLS_RSA_WITH_AES_256_CBC_SHA",
+    "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA", "TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA",
+];
+
+/// The three parts of a CBOM being built: services, components and dependencies.
+#[derive(Default)]
+struct CbomParts {
+    services: String,
+    components: String,
+    dependencies: String,
+}
+
+/// List entries one generated service adds: the service, 2 endpoints, 2 items, their suites
+/// and groups, its dependency and 2 dependsOn entries.
+const fn entries_per_service() -> usize {
+    8 + 2 * SUITES_PER_ITEM * (1 + GROUPS_PER_SUITE)
+}
+
+/// Adds one TLS service with a TLS 1.2 and a TLS 1.3 item.
+fn add_tls_service(parts: &mut CbomParts, i: usize) {
+    let sep = if i == 0 { "" } else { "," };
+    let _ = write!(parts.services, r#"{sep}{{"bom-ref":"svc-{i}","name":"https","version":"nginx 1.28.3","endpoints":["tls://192.0.2.{}:443","tls://host-{i}.example.test:443"]}}"#, i % 250);
+    let _ = write!(parts.dependencies, r#"{sep}{{"ref":"svc-{i}","dependsOn":["svc-{i}-tls-1.2","svc-{i}-tls-1.3"]}}"#);
+    for (n, version) in ["1.2", "1.3"].iter().enumerate() {
+        let comma = if i == 0 && n == 0 { "" } else { "," };
+        let _ = write!(parts.components, r#"{comma}{{"type":"cryptographic-asset","bom-ref":"svc-{i}-tls-{version}","cryptoProperties":{{"assetType":"protocol","protocolProperties":{{"type":"tls","version":"{version}","cipherSuites":["#);
+        for s in 0..SUITES_PER_ITEM {
+            let comma = if s == 0 { "" } else { "," };
+            let _ = write!(parts.components, r#"{comma}{{"name":"{}","tlsGroups":["#, SUITES[s % SUITES.len()]);
+            for g in 0..GROUPS_PER_SUITE {
+                let comma = if g == 0 { "" } else { "," };
+                let _ = write!(parts.components, r#"{comma}"{}""#, GROUPS[(g + s) % GROUPS.len()]);
+            }
+            parts.components.push_str("]}");
+        }
+        parts.components.push_str("]}}}");
+    }
+}
+
+fn parts_len(parts: &CbomParts) -> usize {
+    parts.services.len() + parts.components.len() + parts.dependencies.len()
+}
+
+/// A CBOM of TLS services as large as the reader takes: up to 16 MiB and up to the entry
+/// budget, whichever comes first. Built here, never stored in the repository.
+fn big_cbom() -> String {
+    const HEAD: &str = r#"{"bomFormat":"CycloneDX","specVersion":"1.7","version":1,"services":["#;
+    // Room for the head, the tail and one more service than the last one added.
+    const ROOM: usize = 1024;
+    let mut parts = CbomParts::default();
+    let (mut i, mut last) = (0, 0);
+    while (i + 1) * entries_per_service() <= CBOM_ENTRIES && parts_len(&parts) + last + ROOM <= CBOM_BYTES {
+        let before = parts_len(&parts);
+        add_tls_service(&mut parts, i);
+        last = parts_len(&parts) - before;
+        i += 1;
+    }
+    let text = format!(r#"{HEAD}{}],"components":[{}],"dependencies":[{}]}}"#, parts.services, parts.components, parts.dependencies);
+    assert!(text.len() <= CBOM_BYTES, "{} bytes", text.len());
+    text
+}
+
+/// The CBOM reader: parse and link of the three contract examples and of a 16 MiB CBOM at the
+/// entry budget, and rating the 25 TLS 1.2 names a scan saw.
+fn cbom(c: &mut Criterion) {
+    let data = root().join("crates/pqchunter-cdx/tests/data");
+    let mut g = c.benchmark_group("cbom");
+    for name in ["ssh", "tls", "cert"] {
+        let bytes = fs::read(data.join(format!("{name}.cbom.json"))).unwrap();
+        g.bench_function(format!("read_{name}"), |b| b.iter(|| read_and_link(black_box(&bytes))));
+    }
+    g.bench_function("classify_seen_25", |b| {
+        b.iter(|| classify_seen(black_box(&PORT_8444), ListDialect::Plain, &IANA_TLS12_SUITES).verdict)
+    });
+    let big = big_cbom();
+    g.throughput(Throughput::Bytes(big.len() as u64));
+    g.sample_size(10);
+    g.bench_function("read_16mib", |b| b.iter(|| read_and_link(black_box(big.as_bytes()))));
+    g.finish();
+}
+
+/// Services linked, so the work cannot be optimised away.
+fn read_and_link(bytes: &[u8]) -> usize {
+    let bom = pqchunter_cdx::read::parse(bytes).unwrap();
+    pqchunter_cdx::read::link(&bom).services.len()
+}
+
 /// Every collector on the whole fixtures folder, as `pqchunter-cli all --path tests/fixtures` does.
 fn whole_scan(c: &mut Criterion) {
     let dir = root().join("tests/fixtures");
@@ -157,5 +265,5 @@ fn whole_scan(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, policy, redact, certs, nginx, postgres, sshd, binscan, cdx, whole_scan);
+criterion_group!(benches, policy, redact, certs, nginx, postgres, sshd, binscan, cdx, cbom, whole_scan);
 criterion_main!(benches);

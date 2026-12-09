@@ -25,7 +25,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 11 | IANA TLS 1.2 names in core | Not started | |
 | 12 | SSH KEXINIT facts in configs | Done | 2026-12-09. `rate_kexinit` rates a whole server list through `rate` with the same keyword, so rule-pack notes and the key-exchange path are shared; markers dropped; `mac_used`; host certificates NOT RATED; `tests/kexinit_notes.rs` (own binary: the rule pack is set once per process). Crate now `#![forbid(unsafe_code)]`. `rate` matches on `&setting.value`. |
 | 13 | Certificates from bytes | Done | 2026-12-09. `certs_in` shared by file and byte input; `collect_bytes` rates in-memory items with one signer pool; private-key blocks dropped; fuzz `certs` also feeds `collect_bytes` and asserts no "PRIVATE KEY" in the output. Crate now `#![forbid(unsafe_code)]`. A single raw DER certificate is copied once. |
-| 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Not started | |
+| 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Done | 2026-12-09. `read.rs` with borrowed strings, the entry budget and the service cap; 90 tests; 100,000-service link test 0.19 s in debug. `validate-cbom.py` picks the schema by `specVersion` (cache folder per version, `PQCHUNTER_SCHEMA_DIR` is now the parent). Root `clippy.toml` (limit 5); a scratch function at 6 fails clippy. The `sshd` group in the same bench file panics in setup (old, not from this step), so the `cbom` numbers were taken with that group left out for one run. |
 | 15 | Converter skeleton: input limits, streaming writer, output file | Not started | |
 | 16 | nmap mapping, real samples, golden outputs, nmap on Windows | Not started | |
 | 17 | Importer glue and the hook in `all` | Not started | |
@@ -75,6 +75,12 @@ A code-quality pass over steps 2 to 9. Behaviour is the same except for the firs
 ### Step 5 follow-up: permissions (2026-12-09)
 
 - A security review of the step 5 commit found that a rewritten report got the default permissions, so a report made private (for example 0600) could become readable by others. The side file now takes the old file's permissions before any text is written into it. Test: `a_rewritten_report_keeps_its_permissions` (Unix). The owner is not copied; a run as root writing another user's report keeps root as owner, as before step 5 the file's owner was kept.
+
+### Step 14: reader (2026-12-09)
+
+- The reader's test module allows the complexity lint (each assert counts).
+- A refused `specVersion` is cut to 300 bytes with control characters as `?`. Wrong `bomFormat`: `not a CycloneDX document: bomFormat must be "CycloneDX"`. Empty bom-refs are never linked; a service with a version but no name is labelled ` (version)`.
+- The plain-case reader memory is 65 MiB, not the design's 43 MiB (within twice). The extra is the 24-byte entry per TLS group plus list growth.
 
 ### Step 1: Anneal check (2026-12-09)
 
@@ -158,12 +164,12 @@ Design probes for the converter (2026-12-09, Rust 1.100.1, `x86_64-unknown-linux
 
 | Case (time / peak memory) | Design probe | Step 14 / 16 | Step 21 |
 |---|---|---|---|
-| Reader alone: 16 MiB CBOM at the entry budget | 0.04 s / 43 MiB | | |
-| Reader alone: worst 16 MiB file | 0.08 s / 150 MiB | | |
+| Reader alone: 16 MiB CBOM at the entry budget | 0.04 s / 43 MiB | 0.04 s / 65 MiB | |
+| Reader alone: worst 16 MiB file | 0.08 s / 150 MiB | 0.10 s / 148 MiB | |
 | Whole `pqchunter-cli` run on a 16 MiB CBOM at the entry budget | 0.29 s / 97 MiB | | |
 | Converter: large nmap XML, peak memory | 416 KiB (477 MB XML) | | |
 | Converter: kept data per service | about 250 bytes (about 13 MB for 50,000 services) | | |
-| `cargo bench -p pqchunter-bench -- cbom` | | | |
+| `cargo bench -p pqchunter-bench -- cbom` | | read 16 MiB 23.5 ms (675 MiB/s); one example 0.8-1.0 µs; 25 seen names 3.3 µs | |
 
 Baseline folder for check U: `$HOME/pqchunter-0004/base`, outside the repository and not under `/tmp`; filled in step 1.
 
