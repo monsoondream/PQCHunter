@@ -55,7 +55,9 @@ impl<W: Write> Write for Counted<W> {
 /// Spaces for the deepest indent the CBOM needs; deeper levels repeat them.
 const SPACES: &[u8; 32] = b"                                ";
 
-/// A JSON writer that sends each piece to `out` at once and keeps only its nesting state.
+/// A JSON writer that sends each piece to `out` at once and keeps only its nesting state. The
+/// first write error is kept, nothing more is written after it, and `finish` (or `status`)
+/// returns it; so the many small writes need no error check each.
 pub(crate) struct Json<W: Write> {
     out: Counted<W>,
     /// How many objects and arrays are open.
@@ -64,57 +66,91 @@ pub(crate) struct Json<W: Write> {
     filled: u64,
     /// True right after a key, when the value follows on the same line.
     after_key: bool,
+    /// The first write error.
+    error: Option<io::Error>,
 }
 
 impl<W: Write> Json<W> {
     pub(crate) fn new(out: W) -> Self {
-        Self { out: Counted { inner: out, n: 0 }, depth: 0, filled: 0, after_key: false }
+        Self::nested(out, 0, false)
+    }
+
+    /// A writer for the entries of an array that stands `depth` levels deep; its text is put in
+    /// place later with `splice`. `filled` tells whether entries were written there before.
+    pub(crate) fn nested(out: W, depth: usize, filled: bool) -> Self {
+        Self { out: Counted { inner: out, n: 0 }, depth, filled: u64::from(filled) << (depth % 64), after_key: false, error: None }
+    }
+
+    /// Writes entries made by a `nested` writer of the same depth into the open array.
+    pub(crate) fn splice(&mut self, entries: &[u8]) {
+        if !entries.is_empty() {
+            self.put(entries);
+            self.filled |= 1u64 << (self.depth % 64);
+        }
+    }
+
+    /// Writes a key and its string value.
+    pub(crate) fn pair(&mut self, k: &str, v: &str) {
+        self.key(k);
+        self.string(v);
+    }
+
+    /// Writes a key and its string value when there is one.
+    pub(crate) fn pair_if(&mut self, k: &str, v: Option<&str>) {
+        if let Some(v) = v {
+            self.pair(k, v);
+        }
     }
 
     /// Opens an object, as a value or an array entry.
-    pub(crate) fn begin_object(&mut self) -> io::Result<()> {
-        self.open(b"{")
+    pub(crate) fn begin_object(&mut self) {
+        self.open(b"{");
     }
 
     /// Closes the open object; an empty one is written as `{}`.
-    pub(crate) fn end_object(&mut self) -> io::Result<()> {
-        self.close(b"}")
+    pub(crate) fn end_object(&mut self) {
+        self.close(b"}");
     }
 
     /// Opens an array, as a value or an array entry.
-    pub(crate) fn begin_array(&mut self) -> io::Result<()> {
-        self.open(b"[")
+    pub(crate) fn begin_array(&mut self) {
+        self.open(b"[");
     }
 
     /// Closes the open array; an empty one is written as `[]`.
-    pub(crate) fn end_array(&mut self) -> io::Result<()> {
-        self.close(b"]")
+    pub(crate) fn end_array(&mut self) {
+        self.close(b"]");
     }
 
     /// Writes the key of the next value in the open object.
-    pub(crate) fn key(&mut self, k: &str) -> io::Result<()> {
-        self.entry()?;
-        write_string(&mut self.out, k)?;
-        self.out.write_all(b": ")?;
+    pub(crate) fn key(&mut self, k: &str) {
+        self.string(k);
+        self.put(b": ");
         self.after_key = true;
-        Ok(())
     }
 
     /// Writes a string value.
-    pub(crate) fn string(&mut self, s: &str) -> io::Result<()> {
-        self.entry()?;
-        write_string(&mut self.out, s)
+    pub(crate) fn string(&mut self, s: &str) {
+        self.entry();
+        if self.error.is_none() {
+            self.error = write_string(&mut self.out, s).err();
+        }
     }
 
     /// Writes a whole number.
-    pub(crate) fn number(&mut self, n: u64) -> io::Result<()> {
-        self.entry()?;
-        write!(self.out, "{n}")
+    pub(crate) fn number(&mut self, n: u64) {
+        self.entry();
+        self.put(n.to_string().as_bytes());
     }
 
     /// How many bytes have been written so far.
     pub(crate) fn bytes(&self) -> u64 {
         self.out.n
+    }
+
+    /// The first write error, if any; taken, so it is returned once.
+    pub(crate) fn status(&mut self) -> io::Result<()> {
+        self.error.take().map_or(Ok(()), Err)
     }
 
     /// The writer underneath, to see what has been sent.
@@ -123,54 +159,60 @@ impl<W: Write> Json<W> {
         &self.out.inner
     }
 
-    /// Ends the document with a line feed and gives the writer back.
+    /// Ends the document with a line feed and gives the writer back, or the first write error.
     pub(crate) fn finish(mut self) -> io::Result<W> {
-        self.out.write_all(b"\n")?;
+        self.put(b"\n");
+        self.status()?;
         Ok(self.out.inner)
+    }
+
+    /// Writes bytes unless an earlier write failed.
+    fn put(&mut self, bytes: &[u8]) {
+        if self.error.is_none() {
+            self.error = self.out.write_all(bytes).err();
+        }
     }
 
     /// Starts a value: after a key it follows on the same line; otherwise it is a new entry of
     /// the open array, on its own line after a comma when it is not the first.
-    fn entry(&mut self) -> io::Result<()> {
+    fn entry(&mut self) {
         if std::mem::take(&mut self.after_key) || self.depth == 0 {
-            return Ok(());
+            return;
         }
         let bit = 1u64 << (self.depth % 64);
         let sep: &[u8] = if self.filled & bit != 0 { b",\n" } else { b"\n" };
         self.filled |= bit;
-        self.out.write_all(sep)?;
-        self.indent(self.depth)
+        self.put(sep);
+        self.indent(self.depth);
     }
 
     /// Writes the opening bracket and goes one level in.
-    fn open(&mut self, bracket: &[u8]) -> io::Result<()> {
-        self.entry()?;
-        self.out.write_all(bracket)?;
+    fn open(&mut self, bracket: &[u8]) {
+        self.entry();
+        self.put(bracket);
         self.depth += 1;
         self.filled &= !(1u64 << (self.depth % 64));
-        Ok(())
     }
 
     /// Goes one level out and writes the closing bracket, on its own line unless the level is empty.
-    fn close(&mut self, bracket: &[u8]) -> io::Result<()> {
+    fn close(&mut self, bracket: &[u8]) {
         let filled = self.filled & (1u64 << (self.depth % 64)) != 0;
         self.depth -= 1;
         if filled {
-            self.out.write_all(b"\n")?;
-            self.indent(self.depth)?;
+            self.put(b"\n");
+            self.indent(self.depth);
         }
-        self.out.write_all(bracket)
+        self.put(bracket);
     }
 
     /// Two spaces per level.
-    fn indent(&mut self, depth: usize) -> io::Result<()> {
+    fn indent(&mut self, depth: usize) {
         let mut left = depth * 2;
         while left > 0 {
             let n = left.min(SPACES.len());
-            self.out.write_all(&SPACES[..n])?;
+            self.put(&SPACES[..n]);
             left -= n;
         }
-        Ok(())
     }
 }
 
@@ -234,27 +276,27 @@ mod tests {
     /// The document shape the converter writes, through every kind of call.
     fn sample(out: Vec<u8>) -> Json<Vec<u8>> {
         let mut j = Json::new(out);
-        j.begin_object().unwrap();
-        j.key("bomFormat").unwrap();
-        j.string("CycloneDX").unwrap();
-        j.key("version").unwrap();
-        j.number(1).unwrap();
-        j.key("empty").unwrap();
-        j.begin_array().unwrap();
-        j.end_array().unwrap();
-        j.key("none").unwrap();
-        j.begin_object().unwrap();
-        j.end_object().unwrap();
-        j.key("list").unwrap();
-        j.begin_array().unwrap();
-        j.begin_object().unwrap();
-        j.key("name").unwrap();
-        j.string("x\u{1}").unwrap();
-        j.end_object().unwrap();
-        j.string("y").unwrap();
-        j.number(18446744073709551615).unwrap();
-        j.end_array().unwrap();
-        j.end_object().unwrap();
+        j.begin_object();
+        j.key("bomFormat");
+        j.string("CycloneDX");
+        j.key("version");
+        j.number(1);
+        j.key("empty");
+        j.begin_array();
+        j.end_array();
+        j.key("none");
+        j.begin_object();
+        j.end_object();
+        j.key("list");
+        j.begin_array();
+        j.begin_object();
+        j.key("name");
+        j.string("x\u{1}");
+        j.end_object();
+        j.string("y");
+        j.number(18446744073709551615);
+        j.end_array();
+        j.end_object();
         j
     }
 
@@ -290,10 +332,10 @@ mod tests {
     #[test]
     fn keys_are_escaped_too() {
         let mut j = Json::new(Vec::new());
-        j.begin_object().unwrap();
-        j.key("a\"\u{202e}").unwrap();
-        j.number(0).unwrap();
-        j.end_object().unwrap();
+        j.begin_object();
+        j.key("a\"\u{202e}");
+        j.number(0);
+        j.end_object();
         let out = j.finish().unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "{\n  \"a\\\"\\u202e\": 0\n}\n");
     }
@@ -301,13 +343,13 @@ mod tests {
     #[test]
     fn the_first_key_reaches_the_writer_before_the_document_ends() {
         let mut j = Json::new(Vec::new());
-        j.begin_object().unwrap();
-        j.key("bomFormat").unwrap();
-        j.string("CycloneDX").unwrap();
+        j.begin_object();
+        j.key("bomFormat");
+        j.string("CycloneDX");
         assert_eq!(j.get_ref().as_slice(), b"{\n  \"bomFormat\": \"CycloneDX\"", "written at once, not kept");
-        j.key("components").unwrap();
-        j.begin_array().unwrap();
-        j.begin_object().unwrap();
+        j.key("components");
+        j.begin_array();
+        j.begin_object();
         assert!(j.get_ref().ends_with(b"\"components\": [\n    {"), "{}", String::from_utf8_lossy(j.get_ref()));
     }
 
@@ -323,7 +365,9 @@ mod tests {
             }
         }
         let mut j = Json::new(Full);
-        assert_eq!(j.begin_object().unwrap_err().to_string(), "disk full");
+        j.begin_object();
+        j.key("a");
+        assert_eq!(j.finish().err().map(|e| e.to_string()).as_deref(), Some("disk full"), "the first error is kept");
         assert!(write_string(&mut Full, "x").is_err());
     }
 }

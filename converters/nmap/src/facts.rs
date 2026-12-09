@@ -2,6 +2,7 @@
 //! XML file built into the binary, with the same reader and limits as a scan.
 
 use std::collections::{HashMap, HashSet};
+use std::io::BufRead;
 
 use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
@@ -63,7 +64,9 @@ struct Reading {
 
 /// Reads a facts file. An unknown element or attribute, or a `from` given twice, is an error.
 pub(crate) fn parse(xml: &str) -> Result<Facts, String> {
-    let mut input = Input::new(xml.as_bytes(), &LIMITS, "nmap-facts", "facts: the first element is not nmap-facts")?;
+    // The same reader type as a scan, so the parser is built into the binary once.
+    let mut bytes = xml.as_bytes();
+    let mut input = Input::new(&mut bytes as &mut dyn BufRead, &LIMITS, "nmap-facts", "facts: the first element is not nmap-facts")?;
     let mut r = Reading::default();
     loop {
         match input.next()? {

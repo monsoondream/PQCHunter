@@ -7,9 +7,11 @@ use std::io::{self, BufRead, Write};
 use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 
+use host::{Host, Kind, Out, Port, Tag, Writer, Written};
 use json::Json;
 
 mod facts;
+mod host;
 mod json;
 mod limit;
 pub mod out;
@@ -53,13 +55,20 @@ const NOT_NMAP: &str = "this is not nmap XML (no nmaprun element)";
 const NMAP_ERROR: &str = "nmap reported an error in this scan; refused";
 /// One mebibyte, for the size warning.
 const MIB: u64 = 1 << 20;
+/// How many examples a warning names.
+const EXAMPLES: usize = 3;
+/// The most bytes of one value a warning shows.
+const SHOWN: usize = 300;
+/// The kept services and links stand inside an array two levels deep.
+const KEPT_DEPTH: usize = 2;
 
 /// Reads nmap XML from `xml` and writes the CBOM to `out` as it goes.
 pub fn convert<R: BufRead, W: Write>(xml: R, out: W, facts: &Facts, tool_version: &str, limits: &Limits) -> Result<Summary, String> {
-    // The host mapping reads the facts; the document frame does not need them.
-    let _ = facts;
-    let mut input = limit::Input::new(xml, limits, "nmaprun", NOT_NMAP)?;
-    let mut scan = Scan::new(Json::new(out));
+    // One reader type for every input, so the parser is built into the binary once.
+    let mut xml = xml;
+    let mut input = limit::Input::new(&mut xml as &mut dyn BufRead, limits, "nmaprun", NOT_NMAP)?;
+    let mut out = out;
+    let mut scan = Scan::new(Json::new(&mut out), facts, limits.event);
     while scan.step(&mut input)? {}
     scan.finish(tool_version, limits).map_err(|e| cannot_write(&e))
 }
@@ -69,152 +78,398 @@ fn cannot_write(e: &io::Error) -> String {
     format!("cannot write the CBOM: {e}")
 }
 
-/// What is kept while reading: the open document and the few facts written at the end.
-struct Scan<W: Write> {
-    json: Json<W>,
+/// What is kept while reading: the open document, the current host and port, the finished
+/// services and links, and the counts for the end.
+struct Scan<'f, 'w> {
+    json: Writer<'w>,
+    /// The finished services and links, as JSON text, written at the end.
+    services: Vec<u8>,
+    links: Vec<u8>,
+    facts: &'f Facts,
+    /// The longest text one value may have.
+    max_text: usize,
+    /// What each open element is, outermost first.
+    path: Vec<Tag>,
+    /// The text of the element being copied.
+    text: String,
+    host: Host,
+    port: Option<Port<'f>>,
+    notes: Notes,
     nmap_version: Option<String>,
-    hosts_up: u64,
-    open_ports: u64,
-    /// The depth of the TCP `<port>` being read, or 0 outside one.
-    port_depth: usize,
 }
 
-impl<W: Write> Scan<W> {
-    fn new(json: Json<W>) -> Self {
-        Self { json, nmap_version: None, hosts_up: 0, open_ports: 0, port_depth: 0 }
+impl<'f, 'w> Scan<'f, 'w> {
+    fn new(json: Writer<'w>, facts: &'f Facts, max_text: usize) -> Self {
+        Self {
+            json,
+            services: Vec::new(),
+            links: Vec::new(),
+            facts,
+            max_text,
+            path: Vec::new(),
+            text: String::new(),
+            host: Host::default(),
+            port: None,
+            notes: Notes::default(),
+            nmap_version: None,
+        }
     }
 
     /// Reads one item; false at the end of the file.
-    fn step<R: BufRead>(&mut self, input: &mut limit::Input<'_, R>) -> Result<bool, String> {
+    fn step(&mut self, input: &mut limit::Input<'_, &mut dyn BufRead>) -> Result<bool, String> {
         match input.next()? {
-            limit::Item::Start(e, depth) => self.on_start(&e, depth)?,
-            limit::Item::End(depth) => self.on_end(depth),
+            limit::Item::Start(e, _) => self.on_start(&e)?,
+            limit::Item::End(_) => self.on_end()?,
+            limit::Item::Text(t) => self.on_text(&t)?,
             limit::Item::Eof => return Ok(false),
-            _ => {}
+            limit::Item::Skip => {}
         }
         Ok(true)
     }
 
-    /// One element opens.
-    fn on_start(&mut self, e: &BytesStart<'_>, depth: usize) -> Result<(), String> {
-        match (e.name().as_ref(), depth) {
-            ("nmaprun", 1) => self.on_nmaprun(e),
-            ("port", _) => self.on_port(e, depth),
-            ("state", _) if self.port_depth + 1 == depth => self.on_state(e),
-            ("finished", 3) => on_finished(e),
-            ("hosts", 3) => self.on_hosts(e),
+    /// One element opens: what it is depends on the element around it.
+    fn on_start(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
+        let tag = match self.path.last() {
+            None => self.on_nmaprun(e)?,
+            Some(&parent) => self.child(parent, e)?,
+        };
+        self.text.clear();
+        self.path.push(tag);
+        Ok(())
+    }
+
+    /// An element inside another.
+    fn child(&mut self, parent: Tag, e: &BytesStart<'_>) -> Result<Tag, String> {
+        match parent {
+            Tag::Other => Ok(Tag::Other),
+            Tag::Root => self.in_root(e),
+            Tag::Host => self.in_host(e),
+            Tag::Hostnames => self.host.on_hostname(e).map(|()| Tag::Other),
+            Tag::Ports => self.on_port(e),
+            Tag::Runstats => self.notes.in_runstats(e).map(|()| Tag::Other),
+            _ => self.port.as_mut().map_or(Ok(Tag::Other), |p| p.start(parent, e, self.facts)),
+        }
+    }
+
+    /// Text is kept only inside an element whose text is copied.
+    fn on_text(&mut self, t: &str) -> Result<(), String> {
+        if !self.path.last().is_some_and(|t| t.keeps_text()) {
+            return Ok(());
+        }
+        if self.text.len() + t.len() > self.max_text {
+            return Err(String::from(limit::TOO_LARGE));
+        }
+        self.text.push_str(t);
+        Ok(())
+    }
+
+    /// One element closes.
+    fn on_end(&mut self) -> Result<(), String> {
+        let tag = self.path.pop().unwrap_or(Tag::Other);
+        let parent = self.path.last().copied().unwrap_or(Tag::Other);
+        match (tag, self.port.as_mut()) {
+            (Tag::Port, _) => return self.end_port(),
+            (Tag::Host, _) => self.host = Host::default(),
+            (t, Some(p)) if t.keeps_text() => p.end(t, parent, &self.text, self.facts),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The root: its version is kept, and the head of the CBOM is written, `bomFormat` first.
+    fn on_nmaprun(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
+        self.nmap_version = attr(e, "version")?;
+        self.head();
+        Ok(Tag::Root)
+    }
+
+    /// The elements of the root that matter: hosts, skipped targets and the run's statistics.
+    fn in_root(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
+        match e.name().as_ref() {
+            "host" => {
+                self.notes.timed_out += u64::from(attr(e, "timedout")?.is_some_and(|t| t == "true"));
+                Ok(Tag::Host)
+            }
+            "target" => self.notes.on_target(e).map(|()| Tag::Other),
+            "runstats" => Ok(Tag::Runstats),
+            _ => Ok(Tag::Other),
+        }
+    }
+
+    /// The elements of a host that matter: its address, its names and its ports.
+    fn in_host(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
+        match e.name().as_ref() {
+            "address" => self.host.on_address(e).map(|()| Tag::Other),
+            "hostnames" => Ok(Tag::Hostnames),
+            "ports" => Ok(Tag::Ports),
+            _ => Ok(Tag::Other),
+        }
+    }
+
+    /// A port: only TCP ports are read.
+    fn on_port(&mut self, e: &BytesStart<'_>) -> Result<Tag, String> {
+        if e.name().as_ref() != "port" {
+            return Ok(Tag::Other);
+        }
+        self.port = Port::new(e)?;
+        Ok(if self.port.is_some() { Tag::Port } else { Tag::Other })
+    }
+
+    /// A port closes: an open one is written at once and becomes a service.
+    fn end_port(&mut self) -> Result<(), String> {
+        let Some(p) = self.port.take().filter(Port::is_open) else {
+            return Ok(());
+        };
+        let n = self.notes.services + 1;
+        let kind = p.kind(self.facts);
+        let services = &mut kept(&mut self.services);
+        let links = &mut kept(&mut self.links);
+        let out = Out { json: &mut self.json, services, links };
+        let w = p.write(n, kind, &self.host, self.facts, out);
+        self.notes.on_service(&p, kind, &w, &self.host, self.facts);
+        // A failed write ends the run here, not at the end of the input.
+        self.json.status().map_err(|e| cannot_write(&e))
+    }
+
+    /// Writes the first keys and opens `components`, which the hosts fill as they are read.
+    fn head(&mut self) {
+        let j = &mut self.json;
+        j.begin_object();
+        j.pair("bomFormat", "CycloneDX");
+        j.pair("specVersion", "1.7");
+        j.key("version");
+        j.number(1);
+        j.key("components");
+        j.begin_array();
+    }
+
+    /// Closes `components`, writes the kept services and links, the metadata and the warnings.
+    fn finish(self, tool_version: &str, limits: &Limits) -> io::Result<Summary> {
+        let mut j = self.json;
+        j.end_array();
+        write_kept(&mut j, "services", &self.services);
+        write_kept(&mut j, "dependencies", &self.links);
+        write_metadata(&mut j, self.nmap_version.as_deref(), tool_version, &self.notes);
+        j.end_object();
+        let bytes = j.bytes() + 1;
+        j.finish()?;
+        let services = usize::try_from(self.notes.services).unwrap_or(usize::MAX);
+        Ok(Summary { services, bytes, warnings: self.notes.warnings(bytes, limits) })
+    }
+}
+
+/// A writer that adds entries to a kept array.
+fn kept(buf: &mut Vec<u8>) -> Writer<'_> {
+    let filled = !buf.is_empty();
+    Json::nested(buf, KEPT_DEPTH, filled)
+}
+
+/// One kept array, written whole.
+fn write_kept(j: &mut Writer<'_>, key: &str, kept: &[u8]) {
+    j.key(key);
+    j.begin_array();
+    j.splice(kept);
+    j.end_array();
+}
+
+/// `metadata`: the two tools, nmap and this program, and the scan coverage counts above 0.
+fn write_metadata(j: &mut Writer<'_>, nmap_version: Option<&str>, tool_version: &str, notes: &Notes) {
+    j.key("metadata");
+    j.begin_object();
+    j.key("tools");
+    j.begin_object();
+    j.key("components");
+    j.begin_array();
+    write_tool(j, "nmap", nmap_version);
+    write_tool(j, "nmap-to-cbom", Some(tool_version));
+    j.end_array();
+    j.end_object();
+    write_coverage(j, notes);
+    j.end_object();
+}
+
+/// The scan coverage counts, each only when above 0, and the key only when one is.
+fn write_coverage(j: &mut Writer<'_>, notes: &Notes) {
+    let counts = [("pqchunter:scan:hosts_timed_out", notes.timed_out), ("pqchunter:scan:targets_skipped", notes.skipped)];
+    if counts.iter().all(|(_, n)| *n == 0) {
+        return;
+    }
+    j.key("properties");
+    j.begin_array();
+    for (name, n) in counts.iter().filter(|(_, n)| *n > 0) {
+        j.begin_object();
+        j.pair("name", name);
+        j.pair("value", &n.to_string());
+        j.end_object();
+    }
+    j.end_array();
+}
+
+/// One tool: an application with its name and, when known, its version.
+fn write_tool(j: &mut Writer<'_>, name: &str, version: Option<&str>) {
+    j.begin_object();
+    j.pair("type", "application");
+    j.pair("name", name);
+    j.pair_if("version", version);
+    j.end_object();
+}
+
+/// The counts and the few examples the warnings need; a few bytes, whatever the scan's size.
+#[derive(Default)]
+struct Notes {
+    services: u64,
+    probed: u64,
+    unexplained: u64,
+    hosts_up: u64,
+    hosts_down: u64,
+    hosts_total: u64,
+    timed_out: u64,
+    skipped: u64,
+    skipped_examples: Vec<String>,
+    other: u64,
+    other_examples: Vec<String>,
+    bad_endpoints: u64,
+    /// One warning per certificate whose PEM was not copied.
+    certs: Vec<String>,
+}
+
+impl Notes {
+    /// `<target>`: a target nmap skipped is counted, and the first few are named.
+    fn on_target(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
+        if attr(e, "status")?.is_none_or(|s| s != "skipped") {
+            return Ok(());
+        }
+        let spec = shown(&attr(e, "specification")?.unwrap_or_default());
+        let reason = shown(&attr(e, "reason")?.unwrap_or_default());
+        self.skipped += 1;
+        example(&mut self.skipped_examples, || format!("{spec} ({reason})"));
+        Ok(())
+    }
+
+    /// `runstats`: a scan nmap itself says failed is refused; the host counts are kept.
+    fn in_runstats(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
+        match e.name().as_ref() {
+            "finished" => on_finished(e),
+            "hosts" => {
+                let count = |name| attr(e, name).map(|v| v.and_then(|n| n.parse().ok()).unwrap_or(0));
+                (self.hosts_up, self.hosts_down, self.hosts_total) = (count("up")?, count("down")?, count("total")?);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
 
-    /// One element closes.
-    fn on_end(&mut self, depth: usize) {
-        if depth < self.port_depth {
-            self.port_depth = 0;
+    /// One service was written.
+    fn on_service(&mut self, p: &Port<'_>, kind: Kind, w: &Written, host: &Host, facts: &Facts) {
+        self.services += 1;
+        self.probed += u64::from(p.probed());
+        self.unexplained += u64::from(p.unexplained());
+        self.bad_endpoints += w.bad_endpoints;
+        if w.pem_refused {
+            self.certs.push(format!("the certificate of {} was not copied: it holds a block that is not a certificate", host.place(p.id())));
+        }
+        if kind == Kind::Other {
+            self.other += 1;
+            example(&mut self.other_examples, || format!("{} {}", host.place(p.id()), shown(p.service_name(kind, facts))));
         }
     }
 
-    /// The root: its version is kept, and the head of the CBOM is written, `bomFormat` first.
-    fn on_nmaprun(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        self.nmap_version = attr(e, "version")?;
-        self.head().map_err(|e| cannot_write(&e))
+    /// The warnings, in a fixed order.
+    fn warnings(&self, bytes: u64, limits: &Limits) -> Vec<String> {
+        let mut w: Vec<String> = [self.skipped_text(), self.down_text(), self.timed_out_text(), self.no_sv_text()].into_iter().flatten().collect();
+        w.extend(self.certs.iter().cloned());
+        w.extend([self.other_text(), self.endpoints_text(), self.no_port_text(), size_text(bytes, limits)].into_iter().flatten());
+        w
     }
 
-    /// A port: only TCP ports are read.
-    fn on_port(&mut self, e: &BytesStart<'_>, depth: usize) -> Result<(), String> {
-        let tcp = attr(e, "protocol")?.is_some_and(|p| p == "tcp");
-        self.port_depth = if tcp { depth } else { 0 };
-        Ok(())
+    fn skipped_text(&self) -> Option<String> {
+        (self.skipped > 0).then(|| {
+            format!(
+                "{} target(s) were skipped by nmap: {}; an IPv6 target needs its own nmap run with -6, and an IPv4 target its own run without it",
+                self.skipped,
+                examples(&self.skipped_examples, self.skipped)
+            )
+        })
     }
 
-    /// The state of a TCP port.
-    fn on_state(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        if attr(e, "state")?.is_some_and(|s| s == "open") {
-            self.open_ports += 1;
-        }
-        Ok(())
+    fn down_text(&self) -> Option<String> {
+        (self.hosts_down > 0).then(|| {
+            format!(
+                "{} of {} addresses did not answer host discovery; if a host you expect is missing, scan it again with -Pn",
+                self.hosts_down, self.hosts_total
+            )
+        })
     }
 
-    /// `runstats/hosts`: how many hosts answered.
-    fn on_hosts(&mut self, e: &BytesStart<'_>) -> Result<(), String> {
-        self.hosts_up = attr(e, "up")?.and_then(|n| n.parse().ok()).unwrap_or(0);
-        Ok(())
+    fn timed_out_text(&self) -> Option<String> {
+        (self.timed_out > 0).then(|| format!("{} host(s) timed out; their results may be incomplete", self.timed_out))
     }
 
-    /// Writes the first keys and opens `components`, which the hosts fill as they are read.
-    fn head(&mut self) -> io::Result<()> {
-        let j = &mut self.json;
-        j.begin_object()?;
-        j.key("bomFormat")?;
-        j.string("CycloneDX")?;
-        j.key("specVersion")?;
-        j.string("1.7")?;
-        j.key("version")?;
-        j.number(1)?;
-        j.key("components")?;
-        j.begin_array()
+    /// No open port was probed, and nmap knows some open port by its number alone.
+    fn no_sv_text(&self) -> Option<String> {
+        (self.probed == 0 && self.unexplained > 0)
+            .then(|| String::from("nmap ran without -sV, so SSH or TLS on unusual ports may be missed; the documented command uses -sV"))
     }
 
-    /// Closes `components`, writes the rest of the CBOM and the warnings.
-    fn finish(mut self, tool_version: &str, limits: &Limits) -> io::Result<Summary> {
-        let j = &mut self.json;
-        j.end_array()?;
-        j.key("services")?;
-        j.begin_array()?;
-        j.end_array()?;
-        j.key("dependencies")?;
-        j.begin_array()?;
-        j.end_array()?;
-        write_metadata(j, self.nmap_version.as_deref(), tool_version)?;
-        j.end_object()?;
-        let bytes = j.bytes() + 1;
-        self.json.finish()?;
-        Ok(Summary { services: 0, bytes, warnings: warnings(self.open_ports, self.hosts_up, bytes, limits) })
+    fn other_text(&self) -> Option<String> {
+        (self.other > 0).then(|| {
+            format!(
+                "{} other open ports were not SSH or TLS as far as nmap could tell (for example {})",
+                self.other,
+                examples(&self.other_examples, self.other)
+            )
+        })
+    }
+
+    fn endpoints_text(&self) -> Option<String> {
+        (self.bad_endpoints > 0).then(|| {
+            format!("{} endpoint(s) were not written because nmap gave an address, host name or port that is not valid", self.bad_endpoints)
+        })
+    }
+
+    fn no_port_text(&self) -> Option<String> {
+        (self.services == 0)
+            .then(|| format!("no open port was found on the {} host(s) that answered, so the CBOM lists no service", self.hosts_up))
     }
 }
 
-/// `metadata`: the two tools, nmap and this program.
-fn write_metadata<W: Write>(j: &mut Json<W>, nmap_version: Option<&str>, tool_version: &str) -> io::Result<()> {
-    j.key("metadata")?;
-    j.begin_object()?;
-    j.key("tools")?;
-    j.begin_object()?;
-    j.key("components")?;
-    j.begin_array()?;
-    write_tool(j, "nmap", nmap_version)?;
-    write_tool(j, "nmap-to-cbom", Some(tool_version))?;
-    j.end_array()?;
-    j.end_object()?;
-    j.end_object()
-}
-
-/// One tool: an application with its name and, when known, its version.
-fn write_tool<W: Write>(j: &mut Json<W>, name: &str, version: Option<&str>) -> io::Result<()> {
-    j.begin_object()?;
-    j.key("type")?;
-    j.string("application")?;
-    j.key("name")?;
-    j.string(name)?;
-    if let Some(v) = version {
-        j.key("version")?;
-        j.string(v)?;
-    }
-    j.end_object()
-}
-
-/// The warnings, in a fixed order.
-fn warnings(open_ports: u64, hosts_up: u64, bytes: u64, limits: &Limits) -> Vec<String> {
-    let mut w = Vec::new();
-    if open_ports == 0 {
-        w.push(format!("no open port was found on the {hosts_up} host(s) that answered, so the CBOM lists no service"));
-    }
-    if bytes > limits.warn_output {
-        w.push(format!(
+/// The size warning, when the output is over the limit.
+fn size_text(bytes: u64, limits: &Limits) -> Option<String> {
+    (bytes > limits.warn_output).then(|| {
+        format!(
             "the CBOM is {} MiB, but PQCHunter reads at most 16 MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path",
             bytes.div_ceil(MIB)
-        ));
+        )
+    })
+}
+
+/// Keeps one more example while there are fewer than `EXAMPLES`.
+fn example(list: &mut Vec<String>, make: impl FnOnce() -> String) {
+    if list.len() < EXAMPLES {
+        list.push(make());
     }
-    w
+}
+
+/// The examples joined by `, `, with `...` when there were more.
+fn examples(list: &[String], total: u64) -> String {
+    let more = if total > list.len() as u64 { ", ..." } else { "" };
+    format!("{}{more}", list.join(", "))
+}
+
+/// A value as a warning shows it: at most 300 bytes, and every character that is not printable
+/// ASCII written as `\u{...}`, so no control or bidi character reaches the terminal.
+fn shown(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if out.len() >= SHOWN {
+            break;
+        }
+        match c {
+            ' '..='~' => out.push(c),
+            _ => out.extend(c.escape_unicode()),
+        }
+    }
+    out
 }
 
 /// `runstats/finished`: a scan nmap itself says failed is refused.
@@ -225,15 +480,19 @@ fn on_finished(e: &BytesStart<'_>) -> Result<(), String> {
     }
 }
 
-/// The value of one attribute, unescaped; the first one when the name is given twice. The reader
-/// has already read every attribute and value of the element, so an error here means the same
-/// broken element it would have refused.
+/// The value of one attribute, unescaped; the first one when the name is given twice. Read
+/// without quick-xml's duplicate check, as every attribute is. The reader has already read every
+/// attribute and value of the element, so an error here means the same broken element it would
+/// have refused.
 fn attr(e: &BytesStart<'_>, name: &str) -> Result<Option<String>, String> {
-    let broken = |_| String::from("not valid nmap XML");
-    let Some(a) = e.try_get_attribute(name).map_err(broken)? else {
-        return Ok(None);
-    };
-    a.normalized_value(XmlVersion::Implicit1_0).map(|v| Some(v.into_owned())).map_err(|_| String::from(limit::ENTITIES))
+    for a in e.attributes().with_checks(false) {
+        let a = a.map_err(|_| String::from("not valid nmap XML"))?;
+        if a.key.as_ref() == name {
+            let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|_| String::from(limit::ENTITIES))?;
+            return Ok(Some(v.into_owned()));
+        }
+    }
+    Ok(None)
 }
 
 // Each assert counts towards the complexity limit, so the limit is for the code, not its tests.

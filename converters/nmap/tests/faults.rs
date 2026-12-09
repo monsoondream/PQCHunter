@@ -331,3 +331,58 @@ fn an_nmap_error_is_refused() {
 fn a_file_that_is_not_nmap_is_refused() {
     refuses_text("not-nmap", b"<?xml version=\"1.0\"?>\n<svg/>\n", "this is not nmap XML (no nmaprun element)");
 }
+
+// A real scan cut at 200 evenly spaced bytes: each copy is refused with exit 2 and leaves no new
+// file, or, cut after the end tag, converts to a whole CBOM. Never a panic or a partial output.
+
+/// The texts a cut file may be refused with.
+const CUT_TEXTS: [&str; 4] = [ENDS_EARLY, "not valid nmap XML at byte ", "this is not nmap XML (no nmaprun element)", NOT_UTF8];
+
+#[test]
+fn a_real_scan_cut_at_200_points_is_refused_cleanly() {
+    let full = fs::read(data("ubuntu-nmap7.94.xml")).unwrap();
+    assert!(full.len() > 10_000, "the real sample is there");
+    let d = Dir::new("cut");
+    let input = d.path("scan.xml");
+    for i in 0..200 {
+        let at = i * full.len() / 200;
+        fs::write(&input, &full[..at]).unwrap();
+        let out = d.old_out();
+        let o = run([Path::new("-o"), &out, &input]);
+        let err = stderr(&o);
+        assert!(!err.contains("panicked"), "cut at {at}: {err}");
+        match o.status.code() {
+            Some(2) => {
+                assert!(CUT_TEXTS.iter().any(|t| err.contains(t)), "cut at {at}: {err}");
+                assert_eq!(fs::read(&out).unwrap(), OLD, "cut at {at}: the old OUT is kept");
+            }
+            Some(0) => {
+                let t = fs::read_to_string(&out).unwrap();
+                assert!(t.starts_with("{\n  \"bomFormat\"") && t.ends_with("}\n"), "cut at {at}: a whole CBOM");
+            }
+            other => panic!("cut at {at}: exit {other:?}: {err}"),
+        }
+        let parts: Vec<String> = d.names().into_iter().filter(|n| n.ends_with(".part")).collect();
+        assert!(parts.is_empty(), "cut at {at}: {parts:?}");
+    }
+}
+
+// A scan that did not finish everywhere: the counts are written, the file is still made (exit 0),
+// and the user is told on stderr.
+
+#[test]
+fn a_scan_with_timed_out_hosts_and_skipped_targets_writes_the_counts() {
+    let d = Dir::new("coverage");
+    let out = d.path("out.cbom.json");
+    let o = run([Path::new("-o"), &out, &data("edge-cases.xml")]);
+    let err = stderr(&o);
+    assert_eq!(o.status.code(), Some(0), "stderr: {err}");
+    assert!(err.contains("(11 services)"), "{err}");
+    assert!(err.contains("warning: 1 host(s) timed out; their results may be incomplete"), "{err}");
+    assert!(err.contains("warning: 1 target(s) were skipped by nmap: 2001:db8::99 (invalid)"), "{err}");
+    let t = fs::read_to_string(&out).unwrap();
+    assert!(t.contains("\"name\": \"pqchunter:scan:hosts_timed_out\",\n        \"value\": \"1\""), "{t}");
+    assert!(t.contains("\"name\": \"pqchunter:scan:targets_skipped\",\n        \"value\": \"1\""), "{t}");
+    assert!(!t.contains("PRIVATE KEY"), "the key in the scan is never copied");
+    assert!(!err.contains("PRIVATE") && !err.contains("BEGIN"), "no certificate text on stderr: {err}");
+}
