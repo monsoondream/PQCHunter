@@ -159,6 +159,8 @@ fn help_and_version_exit_0() {
     let o = run(["--help"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains("nmap-to-cbom -o OUT.cbom.json SCAN.xml"), "{}", stdout(&o));
+    // The help reminds the user to scan only what they may scan.
+    assert!(stdout(&o).contains("Only scan networks you are allowed to scan."), "{}", stdout(&o));
     let o = run(["--version"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert!(stdout(&o).contains(env!("CARGO_PKG_VERSION")), "{}", stdout(&o));

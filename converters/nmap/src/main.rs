@@ -20,7 +20,8 @@ const USAGE: &str = "usage: nmap-to-cbom -o OUT.cbom.json SCAN.xml
 
 Copies what nmap saw (SSH algorithms, TLS versions, suites, groups and certificates) from
 nmap's XML (-oX) into a CycloneDX 1.7 CBOM for pqchunter-cli all --path. It rates nothing.
-Exit 0 means OUT was written; every failure is exit 2 and leaves no new file.";
+Exit 0 means OUT was written; every failure is exit 2 and leaves no new file.
+Only scan networks you are allowed to scan.";
 
 /// What the command line asks for.
 enum Cmd {
