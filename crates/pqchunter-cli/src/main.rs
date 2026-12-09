@@ -106,22 +106,97 @@ fn keep_relevant_errors(path: &str, mut outs: Vec<CollectorOutput>) -> Vec<Colle
     outs
 }
 
-/// Streams the CBOM to the output file or stdout through one buffer, without building it in memory first.
+/// Size of the one buffer the report goes through.
+const WRITE_BUF: usize = 64 * 1024;
+
+/// Builds the CBOM, then streams it to the output file or stdout through one 64 KiB buffer.
 fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], system: &[(String, String)]) -> Result<(), String> {
     let serial = format!("urn:uuid:{}", Uuid::new_v4());
     let ts = Utc::now().to_rfc3339();
     let write = |w: &mut dyn Write| -> io::Result<()> {
-        let mut w = BufWriter::with_capacity(64 * 1024, w);
-        write_cyclonedx_1_6(&mut w, target, outputs, &serial, &ts, env!("CARGO_PKG_VERSION"), system).map_err(io::Error::from)?;
-        w.write_all(b"\n")?;
-        w.flush()
+        write_cyclonedx_1_6(&mut *w, target, outputs, &serial, &ts, env!("CARGO_PKG_VERSION"), system).map_err(io::Error::from)?;
+        w.write_all(b"\n")
     };
     match file {
-        Some(path) => fs::File::create(path)
-            .and_then(|mut f| write(&mut f))
-            .map_err(|e| format!("Failed to write output file {}: {e}", path.display())),
-        None => write(&mut io::stdout().lock()).map_err(|e| format!("Failed to write the CycloneDX report: {e}")),
+        Some(path) => write_atomic(path, write),
+        None => {
+            let mut w = BufWriter::with_capacity(WRITE_BUF, io::stdout().lock());
+            write(&mut w).and_then(|()| w.flush()).map_err(|e| format!("Failed to write the CycloneDX report: {e}"))
+        }
     }
+}
+
+/// Writes a file so that a failed write never destroys the old one. The text goes to a side file
+/// `OUT.<process id>.part`, which is synced and then renamed over `OUT`. On any error the side
+/// file is removed and `OUT` is left exactly as it was.
+///
+/// An `OUT` that exists and is not a plain file (a device such as /dev/null, or a pipe) cannot
+/// be replaced by a rename, so it is written straight.
+fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
+    let fail = |e: io::Error| format!("cannot write {}: {e}", out.display());
+    match fs::metadata(out) {
+        // On Unix a rename would replace a read-only file and on Windows it would fail, so it is
+        // refused first and every system behaves the same.
+        Ok(m) if m.permissions().readonly() => return Err(format!("cannot write {}: it is read-only", out.display())),
+        Ok(m) if !m.is_file() => return write_straight(out, body).map_err(fail),
+        _ => {}
+    }
+    let mut name = out.as_os_str().to_owned();
+    name.push(format!(".{}.part", process::id()));
+    let part = PathBuf::from(name);
+    // `create_new` fails when the name exists, even as a link, so a link planted there is never
+    // followed. A side file left by a stopped run has another process id and never blocks.
+    let file = match fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(format!("{} already exists; remove it", part.display())),
+        Err(e) => return Err(fail(e)),
+    };
+    fill_and_sync(file, body).and_then(|()| rename_into_place(&part, out)).map_err(|e| {
+        let _ = fs::remove_file(&part);
+        fail(e)
+    })
+}
+
+/// Writes straight into a file that is not a plain file, such as a device or a pipe.
+fn write_straight(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut w = BufWriter::with_capacity(WRITE_BUF, fs::OpenOptions::new().write(true).open(out)?);
+    body(&mut w)?;
+    w.flush()
+}
+
+/// Writes the text through one buffer, then syncs it to disk, so a crash after the rename cannot
+/// leave an empty file.
+fn fill_and_sync(file: fs::File, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut w = BufWriter::with_capacity(WRITE_BUF, file);
+    body(&mut w)?;
+    w.into_inner().map_err(io::IntoInnerError::into_error)?.sync_all()
+}
+
+/// Renames the side file over `OUT`. On Windows a virus scanner or indexer can hold a file for a
+/// moment, so a rename refused for that reason is tried again, up to 5 more times, 100 ms apart.
+fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
+    for _ in 0..5 {
+        match fs::rename(part, out) {
+            Err(e) if held_by_another_program(&e) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            done => return done,
+        }
+    }
+    fs::rename(part, out)
+}
+
+/// True on Windows when a file is held open by another program (access denied or a sharing
+/// violation); never on other systems.
+fn held_by_another_program(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32))
+}
+
+/// True when the output file already exists and is one of the named files (after links and
+/// `..` are resolved), so writing the report would replace a file that is scanned.
+fn output_is_scanned(out: &Path, paths: &[String]) -> bool {
+    let Ok(out) = fs::canonicalize(out) else {
+        return false;
+    };
+    paths.iter().any(|p| fs::canonicalize(p).is_ok_and(|c| c == out))
 }
 
 /// True when nothing could be read: no target was found, or every target failed to open.
@@ -560,6 +635,10 @@ fn main() {
                 }
             }
 
+            if output_file.as_deref().is_some_and(|o| output_is_scanned(o, &paths)) {
+                say!("Error: --output names a file that is scanned; choose another name");
+                process::exit(EXIT_ERROR);
+            }
             if paths.is_empty() {
                 paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
             }
@@ -905,5 +984,188 @@ mod unscanned_tests {
         let text = why(Ok(Head { bytes: b"just some notes\n".to_vec(), cut: false }));
         assert!(text.starts_with("its content is not a configuration file of a supported program"), "{text}");
         assert!(text.ends_with("so nothing was scanned"), "{text}");
+    }
+}
+
+/// The report file is written to a side file and renamed into place, so a failed write never
+/// destroys the old report and a name planted next to it is never followed.
+#[cfg(test)]
+mod write_atomic_tests {
+    use super::*;
+
+    const OLD: &[u8] = b"the old report\n";
+
+    /// A folder of its own for one test, removed at the end. Tests run as threads of one process,
+    /// so each needs its own folder: they all share one process id and so one side-file name.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("pqchunter-write-atomic-{tag}-{}", process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+
+        /// The report file, holding the old report.
+        fn old_out(&self) -> PathBuf {
+            let out = self.0.join("r.cdx.json");
+            fs::write(&out, OLD).unwrap();
+            out
+        }
+
+        /// Every name in the folder, sorted.
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The side file this process writes before the rename.
+    fn part(out: &Path) -> PathBuf {
+        PathBuf::from(format!("{}.{}.part", out.display(), process::id()))
+    }
+
+    /// Makes a file writable again, so it can be removed on every system.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn make_writable(p: &Path) {
+        let mut perm = fs::metadata(p).unwrap().permissions();
+        perm.set_readonly(false);
+        fs::set_permissions(p, perm).unwrap();
+    }
+
+    #[test]
+    fn a_normal_write_replaces_the_old_report_and_leaves_no_side_file() {
+        let d = Dir::new("normal");
+        let out = d.old_out();
+        write_atomic(&out, |w| w.write_all(b"the new report\n")).expect("the write succeeds");
+        assert_eq!(fs::read(&out).unwrap(), b"the new report\n");
+        assert_eq!(d.names(), ["r.cdx.json"], "no side file is left");
+    }
+
+    #[test]
+    fn a_new_report_is_written_where_none_was() {
+        let d = Dir::new("fresh");
+        let out = d.0.join("r.cdx.json");
+        write_atomic(&out, |w| w.write_all(b"first\n")).expect("the write succeeds");
+        assert_eq!(fs::read(&out).unwrap(), b"first\n");
+        assert_eq!(d.names(), ["r.cdx.json"]);
+    }
+
+    #[test]
+    fn a_write_that_fails_in_the_middle_keeps_the_old_report() {
+        let d = Dir::new("middle");
+        let out = d.old_out();
+        let err = write_atomic(&out, |w| {
+            w.write_all(b"half of the new rep")?;
+            Err(io::Error::other("disk full"))
+        })
+        .expect_err("the write fails");
+        assert_eq!(err, format!("cannot write {}: disk full", out.display()));
+        assert_eq!(fs::read(&out).unwrap(), OLD, "the old report is byte-identical");
+        assert_eq!(d.names(), ["r.cdx.json"], "the side file is removed");
+    }
+
+    #[test]
+    fn a_missing_folder_fails_cleanly() {
+        let d = Dir::new("missing");
+        let out = d.0.join("no-such-folder").join("r.cdx.json");
+        let err = write_atomic(&out, |w| w.write_all(b"new\n")).expect_err("the folder is missing");
+        assert!(err.starts_with(&format!("cannot write {}: ", out.display())), "{err}");
+        assert!(d.names().is_empty(), "nothing is written: {:?}", d.names());
+    }
+
+    #[test]
+    fn a_read_only_report_is_refused_on_every_system() {
+        let d = Dir::new("read-only");
+        let out = d.old_out();
+        let mut perm = fs::metadata(&out).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&out, perm).unwrap();
+        let err = write_atomic(&out, |w| w.write_all(b"new\n"));
+        let names = d.names();
+        let kept = fs::read(&out).unwrap();
+        make_writable(&out);
+        assert_eq!(err, Err(format!("cannot write {}: it is read-only", out.display())));
+        assert_eq!(kept, OLD, "the old report is byte-identical");
+        assert_eq!(names, ["r.cdx.json"], "no side file is left");
+    }
+
+    #[test]
+    fn a_side_file_planted_with_this_process_id_is_refused_and_left_alone() {
+        let d = Dir::new("planted");
+        let out = d.old_out();
+        let planted = part(&out);
+        fs::write(&planted, b"planted\n").unwrap();
+        let err = write_atomic(&out, |w| w.write_all(b"new\n"));
+        assert_eq!(err, Err(format!("{} already exists; remove it", planted.display())));
+        assert_eq!(fs::read(&out).unwrap(), OLD, "the old report is byte-identical");
+        assert_eq!(fs::read(&planted).unwrap(), b"planted\n", "the planted file is not written to");
+        let mut want = vec![format!("r.cdx.json.{}.part", process::id()), String::from("r.cdx.json")];
+        want.sort();
+        assert_eq!(d.names(), want, "no other side file is made");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_as_the_side_file_is_never_followed() {
+        let d = Dir::new("link");
+        let out = d.old_out();
+        let target = d.0.join("target.txt");
+        fs::write(&target, b"someone else's file\n").unwrap();
+        let planted = part(&out);
+        std::os::unix::fs::symlink(&target, &planted).unwrap();
+        let err = write_atomic(&out, |w| w.write_all(b"new\n"));
+        assert_eq!(err, Err(format!("{} already exists; remove it", planted.display())));
+        assert_eq!(fs::read(&target).unwrap(), b"someone else's file\n", "the link's target is unchanged");
+        assert!(fs::symlink_metadata(&planted).unwrap().file_type().is_symlink(), "the link is left as it was");
+        assert_eq!(fs::read(&out).unwrap(), OLD, "the old report is byte-identical");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_planted_as_the_side_file_creates_nothing() {
+        let d = Dir::new("dangling");
+        let out = d.old_out();
+        let target = d.0.join("would-be-created.txt");
+        let planted = part(&out);
+        std::os::unix::fs::symlink(&target, &planted).unwrap();
+        let err = write_atomic(&out, |w| w.write_all(b"new\n"));
+        assert_eq!(err, Err(format!("{} already exists; remove it", planted.display())));
+        assert!(fs::symlink_metadata(&target).is_err(), "nothing is made through the link");
+        assert_eq!(fs::read(&out).unwrap(), OLD);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_is_written_straight_without_a_side_file() {
+        let out = Path::new("/dev/null");
+        write_atomic(out, |w| w.write_all(b"new\n")).expect("a device is written straight");
+        assert!(fs::symlink_metadata(part(out)).is_err(), "no side file is made next to a device");
+        assert!(!fs::metadata(out).unwrap().is_file(), "the device is still a device");
+    }
+
+    #[test]
+    fn a_side_file_left_by_another_process_does_not_block() {
+        let d = Dir::new("leftover");
+        let out = d.old_out();
+        // No running process has id 0 or the largest id, so neither is this one's.
+        let leftovers = [d.0.join("r.cdx.json.0.part"), d.0.join(format!("r.cdx.json.{}.part", u32::MAX))];
+        for l in &leftovers {
+            fs::write(l, b"left by a killed run\n").unwrap();
+        }
+        write_atomic(&out, |w| w.write_all(b"new\n")).expect("an old leftover never blocks");
+        assert_eq!(fs::read(&out).unwrap(), b"new\n");
+        for l in &leftovers {
+            assert_eq!(fs::read(l).unwrap(), b"left by a killed run\n", "a leftover is not touched");
+        }
+        assert!(fs::symlink_metadata(part(&out)).is_err(), "this run's side file is gone");
     }
 }

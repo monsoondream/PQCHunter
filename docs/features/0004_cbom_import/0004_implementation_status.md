@@ -16,7 +16,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 2 | Existing bug B1: a failed stderr or stdout write never aborts | Done | 2026-12-09. A `say!` macro in main.rs writes to a locked stderr and drops the error; all 26 `eprintln!` became `say!` and `--version` writes with `writeln!` to stdout; no `eprintln!` or `println!` left in the CLI source; A, X and U pass |
 | 3 | Existing bug B2: a non-UTF-8 argument is refused | Done | 2026-12-09. A new `utf8_args()` in main.rs reads `env::args_os` and turns each argument into a `String`; the first one that is not UTF-8 stops the run with one `say!` line and exit 2, before any argument is acted on; A, X and U pass |
 | 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Done | 2026-12-09. `walk::try_read_head` keeps why a head was not read (`Unread`); `all` reads a named file's head once, then `readers.identify`; `unscanned_why` gives the reason; the summary counts NOT SCANNED notes; usage.md updated; A, X and U pass (U unchanged: the fixture scan has no NOT SCANNED note) |
-| 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Not started | |
+| 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Done | 2026-12-09. A new `write_atomic` in main.rs writes `OUT.<pid>.part` (`create_new`, 64 KiB buffer, `sync_all`), renames it over `OUT` (retried on Windows), removes it on error and refuses a read-only `OUT`; `all` refuses an `--output` that is one of its paths before the scan; the `write_report` comment corrected; A, X and U pass (U unchanged) |
 | 6 | Existing bug B5: the merge never opens a network place as a path | Not started | |
 | 7 | Windows CI lints and unit-tests the CLI | Not started | |
 | 8 | Size gates in CI | Not started | |
@@ -75,6 +75,12 @@ Step 4 (B3):
 - **Rule packs and the binary scanner still run first** on a named file whose head was not read, as before (a program larger than 16 MiB is still scanned); the reason is given only when neither finds anything.
 - **"No such file or folder" only for `NotFound`:** before, any path for which `Path::exists` was false got it; now any other open error (for example a name below a file, `ENOTDIR`) gives "cannot be read: {the system's error}".
 - **No e2e test for a folder named as a file:** `all` sends a folder to the folder walk before the head read, so a folder never reaches `unscanned_why`; `NotRegular` for a folder is covered by the walk.rs unit test only.
+
+Step 5 (B4):
+
+- **An `OUT` that exists and is not a plain file** (a device such as `/dev/null`, or a pipe) is written straight, with no `.part`, because a rename would replace the device or pipe with a plain file; the old e2e case `--output /dev/null` keeps working. A unit test (Unix, `/dev/null`) checks it. LLD 9.8 says so in one sentence.
+- **Error text:** a failed write now says `cannot write {OUT}: {reason}` (before: `Failed to write output file {OUT}: {reason}`); a planted side file gives `{OUT}.{pid}.part already exists; remove it`. A failed write to stdout keeps its old text.
+- **The output-is-input check** runs in `all` only (on every path it names, with or without `--path`); the other subcommands do not take `--path`.
 
 ## Saved nmap scans
 

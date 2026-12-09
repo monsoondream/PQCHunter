@@ -1098,3 +1098,135 @@ fn the_summary_counts_not_scanned_notes() {
     assert_eq!(err.matches("[CHECK] NOT SCANNED ").count(), 3, "{err}");
     assert!(err.ends_with("; 3 NOT SCANNED note(s), see pqchunter:error_* in the report\n"), "{err}");
 }
+
+/// The old report kept in an `--output` file before a run.
+const OLD_REPORT: &[u8] = b"{\"the old\": \"report\"}\n";
+
+/// The one line printed when `--output` names a file that is also scanned.
+const OUTPUT_IS_INPUT: &str = "Error: --output names a file that is scanned; choose another name";
+
+/// Runs the binary from folder `dir`, so relative paths are read from there.
+fn run_in(dir: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(dir).output().expect("binary runs")
+}
+
+/// Every name in a folder, sorted.
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+/// Makes a file writable again, so the test folder can be removed on every system.
+#[allow(clippy::permissions_set_readonly_false)]
+fn make_writable(p: &std::path::Path) {
+    let mut perm = std::fs::metadata(p).unwrap().permissions();
+    perm.set_readonly(false);
+    std::fs::set_permissions(p, perm).unwrap();
+}
+
+#[test]
+fn an_output_in_a_missing_folder_fails_cleanly() {
+    let t = Temp::new("out-missing");
+    let out = t.0.join("no-such-folder").join("r.cdx.json");
+    let path = out.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 2, "{err}");
+    assert!(err.contains(&format!("cannot write {path}: ")), "{err}");
+    assert!(!err.contains("[OK] Wrote"), "{err}");
+    assert!(names_in(&t.0).is_empty(), "nothing is written: {:?}", names_in(&t.0));
+}
+
+#[test]
+fn a_read_only_output_is_refused_and_kept_on_every_system() {
+    let t = Temp::new("out-read-only");
+    let out = t.0.join("r.cdx.json");
+    std::fs::write(&out, OLD_REPORT).unwrap();
+    let mut perm = std::fs::metadata(&out).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&out, perm).unwrap();
+    let path = out.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
+    let kept = std::fs::read(&out).unwrap();
+    let names = names_in(&t.0);
+    make_writable(&out);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 2, "{err}");
+    assert!(err.contains(&format!("cannot write {path}: it is read-only")), "{err}");
+    assert_eq!(kept, OLD_REPORT, "the old report is byte-identical");
+    assert_eq!(names, ["r.cdx.json"], "no .part file is left");
+}
+
+/// Checks that a run was refused before any scan, with exit 2, and left `input` as it was.
+fn assert_refused_before_the_scan(o: &Output, input: &std::path::Path, body: &[u8], how: &str) {
+    let err = stderr(o);
+    assert_eq!(code(o), 2, "{how}: {err}");
+    assert!(err.contains(OUTPUT_IS_INPUT), "{how}: {err}");
+    assert!(!err.contains("Result:") && !err.contains("[OK] Wrote") && !err.contains("PASS"), "{how}: refused before the scan: {err}");
+    assert!(o.stdout.is_empty(), "{how}: no report on stdout");
+    assert_eq!(std::fs::read(input).unwrap(), body, "{how}: the scanned file is unchanged");
+}
+
+#[test]
+fn an_output_that_names_a_scanned_file_is_refused_before_the_scan() {
+    let t = Temp::new("out-is-input");
+    let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
+    let input = t.0.join("nginx.conf");
+    std::fs::write(&input, &body).unwrap();
+    let abs = input.to_string_lossy().into_owned();
+    let cases: [(&str, [&str; 6]); 5] = [
+        ("the same absolute path", ["--no-live-openssl", "--output", &abs, "all", "--path", &abs]),
+        ("the same path without --path", ["--no-live-openssl", "--no-system-ca", "--output", &abs, "all", &abs]),
+        ("the same relative path", ["--no-live-openssl", "--output", "nginx.conf", "all", "--path", "nginx.conf"]),
+        ("./ before the name", ["--no-live-openssl", "--output", "./nginx.conf", "all", "--path", "nginx.conf"]),
+        ("relative output, absolute input", ["--no-live-openssl", "--output", "nginx.conf", "all", "--path", &abs]),
+    ];
+    for (how, args) in cases {
+        assert_refused_before_the_scan(&run_in(&t.0, &args), &input, &body, how);
+    }
+    // An absolute output and a relative input, through a parent folder.
+    let sub = t.0.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let o = run_in(&sub, &["--no-live-openssl", "--output", &abs, "all", "--path", "../nginx.conf"]);
+    assert_refused_before_the_scan(&o, &input, &body, "absolute output, ../ input");
+    assert_eq!(names_in(&t.0), ["nginx.conf", "sub"], "no .part file is left");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_that_links_to_a_scanned_file_is_refused_before_the_scan() {
+    let t = Temp::new("out-links-to-input");
+    let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
+    let input = t.0.join("nginx.conf");
+    std::fs::write(&input, &body).unwrap();
+    let link = t.0.join("report.cdx.json");
+    std::os::unix::fs::symlink(&input, &link).unwrap();
+    let (input_s, link_s) = (input.to_string_lossy().into_owned(), link.to_string_lossy().into_owned());
+    // The output is a link to the scanned file, and the other way round.
+    let o = run(&["--no-live-openssl", "--output", &link_s, "all", "--path", &input_s]);
+    assert_refused_before_the_scan(&o, &input, &body, "output is a link to the input");
+    let o = run(&["--no-live-openssl", "--output", &input_s, "all", "--path", &link_s]);
+    assert_refused_before_the_scan(&o, &input, &body, "input is a link to the output");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is left as it was");
+    assert_eq!(names_in(&t.0), ["nginx.conf", "report.cdx.json"], "no .part file is left");
+}
+
+#[test]
+fn a_normal_run_replaces_the_output_and_an_old_part_file_does_not_block() {
+    let t = Temp::new("out-replace");
+    let out = t.0.join("r.cdx.json");
+    std::fs::write(&out, OLD_REPORT).unwrap();
+    // Left by a run that was stopped: its process id is not this run's (no process has id 0).
+    let leftover = t.0.join("r.cdx.json.0.part");
+    std::fs::write(&leftover, b"left by a killed run\n").unwrap();
+    let path = out.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--target", "host1", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 0, "{err}");
+    assert!(err.contains(&format!("[OK] Wrote CycloneDX 1.6 CBOM to {path}")), "{err}");
+    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).expect("the new report is whole JSON");
+    assert_eq!(bom["metadata"]["component"]["name"], "host1", "the old report is replaced");
+    assert_eq!(std::fs::read(&leftover).unwrap(), b"left by a killed run\n", "the leftover is not touched");
+    assert_eq!(names_in(&t.0), ["r.cdx.json", "r.cdx.json.0.part"], "no new .part file is left");
+}
