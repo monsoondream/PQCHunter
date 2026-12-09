@@ -1,0 +1,162 @@
+# 0004 CBOM import: implementation status
+
+Last updated: 2026-12-09
+
+Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branch `backup/0004-before-cbom-import` at `e0643f3` (to be made in step 1). Draft pull request into `develop`: to be opened in step 1, with the user's OK.
+
+| # | Step | Status | Notes |
+|---|------|--------|-------|
+| 0 | Design (revision 2) | Done | 2026-12-08. Code claims checked against `e0643f3`; real nmap 7.94, 7.993 and 7.80 scans of local test containers; the IANA pairs checked with OpenSSL 3.0.13 (`openssl ciphers -stdname`): 155 pairs, all on plain rows, 170 unique names with the Go and legacy rows |
+| 0a | LLD, plan, status and rollback written | Done | 2026-12-09. The sample report in LLD 7.2 was made by running today's raters on the real 7.94 sample's lists |
+| 0b | Two reviews of the four documents | Done | 2026-12-09: code facts checked again against `e0643f3`; decisions 34 to 38 added |
+| 0c | Design revision 3: the converter | Done | 2026-12-09: `pqchunter-cli` never learns another tool's format; converters are ultra-small Rust programs in `converters/<tool>/` with their facts in a file, with their own workflow and release. Sizes measured with probes (LLD 10.5) |
+| 0d | Hardening pass | Done | 2026-12-09: four reviews (maintainability and KISS; stability and faults; performance, size and I/O; security and fuzzing), applied as listed under "Changes from the plan". Steps renumbered: the bug fixes are steps 2 to 6 and the size gates step 8; the other steps follow as 7 and 9 to 22 |
+| 1 | Baseline: backup, saved scans, outputs, sizes, first commit, draft pull request | Not started | |
+| 2 | Existing bug B1: a failed stderr write never aborts | Not started | |
+| 3 | Existing bug B2: a non-UTF-8 argument is refused | Not started | |
+| 4 | Existing bug B3: the right "not scanned" reason and count | Not started | |
+| 5 | Existing bug B4: a failed `--output` write keeps the old report | Not started | |
+| 6 | Existing bug B5: the merge never opens a network place as a path | Not started | |
+| 7 | Windows CI lints and unit-tests the CLI | Not started | |
+| 8 | Size gates in CI | Not started | |
+| 9 | Colour and bidi escapes in every report | Not started | |
+| 10 | Seen rule in core | Not started | |
+| 11 | IANA TLS 1.2 names in core | Not started | |
+| 12 | SSH KEXINIT facts in configs | Not started | |
+| 13 | Certificates from bytes | Not started | |
+| 14 | CBOM checker reads 1.7 and services | Not started | |
+| 15 | CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Not started | |
+| 16 | Converter skeleton: input limits, streaming writer, output file | Not started | |
+| 17 | nmap mapping, real samples, golden outputs, nmap on Windows | Not started | |
+| 18 | Importer glue and the hook in `all` | Not started | |
+| 19 | Fuzz targets, dictionaries, replay tests | Not started | |
+| 20 | Converter release workflow and the shared signing action | Not started | |
+| 21 | Docs | Not started | |
+| 22 | Final checks, long fuzz, sizes, performance, checks by hand | Not started | |
+
+No commits on the branch yet. Step 1's commit is the first: these four documents with the step 1 numbers.
+
+## Changes from the plan
+
+Changes made while building go here, each with its reason. The hardening pass of 2026-12-09 (row 0d) changed the design before any code:
+
+- **Dropped:** the converter's `--facts` option and `keeps()` (a replaced facts file could drop a rename and hide a FAIL); the profile marker and `read::profile` (replaced by the rule "a property name never changes meaning; a new meaning gets a new name", decision 47); the converter's timestamp and `time.rs` (decision 48); `convert_with` (one `convert` with a `Limits` value); decisions 21, 29, 33, 40 and 45; the LLD sections then numbered 3.3, 15.1, 15.3 and 15.4 (numbers from before the pass; today's 3.3 is the decision record and section 15 is one table) and the duplicate table of 8.1.
+- **Bugs that exist today** became their own early steps 2 to 6 (LLD 8.5): stderr write abort (exit 134), non-UTF-8 argument panic, wrong "not scanned" reason for unreadable, pipe, empty or large files, `--output` destroyed by a failed write, places canonicalized by the merge.
+- **Memory and CPU:** reader text fields written literally as `Cow<'a, str>` (an alias made serde copy every string); a 1,000,000-entry budget and a 100,000-service cap (a 16 MiB file of `{}` entries used 805 MiB); the converter streams (145 MB in memory before, 416 KiB peak now for a 477 MB XML); a 16 MiB event limit on the reader, depth 64, 32 attributes without the quadratic duplicate check, and end-of-file checks; measured numbers and how to measure in LLD 10.3; sizing rule one /22 per nmap run.
+- **Faults (LLD 12.14):** every converter failure exits 2; scan coverage counts give NOT RATED rows; every output file goes through `.part` with `create_new`, removed on error, renamed with a retry on Windows; read-only `OUT` refused everywhere; converter `OUT` equal to its input refused.
+- **Size and speed:** `scripts/size-check.sh` in CI (step 8), budgets from the CI runner's own baseline; full sizes in the release build's step summary; a `cbom` bench group with no time gate.
+- **Security and fuzzing:** the converter never copies a non-certificate PEM block; all 12 `Bidi_Control` characters escaped; quick-xml pinned exactly at the newest (`=0.42.0`); hardened converters.yml; endpoints checked by the converter and the reader; scrubbing rules and `scrub.rs`; `*.cbom.json` in `.gitignore`; a SECURITY.md line; fuzz dictionaries, small seeds, corpus replay tests in CI, and a `cbom` queue replay through `pqchunter-cli`; the `cbom` target keeps only parse, link and place; `fuzz/` no longer depends on the converter (its target is in `converters/nmap/fuzz/`).
+- **Maintainability:** only `tests/nmap_contract.rs` names the converter's golden files; split functions and a clippy `cognitive_complexity` check; one `TLS_VERSIONS` table in `import.rs`; a smaller `pqchunter_cdx::read` API; one composite signing action for release.yml and converters.yml; converter tests in ci.yml; `colour()` renamed `sgr()`; `GO_ROWS`; the SSH file-scan difference recorded in LLD 16.
+- **LLD file name:** `0004_lld.md`, not `0004_low_level_design.md`; the plan, this file and the rollback plan all use it.
+
+## Saved nmap scans
+
+The design's real scans, made on local test containers on 2026-12-08 in the design session's temporary folder, and copied on 2026-12-09 into the lasting local folder `$HOME/pqchunter-0004/nmap-raw/` (outside the repository; not committed, because they are not scrubbed yet). Step 1 checks them against the hashes below; step 17 scrubs and commits them. LLD 7.2 and the tests of steps 11 and 18 were made from them.
+
+| File | nmap | Becomes (step 17) | SHA-256 |
+|---|---|---|---|
+| `n794-u.xml` | 7.94SVN | `converters/nmap/tests/data/ubuntu-nmap7.94.xml` | `f1c9516a911a33331ea927be04a318fbdb97594c630f12a21a2d349314846d44` |
+| `n7993-u.xml` | 7.993 | `converters/nmap/tests/data/ubuntu-nmap7.993.xml` | `cd6eacef011cb62571b0953c9e9312c36ea28acaaf1abc963eb5946c592148ae` |
+| `n780-u.xml` | 7.80 | `converters/nmap/tests/data/ubuntu-nmap7.80.xml` | `c0cf78676676a5b0f9f4a5eab3d6abb3021d5b5743c6b97c57502dcb5ab32245` |
+| `n7993-cnsa.xml` | 7.993 | `converters/nmap/tests/data/mldsa-nmap7.993.xml` (renamed: port 8445 offers AES-128 and `secp256r1`, port 8446 has an ML-DSA-87 certificate and no handshake, so it is not a CNSA server) | `4ae03802831eca3a3bfb4a8a8e32780077fc48c71746cdecbb728ac34ddeebc4` |
+
+Hash check in the lasting folder: all four matched on 2026-12-09, right after the copy (`sha256sum`). Step 1 checks them again.
+
+**IANA pair list** (plan step 11): `openssl ciphers -stdname 'ALL:COMPLEMENTOFALL:@SECLEVEL=0' | awk '$1 !~ /^TLS_(AES|CHACHA20)_/ {print $1, $3}'` with OpenSSL 3.0.13 gives 155 lines with SHA-256 `ac0f722a4dffaee7ab92316a64e4fd8efd051d4a8a7677ef73a754c391f2300b` (checked 2026-12-09). The row order of `IANA_TLS12_TABLE`, and so the "Decided by" texts of LLD 7.2, come from this list.
+
+## Where things are
+
+Planned places; each row is checked when its step is done.
+
+| Thing | Place |
+|---|---|
+| Hook that sends a named CycloneDX file to the importer | `crates/pqchunter-cli/src/main.rs`, top of `unidentified_file` |
+| `say!`, `unscanned_why`, `write_atomic`, the merge's place rule (bug fixes B1 to B5) | `crates/pqchunter-cli/src/main.rs` |
+| Parser, budgets, service linking, place and label, scan coverage | `crates/pqchunter-cdx/src/read.rs` |
+| The three contract examples | `crates/pqchunter-cdx/tests/data/{ssh,tls,cert}.cbom.json` |
+| Seen rule (`classify_seen`, `seen_only`) | `crates/pqchunter-core/src/policy.rs`, next to `classify_list` |
+| IANA TLS 1.2 names (`IANA_TLS12_TABLE`, `IANA_TLS12_SUITES`); Go table = its first `GO_ROWS` rows | `crates/pqchunter-core/src/policy.rs` |
+| KEXINIT lists, directions, extension names, AEAD ciphers, `rate_kexinit`, `mac_used` | `crates/pqchunter-configs/src/ssh.rs` |
+| Certificates from bytes (`collect_bytes`, `certs_in`) | `crates/pqchunter-certs/src/lib.rs` |
+| Glue: one output per service, missing and repeated data, count lines, scan coverage, `TLS_VERSIONS` | `crates/pqchunter-cli/src/import.rs` |
+| Colour (`sgr`, `Paint`, `use_colour`, Windows console block) and bidi escapes | `crates/pqchunter-cli/src/report.rs` |
+| Complexity limit for clippy | `clippy.toml`, `converters/nmap/clippy.toml` |
+| The nmap command | `docs/guides/network-scan.md` (from step 21) |
+| Converter: input limits, mapping, warnings, streaming JSON writer, output file, command line | `converters/nmap/src/` (its own Cargo workspace) |
+| nmap facts (script names, TLS service names, version keys, renames, values to drop) | `converters/nmap/nmap-facts.xml` |
+| Converter tests, real nmap samples and golden CBOMs | `converters/nmap/tests/`, `converters/nmap/tests/data/` |
+| Converter fuzz target, seeds, dictionary | `converters/nmap/fuzz/` |
+| Converter build and release | `.github/workflows/converters.yml`; signing in `.github/actions/sign-release/` (shared with release.yml) |
+| Size check | `scripts/size-check.sh`, called by ci.yml and converters.yml |
+| End-to-end import tests; the contract test; shared test helpers | `crates/pqchunter-cli/tests/cbom_import.rs`; `tests/nmap_contract.rs`; `tests/common/mod.rs` |
+| Fuzz target, seeds, dictionary, replay test | `fuzz/src/bin/cbom.rs`, `fuzz/src/lib.rs`; `fuzz/corpus/cbom/`; `fuzz/dict/cbom.dict` |
+| Bench | `crates/pqchunter-bench/benches/scan.rs`, group `cbom` |
+| CBOM contract and "what a network scan can prove" | `docs/guides/network-scan.md` (from step 21; until then LLD 5 and 6.3) |
+| Verdict of each name, advisory lines, fix advice | unchanged: `pqchunter-core/src/policy.rs`, `advisory.rs`, `pqchunter-configs/src/ssh.rs`, `pqchunter-certs` |
+
+## Measurements
+
+### Binary sizes (bytes)
+
+Local builds on `x86_64-unknown-linux-gnu` (micro, slim, full) and `x86_64-unknown-linux-musl` (converter). The design measured micro 800,048, slim 2,549,560 and full 4,176,088 at `e0643f3` with Rust 1.100.1 (LLD 10.4); step 1 measures again.
+
+| Build | Before (step 1) | CI runner (step 8) | CI budget | After (step 22) |
+|---|---|---|---|---|
+| micro (`release-micro`) | | | runner + 4 KiB | |
+| slim | | | runner + 100 KiB | |
+| full | | (step summary only) | not gated | |
+| `nmap-to-cbom` (musl, size profile) | new (step 16: ; step 17: ) | | 491,520 | |
+
+Design probes for the converter (2026-12-09, Rust 1.100.1, `x86_64-unknown-linux-musl`, size profile, bytes): standard library only 381,624; + quick-xml 0.37 with JSON written by hand 402,136; + serde_json only 430,776; + quick-xml and serde_json 451,288; + roxmltree 0.20 and serde_json 467,640. The quick-xml version locked in `converters/nmap/Cargo.lock`: to be written in step 16 (`=0.42.0` planned, the newest on 2026-12-09).
+
+### Performance (LLD 10.3)
+
+| Case | Design probe | Step 15 / 17 | Step 22 |
+|---|---|---|---|
+| Reader: 16 MiB CBOM at the entry budget, time / peak memory | 0.31 s / 96 MiB | | |
+| Converter: large nmap XML, peak memory | 416 KiB (477 MB XML) | | |
+| `cargo bench -p pqchunter-bench -- cbom` | | | |
+
+Baseline folder for check U: `$HOME/pqchunter-0004/base`, outside the repository and not under `/tmp`; filled in step 1.
+
+## Tests guarded on Windows
+
+| Test | Why | Step |
+|---|---|---|
+| `known_programs_on_disk_that_no_reader_read_are_listed` (programs.rs:200) | builds `/etc/...` paths, which are not absolute on Windows (walk.rs:126) | 7 (planned) |
+
+Any other old CLI unit test that fails on Windows is added here in step 7.
+
+## Checks by hand
+
+| Check | Step | Result |
+|---|---|---|
+| The four saved nmap scans are in `$HOME/pqchunter-0004/nmap-raw/`, hashes match | 1 | |
+| Draft pull request into `develop` opened; CI ran on it (written with step 2's commit) | 1 | |
+| Colours of LLD 7.3 on a Linux terminal; `NO_COLOR=1` gives plain text | 9 | |
+| `validate-cbom.py` on a PQCHunter 1.6 report and on a small 1.7 file with a service | 14 | |
+| The three contract examples pass the CycloneDX 1.7 schema | 15 | |
+| The `no-hosts.xml` CBOM passes the CycloneDX 1.7 schema | 16 | |
+| The six golden CBOMs pass the CycloneDX 1.7 schema | 17 | |
+| `--resolve-all` output shape for a name with two addresses | 17 | |
+| The CNSA 1.0 test server: nmap saw only `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` and `secp384r1` (`cnsa1-scan-nmap7.94` sample) | 17 | |
+| nmap XML from Windows and macOS compared with Linux | 17 | |
+| nmap on Windows: nmap.org install (Npcap) and winget install (no Npcap), each as a normal user and as Administrator, with the documented command; whether `-sT -Pn` is needed; each result converted with the Windows `nmap-to-cbom` | 17 | |
+| Converter workflow dry run: six archives, size check, smoke conversion, signing with `publish: false`; whether musl needs `musl-tools` | 20 | |
+| The first `pqchunter-cli` release after step 20 verifies with `cosign verify-blob` against the release.yml identity | after merge | |
+| Alpine package names for nmap and its scripts; the winget ID for nmap | 21 | |
+| Every command in `network-scan.md` run once on Linux as written | 21 | |
+| Every relative link in the new docs opens | 21 | |
+| Colour in Windows Terminal, conhost (Windows 10), PowerShell 5.1 and 7, Git Bash | 22 | |
+| The three documented commands in PowerShell 5.1, PowerShell 7 and cmd, as written | 22 | |
+
+## Fuzzing
+
+| When | Targets | Time | Result |
+|---|---|---|---|
+| Step 19 | `cbom`, `policy`, `configs`, `certs`; `nmap` (converter crate); `cbom` queue replay through `pqchunter-cli` | 60 s each | |
+| Step 22 | the same | 600 s each | |
+
+## Open questions
+
+None. The facts still to check are listed in LLD 16 and in "Checks by hand" above, each with the step that checks it.
