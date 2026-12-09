@@ -179,7 +179,10 @@ pub fn walk_folder(ctx: &ScanContext, readers: &Readers, dir: &Path) -> Vec<Coll
 mod tests {
     use super::*;
 
+    /// A folder of test files, removed at the end. Only the tests of the full build use it.
+    #[cfg(feature = "full")]
     struct Tree(PathBuf);
+    #[cfg(feature = "full")]
     impl Tree {
         fn new(files: &[(&str, &str)]) -> Self {
             static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -193,6 +196,7 @@ mod tests {
             Self(d)
         }
     }
+    #[cfg(feature = "full")]
     impl Drop for Tree {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);

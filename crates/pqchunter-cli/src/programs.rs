@@ -196,6 +196,9 @@ mod tests {
         );
     }
 
+    // Unix only: the known places are absolute paths such as `/etc/...`, which are not absolute
+    // on Windows, so they are not looked up inside the image there.
+    #[cfg(unix)]
     #[test]
     fn known_programs_on_disk_that_no_reader_read_are_listed() {
         let root = std::env::temp_dir().join(format!("pqchunter-programs-{}", std::process::id()));
@@ -206,15 +209,12 @@ mod tests {
         }
         // A link in the image to an absolute folder stays inside the image: `/opt/host-etc` names
         // the image's own `/etc`, never this machine's.
-        #[cfg(unix)]
-        {
-            std::fs::create_dir_all(root.join("opt")).unwrap();
-            std::os::unix::fs::symlink("/etc", root.join("opt/host-etc")).unwrap();
-            let host = Path::new("/etc/hostname");
-            let here = present(Some(&root), "/opt/host-etc/hostname");
-            assert_eq!(here, None, "found through a link out of the image (host has it: {})", host.exists());
-            assert_eq!(present(Some(&root), "/opt/host-etc/postfix/main.cf").as_deref(), Some("/opt/host-etc/postfix/main.cf"));
-        }
+        std::fs::create_dir_all(root.join("opt")).unwrap();
+        std::os::unix::fs::symlink("/etc", root.join("opt/host-etc")).unwrap();
+        let host = Path::new("/etc/hostname");
+        let here = present(Some(&root), "/opt/host-etc/hostname");
+        assert_eq!(here, None, "found through a link out of the image (host has it: {})", host.exists());
+        assert_eq!(present(Some(&root), "/opt/host-etc/postfix/main.cf").as_deref(), Some("/opt/host-etc/postfix/main.cf"));
         let seen = summarize(&[output("Postfix", &["/etc/postfix/main.cf"], vec![])]);
         let found = not_checked(Some(&root), &seen);
         std::fs::remove_dir_all(&root).unwrap();

@@ -18,7 +18,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Done | 2026-12-09. `walk::try_read_head` keeps why a head was not read (`Unread`); `all` reads a named file's head once, then `readers.identify`; `unscanned_why` gives the reason; the summary counts NOT SCANNED notes; usage.md updated; A, X and U pass (U unchanged: the fixture scan has no NOT SCANNED note) |
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Done | 2026-12-09. A new `write_atomic` in main.rs writes `OUT.<pid>.part` (`create_new`, 64 KiB buffer, `sync_all`), renames it over `OUT` (retried on Windows), removes it on error and refuses a read-only `OUT`; `all` refuses an `--output` that is one of its paths before the scan; the `write_report` comment corrected; A, X and U pass (U unchanged) |
 | 6 | Existing bug B5: the merge never opens a network place as a path | Done | 2026-12-09. A new `real_place` in main.rs keeps a place holding `://` or starting with `service ` as written and canonicalizes only the rest; the merge's `canonical` closure calls it; three unit tests; A, X and U pass (U unchanged) |
-| 7 | Windows CI lints and unit-tests the CLI | Not started | |
+| 7 | Windows CI lints and unit-tests the CLI | Done locally; CI result pending the user's push | 2026-12-09. ci.yml job `windows`: toolchain with `-c clippy`, new steps "Clippy" and "CLI unit tests" (`--bin pqchunter-cli`). The programs test that builds `/etc/...` paths is Unix only (see "Tests guarded on Windows"). Every other `--bin pqchunter-cli` test was read for Windows: the output-file tests that need Unix modes, links or `/dev/null` were already Unix only; the rest use the temporary folder, `create_new`, `set_readonly` and a rename over a closed file, which work the same on Windows. The `Tree` test helper in route.rs is now built only with the `full` feature, so `cargo clippy --tests` of the micro and slim builds has no dead code. Checked here: A, X, YAML parse, and `cargo clippy --tests -D warnings` for `x86_64-pc-windows-msvc` with micro. Not checked here: linking and running the tests for Windows (no MSVC linker) and clippy of slim and full for Windows (ring needs a C compiler for the target); the Windows CI job checks these |
 | 8 | Size gates in CI | Not started | |
 | 9 | Colour and bidi escapes in every report | Not started | |
 | 10 | Seen rule in core | Not started | |
@@ -138,9 +138,12 @@ Baseline folder for check U: `$HOME/pqchunter-0004/base`, outside the repository
 
 | Test | Why | Step |
 |---|---|---|
-| `known_programs_on_disk_that_no_reader_read_are_listed` (programs.rs:200) | builds `/etc/...` paths, which are not absolute on Windows (walk.rs:126) | 7 (planned) |
+| `known_programs_on_disk_that_no_reader_read_are_listed` (programs.rs:203) | builds `/etc/...` paths, which are not absolute on Windows (walk.rs:160, `in_root`), so they are not looked up inside the test folder | 7 |
+| `a_rewritten_report_keeps_its_permissions` (main.rs) | Unix file modes | 5 (already Unix only) |
+| `a_link_planted_as_the_side_file_is_never_followed`, `a_dangling_link_planted_as_the_side_file_creates_nothing` (main.rs) | Unix links | 5 (already Unix only) |
+| `a_device_is_written_straight_without_a_side_file` (main.rs) | `/dev/null` | 5 (already Unix only) |
 
-Any other old CLI unit test that fails on Windows is added here in step 7.
+No other `--bin pqchunter-cli` test was found that cannot pass on Windows; the Windows CI job confirms it. Any test that still fails there is added here.
 
 ## Checks by hand
 
