@@ -24,7 +24,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 10 | Seen rule in core | Done | 2026-12-09. `token` out of `tokens`; `classify_list` is `rate_list` + `describe` / `unrated`; `SEEN_ONLY`, `seen` (`const fn`), `seen_only`, `classify_seen`, `reads_as_name`, `is_plain_name`; re-exports and the `fix` doc comment; A, X and U pass; micro 806,392 bytes (budget 810,352) |
 | 11 | IANA TLS 1.2 names in core | Not started | |
 | 12 | SSH KEXINIT facts in configs | Not started | |
-| 13 | Certificates from bytes | Not started | |
+| 13 | Certificates from bytes | Done | 2026-12-09. `certs_in` shared by file and byte input; `collect_bytes` rates in-memory items with one signer pool; private-key blocks dropped; fuzz `certs` also feeds `collect_bytes` and asserts no "PRIVATE KEY" in the output. Crate now `#![forbid(unsafe_code)]`. A single raw DER certificate is copied once. |
 | 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Not started | |
 | 15 | Converter skeleton: input limits, streaming writer, output file | Not started | |
 | 16 | nmap mapping, real samples, golden outputs, nmap on Windows | Not started | |

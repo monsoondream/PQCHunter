@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use pqchunter_core::advisory::{self as adv, Rule};
 use pqchunter_core::walk;
 use pqchunter_core::{
@@ -260,7 +262,6 @@ fn is_self_issued(cert: &X509Certificate<'_>) -> bool {
     cert.subject().as_raw() == cert.issuer().as_raw() && cert.verify_signature(None).is_ok()
 }
 
-/// Records that a certificate file could not be read, so it is never silently skipped.
 fn has_pem_header(bytes: &[u8]) -> bool {
     starts_a_line(bytes, b"-----BEGIN ")
 }
@@ -272,58 +273,60 @@ fn starts_a_line(text: &[u8], marker: &[u8]) -> bool {
     text.windows(marker.len()).enumerate().any(|(i, w)| w == marker && (i == 0 || text[i - 1] == b'\n'))
 }
 
+/// Records that certificate bytes could not be read, so they are never silently skipped.
 fn not_read(out: &mut CollectorOutput, source: &str, why: &str) {
     out.errors.push(ScanError { path: String::from(source), message: String::from(why) });
 }
 
-/// Reads every certificate in a PEM or DER file. `named`: the user named this file, or its
-/// extension says it is a certificate, so a file with nothing readable is an error.
-/// A PEM file with no CERTIFICATE block (e.g. only a private key) is not a certificate file
-/// and is skipped; its key is never read.
 /// Reads the certificates (DER) in one file into `found`; records files that cannot be read.
+/// `named`: the user named this file, or its content says it is a certificate, so a file with
+/// nothing readable is an error.
 fn read_cert_file(source: &str, path: &Path, out: &mut CollectorOutput, named: bool, found: &mut Vec<(String, Vec<u8>)>) {
-    let bytes = match walk::read_file(path) {
-        Ok(b) => b,
-        Err(e) => {
-            out.errors.push(ScanError {
-                path: String::from(source),
-                message: format!("read error: {e}"),
-            });
-            return;
-        }
-    };
+    match walk::read_file(path) {
+        Ok(bytes) => certs_in(source, &bytes, out, named, found),
+        Err(e) => not_read(out, source, &format!("read error: {e}")),
+    }
+}
 
+/// The certificates (DER) in `bytes`, PEM or DER, added to `found`. Only CERTIFICATE and PKCS#7
+/// blocks are kept; any other block (such as a private key) is never parsed, stored or written.
+/// `named`: bytes with nothing readable are an error.
+fn certs_in(source: &str, bytes: &[u8], out: &mut CollectorOutput, named: bool, found: &mut Vec<(String, Vec<u8>)>) {
     let mut certs_der: Vec<Vec<u8>> = Vec::new();
-    if has_pem_header(&bytes) {
-        let mut cursor = bytes.as_slice();
-        while has_pem_header(cursor) {
-            match parse_x509_pem(cursor) {
-                Ok((rem, pem)) => {
-                    if pem.label.contains("CERTIFICATE") {
-                        certs_der.push(pem.contents);
-                    } else if PKCS7_LABELS.contains(&pem.label.as_str()) {
-                        bundle_certificates(&pem.contents, source, out, &mut certs_der);
-                    }
-                    if rem.len() == cursor.len() {
-                        break;
-                    }
-                    cursor = rem;
-                }
-                Err(_) => {
-                    not_read(out, source, "a PEM block could not be read");
-                    break;
-                }
-            }
-        }
-    } else if X509Certificate::from_der(&bytes).is_ok() {
-        certs_der.push(bytes);
-    } else if starts_like_pkcs7(&bytes) {
-        bundle_certificates(&bytes, source, out, &mut certs_der);
+    if has_pem_header(bytes) {
+        pem_certs(source, bytes, out, &mut certs_der);
+    } else if X509Certificate::from_der(bytes).is_ok() {
+        certs_der.push(bytes.to_vec());
+    } else if starts_like_pkcs7(bytes) {
+        bundle_certificates(bytes, source, out, &mut certs_der);
     } else if named {
         not_read(out, source, "no certificate could be read from this file");
     }
 
     found.extend(certs_der.into_iter().map(|der| (String::from(source), der)));
+}
+
+/// Reads the PEM blocks in `text` one by one, up to the first one that cannot be read.
+fn pem_certs(source: &str, mut text: &[u8], out: &mut CollectorOutput, certs_der: &mut Vec<Vec<u8>>) {
+    while has_pem_header(text) {
+        let Ok((rem, pem)) = parse_x509_pem(text) else {
+            return not_read(out, source, "a PEM block could not be read");
+        };
+        keep_block(source, pem, out, certs_der);
+        if rem.len() == text.len() {
+            return;
+        }
+        text = rem;
+    }
+}
+
+/// Keeps a certificate block, or the certificates of a PKCS#7 block; any other block is dropped.
+fn keep_block(source: &str, pem: x509_parser::pem::Pem, out: &mut CollectorOutput, certs_der: &mut Vec<Vec<u8>>) {
+    if pem.label.contains("CERTIFICATE") {
+        certs_der.push(pem.contents);
+    } else if PKCS7_LABELS.contains(&pem.label.as_str()) {
+        bundle_certificates(&pem.contents, source, out, certs_der);
+    }
 }
 
 /// PEM headers of blocks that hold certificates: single certificates and PKCS#7 / CMS bundles.
@@ -421,11 +424,35 @@ pub fn collect_files(ctx: &ScanContext, files: &[(PathBuf, bool)]) -> CollectorO
         read_cert_file(&path.to_string_lossy(), path, &mut out, *named, &mut found);
         (out.errors, found)
     });
-    let mut out = CollectorOutput { collector_id: String::from(CertsCollector.id()), program: String::from(PROGRAM), ..Default::default() };
+    let mut out = empty_output();
     let mut found = Vec::new();
     for (errors, certs) in read {
         out.errors.extend(errors);
         found.extend(certs);
+    }
+    rate_certs(&found, ctx, &mut out);
+    out
+}
+
+/// An empty result of this collector, before any certificate is added.
+fn empty_output() -> CollectorOutput {
+    CollectorOutput { collector_id: String::from(CertsCollector.id()), program: String::from(PROGRAM), ..Default::default() }
+}
+
+/// Error for an item handed over in memory that holds no certificate at all.
+const NO_CERT: &str = "holds no certificate (only CERTIFICATE and PKCS #7 blocks are read)";
+
+/// Rates certificates handed over in memory (PEM text or DER), each with the place shown for it.
+/// Signers are looked up among all of them, then in the trust pool.
+pub fn collect_bytes(ctx: &ScanContext, items: &[(&str, &[u8])]) -> CollectorOutput {
+    let mut out = empty_output();
+    let mut found = Vec::new();
+    for &(place, bytes) in items {
+        let before = (found.len(), out.errors.len());
+        certs_in(place, bytes, &mut out, false, &mut found);
+        if before == (found.len(), out.errors.len()) {
+            not_read(&mut out, place, NO_CERT);
+        }
     }
     rate_certs(&found, ctx, &mut out);
     out
@@ -1020,5 +1047,244 @@ mod tests {
         let system = PathBuf::from("/etc/ssl/certs");
         assert_eq!(paths.contains(&system), system.exists());
         assert_eq!(CertsCollector.capabilities(), &[Capability::Certificates]);
+    }
+
+    // Certificates handed over in memory.
+
+    const NO_CERT: &str = "holds no certificate (only CERTIFICATE and PKCS #7 blocks are read)";
+    /// Made-up text in a private key block: base64 of "NOTAREALKEY-TESTONLY", not a key.
+    const FAKE_KEY_BODY: &str = "Tk9UQVJFQUxLRVktVEVTVE9OTFk=";
+
+    fn fake_key() -> String {
+        format!("-----BEGIN PRIVATE KEY-----\n{FAKE_KEY_BODY}\n-----END PRIVATE KEY-----\n")
+    }
+
+    fn from_bytes(items: &[(&str, &[u8])]) -> CollectorOutput {
+        collect_bytes(&offline(), items)
+    }
+
+    /// No key text in any record, error or other field of the output.
+    fn assert_no_key(out: &CollectorOutput) {
+        let all = format!("{out:?}");
+        assert!(!all.contains("PRIVATE KEY"), "{all}");
+        assert!(!all.contains(FAKE_KEY_BODY), "{all}");
+        assert!(!all.contains("NOTAREALKEY"), "{all}");
+    }
+
+    /// The record with the place swapped, so records from a file and from bytes can be compared.
+    fn at(place: &str, c: &CertRecord) -> CertRecord {
+        CertRecord { source_file: String::from(place), ..c.clone() }
+    }
+
+    fn errors(out: &CollectorOutput) -> Vec<(&str, &str)> {
+        out.errors.iter().map(|e| (e.path.as_str(), e.message.as_str())).collect()
+    }
+
+    #[test]
+    fn bytes_give_the_same_record_as_the_same_file() {
+        let name = "rsa3072_sha384_root.pem";
+        let path = PathBuf::from(format!("{}/../../tests/fixtures/certs/{name}", env!("CARGO_MANIFEST_DIR")));
+        let file = collect_files(&offline(), &[(path, true)]);
+        let text = fixture_text(name);
+        let mem = from_bytes(&[("host:443", text.as_bytes())]);
+        assert_eq!(mem.certificates.len(), 1);
+        assert_eq!(mem.certificates[0], at("host:443", &file.certificates[0]));
+        assert!(mem.errors.is_empty(), "{:?}", mem.errors);
+        assert_eq!(mem.collector_id, "pqchunter-certs");
+        assert_eq!(mem.program, "certificates");
+    }
+
+    #[test]
+    fn several_certificates_in_the_bytes_match_the_file() {
+        let (leaf, root) = (fixture_text("rsa4096_leaf_sha384.pem"), fixture_text("rsa3072_sha384_root.pem"));
+        let chain = format!("{leaf}{root}");
+        let dir = temp_dir();
+        let f = dir.join("chain.pem");
+        fs::write(&f, &chain).unwrap();
+        let file = collect(&f);
+        fs::remove_dir_all(&dir).ok();
+        let mem = from_bytes(&[("svc", chain.as_bytes())]);
+        let want: Vec<_> = file.certificates.iter().map(|c| at("svc", c)).collect();
+        assert_eq!(mem.certificates, want);
+        assert_eq!(mem.certificates.len(), 2);
+        // The signer is in the same bytes, so the leaf's signature is rated.
+        let l = mem.certificates.iter().find(|c| c.subject == "CN=leaf4096").unwrap();
+        assert_eq!(l.risk.verdict, Verdict::Interim, "{}", l.risk.rationale);
+        assert!(mem.errors.is_empty());
+    }
+
+    #[test]
+    fn a_signer_in_another_item_rates_the_signature() {
+        let (leaf, root) = (fixture_text("rsa4096_leaf_sha384.pem"), fixture_text("rsa3072_sha384_root.pem"));
+        let mem = from_bytes(&[("leaf place", leaf.as_bytes()), ("root place", root.as_bytes())]);
+        assert_eq!(mem.certificates.len(), 2);
+        let l = mem.certificates.iter().find(|c| c.subject == "CN=leaf4096").unwrap();
+        assert_eq!(l.source_file, "leaf place");
+        assert_eq!(l.risk.verdict, Verdict::Interim, "{}", l.risk.rationale);
+        let r = mem.certificates.iter().find(|c| c.subject == "CN=rsa3072-root").unwrap();
+        assert_eq!(r.source_file, "root place");
+        // Alone, the leaf's signer is unknown.
+        let alone = from_bytes(&[("leaf place", leaf.as_bytes())]);
+        assert_eq!(alone.certificates[0].risk.verdict, Verdict::NotRated);
+    }
+
+    #[test]
+    fn a_signer_in_the_trust_pool_is_used_for_bytes() {
+        let certs = format!("{}/../../tests/fixtures/certs", env!("CARGO_MANIFEST_DIR"));
+        let ctx = ScanContext { trust_paths: vec![PathBuf::from(format!("{certs}/rsa3072_sha384_root.pem"))], ..offline() };
+        let leaf = fixture_text("rsa4096_leaf_sha384.pem");
+        let out = collect_bytes(&ctx, &[("p", leaf.as_bytes())]);
+        assert_eq!(out.certificates.len(), 1, "trust certificates are never reported");
+        assert_eq!(out.certificates[0].risk.verdict, Verdict::Interim, "{}", out.certificates[0].risk.rationale);
+    }
+
+    #[test]
+    fn a_key_only_pem_gives_no_record_and_never_shows_the_key() {
+        let key = fake_key();
+        let out = from_bytes(&[("example.test:443", key.as_bytes())]);
+        assert!(out.certificates.is_empty());
+        assert_eq!(errors(&out), vec![("example.test:443", NO_CERT)]);
+        assert_no_key(&out);
+    }
+
+    #[test]
+    fn a_key_next_to_certificates_is_dropped_and_never_shown() {
+        let root = fixture_text("rsa3072_sha384_root.pem");
+        let p384 = fixture_text("p384_sha384_root.pem");
+        let bytes = format!("{}{root}{}{p384}{}", fake_key(), fake_key(), fake_key());
+        let out = from_bytes(&[("mixed", bytes.as_bytes())]);
+        let keys: Vec<_> = out.certificates.iter().map(|c| c.public_key.as_str()).collect();
+        assert_eq!(keys, vec!["RSA-3072", "EC P-384"]);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_no_key(&out);
+    }
+
+    #[test]
+    fn a_cut_key_block_is_reported_without_its_text() {
+        let cut = format!("-----BEGIN PRIVATE KEY-----\n{FAKE_KEY_BODY}\n");
+        let out = from_bytes(&[("cut", cut.as_bytes())]);
+        assert!(out.certificates.is_empty());
+        assert_eq!(errors(&out), vec![("cut", "a PEM block could not be read")]);
+        assert_no_key(&out);
+    }
+
+    #[test]
+    fn plain_text_gives_only_the_no_certificate_error() {
+        for (place, bytes) in [
+            ("text", b"just some words, not a certificate\n".as_slice()),
+            ("empty", b"".as_slice()),
+            ("binary", [0x00, 0xff, 0x13, 0x37, 0x30].as_slice()),
+            ("almost der", [0x30, 0x03, 0x02, 0x01, 0x01].as_slice()),
+        ] {
+            let out = from_bytes(&[(place, bytes)]);
+            assert!(out.certificates.is_empty(), "{place}");
+            assert_eq!(errors(&out), vec![(place, NO_CERT)], "{place}");
+            assert!(!format!("{out:?}").contains("no certificate could be read from this file"), "{place}");
+        }
+    }
+
+    #[test]
+    fn broken_pem_in_bytes_keeps_its_own_error() {
+        for (body, message) in [
+            ("-----BEGIN CERTIFICATE-----\nAAAA\n", "a PEM block could not be read"),
+            ("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", "a certificate in this file could not be read"),
+        ] {
+            let out = from_bytes(&[("broken", body.as_bytes())]);
+            assert!(out.certificates.is_empty(), "{body}");
+            assert_eq!(errors(&out), vec![("broken", message)], "only its own error, not also the no-certificate one");
+        }
+        // A certificate cut in the middle of its text.
+        let root = fixture_text("rsa3072_sha384_root.pem");
+        let half = &root.as_bytes()[..root.len() / 2];
+        let out = from_bytes(&[("half", half)]);
+        assert!(out.certificates.is_empty());
+        assert_eq!(errors(&out), vec![("half", "a PEM block could not be read")]);
+    }
+
+    #[test]
+    fn der_and_pkcs7_bytes_are_read() {
+        let root = fixture_text("rsa3072_sha384_root.pem");
+        let der = parse_x509_pem(root.as_bytes()).unwrap().1.contents;
+        let out = from_bytes(&[("der", &der)]);
+        assert_eq!(out.certificates.len(), 1);
+        assert_eq!(out.certificates[0].public_key, "RSA-3072");
+        assert_eq!(out.certificates[0].source_file, "der");
+        assert!(out.errors.is_empty());
+
+        // A PKCS#7 bundle with two certificates, one with none, and a cut one.
+        fn enc(tag: u8, body: &[u8]) -> Vec<u8> {
+            let mut v = vec![tag];
+            match body.len() {
+                n if n < 0x80 => v.push(n as u8),
+                n if n < 0x100 => v.extend([0x81, n as u8]),
+                n => v.extend([0x82, (n >> 8) as u8, n as u8]),
+            }
+            v.extend_from_slice(body);
+            v
+        }
+        let bundle = |certs: &[u8]| {
+            let mut signed = enc(0x02, &[1]);
+            signed.extend(enc(0x31, &[]));
+            signed.extend(enc(0x30, &[0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01]));
+            if !certs.is_empty() {
+                signed.extend(enc(0xa0, certs));
+            }
+            signed.extend(enc(0x31, &[]));
+            enc(0x30, &[SIGNED_DATA_OID, &enc(0xa0, &enc(0x30, &signed))].concat())
+        };
+        let two = bundle(&[der.clone(), der.clone()].concat());
+        let pem = format!("-----BEGIN PKCS7-----\n{}-----END PKCS7-----\n", base64_lines(&two));
+        let out = from_bytes(&[("p7", &two), ("p7 pem", pem.as_bytes())]);
+        assert_eq!(out.certificates.len(), 4);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+
+        let empty = bundle(&[]);
+        let out = from_bytes(&[("none", &empty), ("cut", &two[..two.len() - 3])]);
+        assert!(out.certificates.is_empty());
+        assert_eq!(
+            errors(&out),
+            vec![("none", "a PKCS#7 bundle holds no certificate"), ("cut", "a PKCS#7 bundle could not be read")]
+        );
+    }
+
+    #[test]
+    fn each_item_keeps_the_place_it_was_given() {
+        let root = fixture_text("rsa3072_sha384_root.pem");
+        let key = fake_key();
+        let out = from_bytes(&[
+            ("192.0.2.1:443", root.as_bytes()),
+            ("service svc-2", key.as_bytes()),
+            ("192.0.2.3:8443", b"junk".as_slice()),
+        ]);
+        assert_eq!(out.certificates.len(), 1);
+        assert_eq!(out.certificates[0].source_file, "192.0.2.1:443");
+        assert_eq!(errors(&out), vec![("service svc-2", NO_CERT), ("192.0.2.3:8443", NO_CERT)]);
+        assert_no_key(&out);
+    }
+
+    #[test]
+    fn no_items_give_an_empty_output() {
+        let out = from_bytes(&[]);
+        assert!(out.certificates.is_empty() && out.errors.is_empty());
+        assert_eq!(out.collector_id, "pqchunter-certs");
+    }
+
+    #[test]
+    fn certs_in_reports_unreadable_bytes_only_when_named() {
+        for (named, want) in [(true, vec![("x", "no certificate could be read from this file")]), (false, vec![])] {
+            let mut out = CollectorOutput::default();
+            let mut found = Vec::new();
+            certs_in("x", b"plain words", &mut out, named, &mut found);
+            assert!(found.is_empty());
+            assert_eq!(errors(&out), want, "named {named}");
+        }
+        // Only certificate blocks are kept; the key block is skipped.
+        let root = fixture_text("rsa3072_sha384_root.pem");
+        let mut out = CollectorOutput::default();
+        let mut found = Vec::new();
+        certs_in("y", format!("{}{root}", fake_key()).as_bytes(), &mut out, false, &mut found);
+        let der = parse_x509_pem(root.as_bytes()).unwrap().1.contents;
+        assert_eq!(found, vec![(String::from("y"), der)]);
+        assert!(out.errors.is_empty());
     }
 }
