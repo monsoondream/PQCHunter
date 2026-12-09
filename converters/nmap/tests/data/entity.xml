@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -Pn -sT -sV -p 22 -oX entity.xml 192.0.2.10" start="1796810400" version="&nmapversion;" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="22"/>
+<runstats><finished time="1796810401" elapsed="0.52" exit="success"/><hosts up="0" down="0" total="0"/>
+</runstats>
+</nmaprun>

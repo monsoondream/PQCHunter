@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What nmap-to-cbom copies from nmap's XML. Facts only: verdicts come from pqchunter-cli. -->
+<nmap-facts>
+  <!-- The script that lists an SSH server's algorithms, and the service name that marks SSH. -->
+  <ssh script="ssh2-enum-algos" service="ssh"/>
+  <!-- The scripts that list TLS suites and the certificate, and the tunnel name that marks TLS. -->
+  <tls suites="ssl-enum-ciphers" certificate="ssl-cert" tunnel="ssl">
+    <!-- Service names that mean TLS on that port. -->
+    <service name="https"/>  <service name="https-alt"/> <service name="ssl"/>
+    <service name="imaps"/>  <service name="pop3s"/>     <service name="smtps"/>
+    <service name="ldaps"/>  <service name="ftps"/>      <service name="ircs"/>
+    <service name="nntps"/>
+    <!-- nmap's version table keys and the version written to the CBOM. -->
+    <version key="SSLv3" as="SSLv3"/>   <version key="TLSv1.0" as="1.0"/>
+    <version key="TLSv1.1" as="1.1"/>   <version key="TLSv1.2" as="1.2"/>
+    <version key="TLSv1.3" as="1.3"/>
+    <!-- nmap's names for the TLS 1.3 suites, and their IANA names. -->
+    <suite from="TLS_AKE_WITH_AES_128_GCM_SHA256" to="TLS_AES_128_GCM_SHA256"/>
+    <suite from="TLS_AKE_WITH_AES_256_GCM_SHA384" to="TLS_AES_256_GCM_SHA384"/>
+    <suite from="TLS_AKE_WITH_CHACHA20_POLY1305_SHA256" to="TLS_CHACHA20_POLY1305_SHA256"/>
+    <suite from="TLS_AKE_WITH_AES_128_CCM_SHA256" to="TLS_AES_128_CCM_SHA256"/>
+    <suite from="TLS_AKE_WITH_AES_128_CCM_8_SHA256" to="TLS_AES_128_CCM_8_SHA256"/>
+    <suite from="TLS_AKE_WITH_SM4_GCM_SM3" to="TLS_SM4_GCM_SM3"/>
+    <suite from="TLS_AKE_WITH_SM4_CCM_SM3" to="TLS_SM4_CCM_SM3"/>
+    <suite from="TLS_AKE_WITH_NULL_SHA256" to="TLS_SHA256_SHA256"/>
+    <suite from="TLS_AKE_WITH_NULL_SHA384" to="TLS_SHA384_SHA384"/>
+    <!-- nmap's names for key exchange groups, and their IANA names. -->
+    <group from="ecdh_x25519" to="x25519"/>
+    <group from="ecdh_x448" to="x448"/>
+    <!-- "rsa 2048", "dh 2048": key sizes, not groups -->
+    <drop-group containing=" "/>
+  </tls>
+</nmap-facts>

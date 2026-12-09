@@ -44,6 +44,16 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+      # The nmap converter is its own Cargo workspace, so the workspace runs above skip it.
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
+      - name: Converter clippy
+        run: cargo clippy --locked --manifest-path converters/nmap/Cargo.toml --all-targets -- -D warnings
+      - name: Converter size check (musl)
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-unknown-linux-musl
+          scripts/size-check.sh converters/nmap/target/x86_64-unknown-linux-musl/release/nmap-to-cbom 491520
 
   # The two size gates build their own release binaries, so they run beside the tests and lints.
   size:
@@ -79,6 +89,8 @@ jobs:
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
 
   windows:
     name: Build (Windows)
@@ -98,6 +110,8 @@ jobs:
         run: cargo test -p pqchunter-cli --locked --bin pqchunter-cli
       - name: CBOM reader tests
         run: cargo test -p pqchunter-cdx --locked
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
 
   # Builds and packs every release target exactly as release.yml does, so a broken target
   # shows up on a normal push, not first at release time. Nothing is signed or published.
