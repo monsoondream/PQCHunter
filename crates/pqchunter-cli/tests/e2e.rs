@@ -297,7 +297,11 @@ fn unreadable_paths_are_counted_in_the_result_line() {
     let f = t.file("nginx.conf", "http { include missing.conf; server { ssl_protocols TLSv1.3; } }\n");
     let o = run(&["all", "--path", &f, "--path", "/nonexistent/x.conf"]);
     let err = stderr(&o);
-    assert!(err.contains("path(s) were not scanned, see pqchunter:error_* in the report"), "{err}");
+    // The note counts NOT SCANNED notes (here: the missing include and the missing path), not paths.
+    let notes = err.matches("[CHECK] NOT SCANNED ").count();
+    assert_eq!(notes, 2, "{err}");
+    assert!(err.contains(&format!("; {notes} NOT SCANNED note(s), see pqchunter:error_* in the report")), "{err}");
+    assert!(!err.contains("path(s) were not scanned"), "{err}");
     let bom = report(&o);
     let errors = serde_json::to_string(&bom).unwrap();
     assert!(errors.contains("missing.conf") && errors.contains("/nonexistent/x.conf"));
@@ -971,4 +975,126 @@ fn non_ascii_utf8_arguments_still_work() {
     assert_eq!(code(&o), 2);
     assert!(stderr(&o).contains("Unknown subcommand: caf\u{e9}"), "{}", stderr(&o));
     assert!(!stderr(&o).contains("not valid UTF-8"), "{}", stderr(&o));
+}
+
+/// The text given for a named file whose content no reader takes.
+const NOT_SUPPORTED: &str = "its content is not a configuration file of a supported program";
+
+/// Runs `all` on one named path, with stdout and stderr sent to files so a full pipe cannot stall
+/// it. A run still going after 60 seconds is killed and fails the test, so a scan that blocks
+/// (on a named pipe, say) fails instead of hanging.
+fn run_guarded(t: &Temp, path: &str) -> (i32, String) {
+    use std::time::{Duration, Instant};
+    let out = std::fs::File::create(t.0.join("guard.out")).unwrap();
+    let err = std::fs::File::create(t.0.join("guard.err")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
+        .args(["--no-live-openssl", "--no-system-ca", "all", "--path", path])
+        .current_dir(root())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .expect("binary runs");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the scan of {path} did not finish: it blocked");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let text = std::fs::read_to_string(t.0.join("guard.err")).unwrap();
+    (status.code().expect("exit code"), text)
+}
+
+/// A named path that could not be scanned is reported with `why`, and nothing was scanned.
+fn assert_not_scanned(t: &Temp, path: &str, why: &str) {
+    let (code, err) = run_guarded(t, path);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(&format!("{path} ({why}")), "want '{why}' for {path}: {err}");
+    if !why.starts_with(NOT_SUPPORTED) {
+        assert!(!err.contains(NOT_SUPPORTED), "a file that was not read says nothing of its content: {err}");
+    }
+}
+
+#[test]
+fn a_missing_named_file_is_not_found() {
+    let t = Temp::new("why-missing");
+    let p = t.0.join("missing.conf").to_string_lossy().into_owned();
+    assert_not_scanned(&t, &p, "no such file or folder");
+}
+
+#[test]
+fn an_empty_named_file_says_it_is_empty() {
+    let t = Temp::new("why-empty");
+    let p = t.file("empty.conf", "");
+    assert_not_scanned(&t, &p, "the file is empty");
+}
+
+#[test]
+fn a_named_file_over_16_mib_says_it_is_too_large() {
+    let t = Temp::new("why-large");
+    let p = t.0.join("big.conf");
+    // A sparse file: 17 MiB long, but it takes no disk space.
+    std::fs::File::create(&p).unwrap().set_len(17 << 20).unwrap();
+    assert_not_scanned(&t, &p.to_string_lossy(), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+}
+
+#[test]
+fn a_named_file_no_reader_takes_names_what_is_supported() {
+    let t = Temp::new("why-content");
+    let p = t.file("notes.txt", "just some notes\n");
+    assert_not_scanned(&t, &p, NOT_SUPPORTED);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_not_regular_and_never_blocks() {
+    let t = Temp::new("why-fifo");
+    let p = t.0.join("pipe.conf");
+    let made = Command::new("mkfifo").arg(&p).status().expect("mkfifo runs");
+    assert!(made.success(), "mkfifo");
+    // No one ever writes to this pipe: a scan that opens it and waits would never end.
+    assert_not_scanned(&t, &p.to_string_lossy(), "not a regular file (a pipe, device or socket), so it was not read");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_file_without_read_right_says_it_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Temp::new("why-locked");
+    let p = t.file("locked.conf", "ssl_protocols TLSv1.3;\n");
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root may read any file; then there is no read error to report.
+    if std::fs::read(&p).is_ok() {
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        eprintln!("skipped: running as root");
+        return;
+    }
+    // The same error the system gives this test for the file.
+    let denied = std::fs::read(&p).unwrap_err();
+    let (code, err) = run_guarded(&t, &p);
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains(&format!("{p} (cannot be read: {denied})")), "{err}");
+    assert!(!err.contains(NOT_SUPPORTED), "{err}");
+}
+
+#[test]
+fn the_summary_counts_not_scanned_notes() {
+    let t = Temp::new("why-count");
+    let empty = t.file("empty.conf", "");
+    let notes = t.file("notes.txt", "just some notes\n");
+    let missing = t.0.join("missing.conf").to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--no-system-ca", "all", "--path", &fixture("nginx/pass.conf"), &empty, &notes, &missing]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 0, "{err}");
+    assert!(err.contains(&format!("[CHECK] NOT SCANNED {empty}\n    why: the file is empty\n")), "{err}");
+    assert!(err.contains(&format!("[CHECK] NOT SCANNED {notes}\n    why: {NOT_SUPPORTED}")), "{err}");
+    assert!(err.contains(&format!("[CHECK] NOT SCANNED {missing}\n    why: no such file or folder\n")), "{err}");
+    assert_eq!(err.matches("[CHECK] NOT SCANNED ").count(), 3, "{err}");
+    assert!(err.ends_with("; 3 NOT SCANNED note(s), see pqchunter:error_* in the report\n"), "{err}");
 }

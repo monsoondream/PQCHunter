@@ -1,5 +1,6 @@
 use chrono::Utc;
 use pqchunter_cdx::write_cyclonedx_1_6;
+use pqchunter_core::walk::{self, Head, Unread};
 use pqchunter_core::{Collector, CollectorOutput, ScanContext, Verdict};
 use std::env;
 use std::fs;
@@ -138,6 +139,7 @@ fn nothing_scanned(outputs: &[CollectorOutput]) -> bool {
 
 /// One plain summary line on stderr, so a pass with skipped files or unchecked programs is never silent.
 fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>, unchecked: usize) {
+    // One NOT SCANNED note is printed for each error entry.
     let unreadable: usize = outputs.iter().map(|o| o.errors.len()).sum();
     // Nothing was rated (INFO items are not rated), so never print PASS.
     let label = match (code, worst) {
@@ -148,7 +150,7 @@ fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>,
     };
     let mut notes = Vec::new();
     if unreadable > 0 {
-        notes.push(format!("{unreadable} path(s) were not scanned, see pqchunter:error_* in the report"));
+        notes.push(format!("{unreadable} NOT SCANNED note(s), see pqchunter:error_* in the report"));
     }
     if unchecked > 0 {
         notes.push(format!("{unchecked} program(s) were found but not checked, see the program list (pqchunter:not_checked_* in the report)"));
@@ -286,8 +288,8 @@ fn run_every_collector(ctx: &ScanContext, packs: Option<&RulePacks>, explicit: &
 }
 
 /// A named file that no configuration reader accepts: a program file (binary scanner) or a file a
-/// rule pack reads; otherwise one clear "not scanned" line.
-fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str) -> Vec<CollectorOutput> {
+/// rule pack reads; otherwise one clear "not scanned" line, with the reason from the head read.
+fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, head: &Result<Head, Unread>) -> Vec<CollectorOutput> {
     #[cfg_attr(not(any(feature = "rulepack", feature = "binaries")), allow(unused_mut))]
     let mut outs: Vec<CollectorOutput> = Vec::new();
     #[cfg(feature = "rulepack")]
@@ -304,17 +306,30 @@ fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str) -
     if outs.iter().any(has_items) {
         return keep_relevant_errors(path, outs);
     }
-    let why = if Path::new(path).exists() {
-        "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
-         MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned"
-    } else {
-        "no such file or folder"
+    vec![route::not_scanned(Path::new(path), unscanned_why(head))]
+}
+
+/// Why a named file that nothing reads was not scanned, from the result of its one head read.
+fn unscanned_why(head: &Result<Head, Unread>) -> String {
+    let why = match head {
+        Ok(_) => {
+            "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
+             MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned"
+        }
+        Err(Unread::NotRegular) => "not a regular file (a pipe, device or socket), so it was not read",
+        Err(Unread::Empty) => "the file is empty",
+        Err(Unread::TooLarge) => "larger than 16 MiB, the most PQCHunter reads from one file; split it",
+        Err(Unread::Io(e)) => return io_why(e),
     };
-    vec![CollectorOutput {
-        collector_id: String::from("pqchunter-cli"),
-        errors: vec![pqchunter_core::ScanError { path: String::from(path), message: String::from(why) }],
-        ..Default::default()
-    }]
+    String::from(why)
+}
+
+/// A missing file, or the system's own read error.
+fn io_why(e: &io::Error) -> String {
+    if e.kind() == io::ErrorKind::NotFound {
+        return String::from("no such file or folder");
+    }
+    format!("cannot be read: {e}")
 }
 
 fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOutput> {
@@ -570,10 +585,13 @@ fn main() {
                     let p = Path::new(path);
                     if p.is_dir() {
                         outputs.extend(route::walk_folder(&ctx, &readers, p));
-                    } else if let Some(ident) = readers.file(p) {
-                        files.push((p.to_path_buf(), ident));
                     } else {
-                        outputs.extend(unidentified_file(&ctx, packs.as_ref(), path));
+                        // The head is read once: it tells what the file is, or why it was not read.
+                        let head = walk::try_read_head(p);
+                        match head.as_ref().ok().and_then(|h| readers.identify(h)) {
+                            Some(ident) => files.push((p.to_path_buf(), ident)),
+                            None => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, &head)),
+                        }
                     }
                 }
                 outputs.extend(route::scan_files(&ctx, &readers, files));
@@ -751,7 +769,7 @@ fn main() {
     // from this machine's files.
     if let Some(root) = ctx.root.as_deref() {
         for a in outputs.iter_mut().flat_map(|o| o.referenced_artifacts.iter_mut()) {
-            a.exists_on_disk = pqchunter_core::walk::exists_in(Some(root), Path::new(&a.path));
+            a.exists_on_disk = walk::exists_in(Some(root), Path::new(&a.path));
         }
     }
     let found = found.unwrap_or_else(|| programs::summarize(&outputs));
@@ -857,5 +875,35 @@ mod tests {
     fn worst_verdict_spans_all_outputs() {
         let outs = [output_with(&[Verdict::Pass]), output_with(&[Verdict::Fail])];
         assert_eq!(exit_code(&outs).0, EXIT_FAIL);
+    }
+}
+
+/// Why a named file that no reader takes was not scanned, from the one head read.
+#[cfg(test)]
+mod unscanned_tests {
+    use super::*;
+    use pqchunter_core::walk::{Head, Unread};
+    use std::io::{Error, ErrorKind};
+
+    fn why(head: Result<Head, Unread>) -> String {
+        unscanned_why(&head)
+    }
+
+    #[test]
+    fn each_read_failure_has_its_own_reason() {
+        assert_eq!(why(Err(Unread::Io(Error::from(ErrorKind::NotFound)))), "no such file or folder");
+        assert_eq!(why(Err(Unread::NotRegular)), "not a regular file (a pipe, device or socket), so it was not read");
+        assert_eq!(why(Err(Unread::Empty)), "the file is empty");
+        assert_eq!(why(Err(Unread::TooLarge)), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+        // Any other read error is shown as the system gives it.
+        assert_eq!(why(Err(Unread::Io(Error::other("disk gone")))), "cannot be read: disk gone");
+        assert_eq!(why(Err(Unread::Io(Error::from(ErrorKind::PermissionDenied)))), format!("cannot be read: {}", Error::from(ErrorKind::PermissionDenied)));
+    }
+
+    #[test]
+    fn a_file_that_was_read_gets_the_content_reason() {
+        let text = why(Ok(Head { bytes: b"just some notes\n".to_vec(), cut: false }));
+        assert!(text.starts_with("its content is not a configuration file of a supported program"), "{text}");
+        assert!(text.ends_with("so nothing was scanned"), "{text}");
     }
 }

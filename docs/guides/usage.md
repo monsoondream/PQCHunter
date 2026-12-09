@@ -153,7 +153,7 @@ pqchunter-cli --ca-path /etc/pki/private-ca.pem certs server.pem  # a private CA
 
 **For CI pipelines:** treat exit code 4 as **not passed**. It means "a setting was found that this scan cannot rate exactly", and the `[CHECK]` lines on stderr say why and what to add. For certificates, the usual cause is a missing issuer: scan the chain file too, or add `--ca-path` (see above). If your gate is "CNSA 2.0 only", a NOT RATED certificate with a classical signature can be read as not compliant, because it cannot be PASS.
 
-INFO items never change the exit code. Paths that cannot be scanned (unreadable, not found, or not a program file for `binary`) do not stop the scan: they are listed in the report (`pqchunter:error_*`) and in the last line on stderr, e.g. `Result: PASS (exit code 0); 2 path(s) were not scanned`.
+INFO items never change the exit code. Paths that cannot be scanned do not stop the scan: each gets a `[CHECK] NOT SCANNED` note on stderr with the reason (no such file or folder, not a regular file such as a pipe or device, the file is empty, cannot be read, larger than 16 MiB, or a content no reader takes), is listed in the report (`pqchunter:error_*`), and is counted in the last line on stderr, e.g. `Result: PASS (exit code 0); 2 NOT SCANNED note(s), see pqchunter:error_* in the report`. One note can stand for many items, so the count is of notes, not paths.
 
 Order when several apply: 2 > 1 > 4 > 3 > 0.
 

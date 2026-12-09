@@ -96,7 +96,8 @@ impl Readers {
     }
 }
 
-fn not_scanned(path: &Path, message: String) -> CollectorOutput {
+/// One "not scanned" note for a path, with the reason.
+pub(crate) fn not_scanned(path: &Path, message: String) -> CollectorOutput {
     CollectorOutput {
         collector_id: String::from("pqchunter-cli"),
         errors: vec![ScanError { path: path.to_string_lossy().into_owned(), message }],

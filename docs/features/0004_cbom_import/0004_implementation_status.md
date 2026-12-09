@@ -12,10 +12,10 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 0c | Design revision 3: the converter | Done | 2026-12-09: `pqchunter-cli` never learns another tool's format; converters are ultra-small Rust programs in `converters/<tool>/` with their facts in a file, with their own workflow and release. Sizes measured with probes (LLD 10.5) |
 | 0d | Hardening pass | Done | 2026-12-09: four reviews (maintainability and KISS; stability and faults; performance, size and I/O; security and fuzzing), applied as listed under "Changes from the plan". Steps renumbered: the bug fixes are steps 2 to 6 and the size gates step 8; the other steps follow as 7 and 9 to 22 |
 | 0e | Second-pass reviews | Done | 2026-12-09: a security review and a performance and DRY review, applied as listed under "Changes from the plan". Proofs cut to `seen` only; steps 14 and 15 merged, so there are 22 steps and the proof step is last |
-| 1 | Baseline: backup, saved scans, outputs, sizes, Anneal check, first commit, draft pull request | Done | 2026-12-09. Backup branch made; the four saved scans match their SHA-256; sizes below; `$BASE` filled (176-line report, 1,910-line CBOM without serial and time); A, X and U pass. Anneal check: running, result written with step 2. Draft pull request: not opened (pushing needs the user; this machine has a read-only deploy key). |
+| 1 | Baseline: backup, saved scans, outputs, sizes, Anneal check, first commit, draft pull request | Done | 2026-12-09. Backup branch made; the four saved scans match their SHA-256; sizes below; `$BASE` filled (176-line report, 1,910-line CBOM without serial and time); A, X and U pass. Anneal check: blocked (see step 22 and "Changes from the plan"). Draft pull request: not opened (pushing needs the user; this machine has a read-only deploy key). |
 | 2 | Existing bug B1: a failed stderr or stdout write never aborts | Done | 2026-12-09. A `say!` macro in main.rs writes to a locked stderr and drops the error; all 26 `eprintln!` became `say!` and `--version` writes with `writeln!` to stdout; no `eprintln!` or `println!` left in the CLI source; A, X and U pass |
 | 3 | Existing bug B2: a non-UTF-8 argument is refused | Done | 2026-12-09. A new `utf8_args()` in main.rs reads `env::args_os` and turns each argument into a `String`; the first one that is not UTF-8 stops the run with one `say!` line and exit 2, before any argument is acted on; A, X and U pass |
-| 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Not started | |
+| 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Done | 2026-12-09. `walk::try_read_head` keeps why a head was not read (`Unread`); `all` reads a named file's head once, then `readers.identify`; `unscanned_why` gives the reason; the summary counts NOT SCANNED notes; usage.md updated; A, X and U pass (U unchanged: the fixture scan has no NOT SCANNED note) |
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Not started | |
 | 6 | Existing bug B5: the merge never opens a network place as a path | Not started | |
 | 7 | Windows CI lints and unit-tests the CLI | Not started | |
@@ -33,11 +33,17 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 19 | Converter release workflow and the shared signing action | Not started | |
 | 20 | Docs | Not started | |
 | 21 | Final checks, long fuzz, sizes, performance, checks by hand | Not started | |
-| 22 | Formal proof of the seen rule with Anneal (optional; not a required check) | Not started | Depends on step 1's Anneal check |
+| 22 | Formal proof of the seen rule with Anneal (optional; not a required check) | Skipped | 2026-12-09: cargo-anneal 0.2.0-alpha.16 can only capture a crate with no dependencies; `pqchunter-core` uses `serde` and `libc`, so the cargo form stops ("Cargo shortcut requires a dependency-free crate") and `verify rustc` has no way to pass them. `seen` and its full unit test still come in step 10. |
 
 The first version of these four documents is committed on the branch as `0925079` (design only, no code). Step 1's commit adds the step 1 numbers and the Anneal check.
 
 ## Changes from the plan
+
+### Step 1: Anneal check (2026-12-09)
+
+- **Blocked for the real crate**, so step 22 is skipped by the plan's fallback rule. Making proofs possible later needs `serde` and `libc` to be optional in `pqchunter-core` (a design change, not taken here).
+- On a dependency-free copy with the same `Verdict` and `seen`, the setup works. The command is `cargo anneal verify --manifest-path <Cargo.toml> --proof-dir <dir> --select policy::seen --receipt-out <file>`. The correct rule was proven (exit 0, 22.6 s, sandbox `linux_bwrap`, no `sorry`); a wrong rule was caught (exit 1, 3.5 s).
+- Corrections to the LLD's Anneal details, for when proofs come back: `--batch` takes a manifest file (it is not an exit-code switch); the select path has no crate name (`policy::seen`); a function on a fieldless enum is captured as the experimental Profile v2 (`SpecsV2`), not v1; the proof names the enum's internal id, which can change with the compiler. The Lean files are kept outside the repository.
 
 Changes made while building go here, each with its reason. The hardening pass of 2026-12-09 (row 0d) changed the design before any code:
 
@@ -62,6 +68,13 @@ The second-pass reviews of 2026-12-09 (row 0e) changed the design again before a
 Step 2 (B1):
 
 - **Tests wider than the plan:** besides `/dev/full`, the e2e tests also use a pipe whose reader has gone, and check the exit code of 15 message paths (usage, flag errors, rule folder errors, nothing scanned, output errors, the result line) with stderr failing. The code change is as planned.
+
+Step 4 (B3):
+
+- **One open function:** walk.rs's `open_regular` became `open_checked`, which gives `Unread` (so a folder, pipe or device is `NotRegular`, not an `InvalidInput` I/O error); `open_regular` stays as a small wrapper for `read_file`, so its callers and error texts do not change. No new system call: the old `Path::exists` check in `unidentified_file` is gone.
+- **Rule packs and the binary scanner still run first** on a named file whose head was not read, as before (a program larger than 16 MiB is still scanned); the reason is given only when neither finds anything.
+- **"No such file or folder" only for `NotFound`:** before, any path for which `Path::exists` was false got it; now any other open error (for example a name below a file, `ENOTDIR`) gives "cannot be read: {the system's error}".
+- **No e2e test for a folder named as a file:** `all` sends a folder to the folder walk before the head read, so a folder never reaches `unscanned_why`; `NotRegular` for a folder is covered by the walk.rs unit test only.
 
 ## Saved nmap scans
 
