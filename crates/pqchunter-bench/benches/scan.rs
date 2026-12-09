@@ -91,15 +91,20 @@ fn sshd(c: &mut Criterion) {
     let path = root().join("tests/fixtures/sshd/sshd_config");
     assert!(!scan(&pqchunter_configs::ConfigsCollector, &path).config_observations.is_empty());
     c.bench_function("configs/sshd_config", |b| b.iter(|| scan(&pqchunter_configs::ConfigsCollector, &path).config_observations.len()));
+}
+
+fn rulepack(c: &mut Criterion) {
+    // sshd_config is read by the built-in OpenSSH reader, not by a rule pack, so the rule pack
+    // evaluator is timed on an Apache file that a shipped pack reads.
     let packs = pqchunter_rulepack::RulePackEvaluator::from_directory(&root().join("crates/pqchunter-rulepack/rules/vendors")).unwrap();
-    let text = fs::read_to_string(&path).unwrap();
+    let text = "SSLProtocol -all +TLSv1.3\nSSLCipherSuite ECDHE-RSA-AES256-GCM-SHA384\n".repeat(250);
     let mut once = CollectorOutput::default();
-    packs.evaluate_text("/etc/ssh/sshd_config", &text, &mut once);
+    packs.evaluate_text("/etc/apache2/apache2.conf", &text, &mut once);
     assert!(!once.config_observations.is_empty());
-    c.bench_function("rulepack/sshd_config", |b| {
+    c.bench_function("rulepack/apache_500", |b| {
         b.iter(|| {
             let mut out = CollectorOutput::default();
-            packs.evaluate_text("/etc/ssh/sshd_config", black_box(&text), &mut out);
+            packs.evaluate_text("/etc/apache2/apache2.conf", black_box(&text), &mut out);
             out.config_observations.len()
         })
     });
@@ -265,5 +270,5 @@ fn whole_scan(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, policy, redact, certs, nginx, postgres, sshd, binscan, cdx, cbom, whole_scan);
+criterion_group!(benches, policy, redact, certs, nginx, postgres, sshd, rulepack, binscan, cdx, cbom, whole_scan);
 criterion_main!(benches);
