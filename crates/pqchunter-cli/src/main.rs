@@ -2,9 +2,10 @@
 
 use chrono::Utc;
 use pqchunter_cdx::write_cyclonedx_1_6;
-use pqchunter_core::walk::{self, Head, Unread};
+use pqchunter_core::walk::{self, Unread};
 use pqchunter_core::{Collector, CollectorOutput, ScanContext, Verdict};
 use std::env;
+use std::fmt;
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -14,9 +15,16 @@ use uuid::Uuid;
 /// Writes one line to stderr. A failed write (a full disk, or a pipe whose reader has gone) is
 /// dropped: a message that cannot be shown must not stop the scan or change its exit code.
 macro_rules! say {
-    ($($arg:tt)*) => {{
-        let _ = writeln!(io::stderr().lock(), $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        say_args(format_args!($($arg)*))
+    };
+}
+
+/// The one body behind `say!`, kept out of line so each message adds only its text.
+#[inline(never)]
+fn say_args(a: fmt::Arguments) {
+    let mut err = io::stderr().lock();
+    let _ = err.write_fmt(a).and_then(|()| err.write_all(b"\n"));
 }
 
 mod programs;
@@ -78,7 +86,7 @@ fn has_items(o: &CollectorOutput) -> bool {
 /// If some collector read the path, the others' errors about that same path are noise and are
 /// dropped. If none read it, one error lists every reason, so the path is still "not scanned".
 fn keep_relevant_errors(path: &str, mut outs: Vec<CollectorOutput>) -> Vec<CollectorOutput> {
-    let canonical = fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).ok();
+    let canonical = real_path(Path::new(path)).map(|p| p.to_string_lossy().into_owned());
     let is_this_path = |e: &pqchunter_core::ScanError| {
         e.path == path || canonical.as_deref() == Some(e.path.as_str())
     };
@@ -115,16 +123,17 @@ const WRITE_BUF: usize = 64 * 1024;
 fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], system: &[(String, String)]) -> Result<(), String> {
     let serial = format!("urn:uuid:{}", Uuid::new_v4());
     let ts = Utc::now().to_rfc3339();
+    // The only buffer: the report is written into it, and it goes to the file or stdout in
+    // 64 KiB pieces.
     let write = |w: &mut dyn Write| -> io::Result<()> {
-        write_cyclonedx_1_6(&mut *w, target, outputs, &serial, &ts, env!("CARGO_PKG_VERSION"), system).map_err(io::Error::from)?;
-        w.write_all(b"\n")
+        let mut w = BufWriter::with_capacity(WRITE_BUF, w);
+        write_cyclonedx_1_6(&mut w, target, outputs, &serial, &ts, env!("CARGO_PKG_VERSION"), system).map_err(io::Error::from)?;
+        w.write_all(b"\n")?;
+        w.flush()
     };
     match file {
         Some(path) => write_atomic(path, write),
-        None => {
-            let mut w = BufWriter::with_capacity(WRITE_BUF, io::stdout().lock());
-            write(&mut w).and_then(|()| w.flush()).map_err(|e| format!("Failed to write the CycloneDX report: {e}"))
-        }
+        None => write(&mut io::stdout().lock()).map_err(|e| format!("Failed to write the CycloneDX report: {e}")),
     }
 }
 
@@ -135,26 +144,15 @@ fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], 
 /// An `OUT` that exists and is not a plain file (a device such as /dev/null, or a pipe) cannot
 /// be replaced by a rename, so it is written straight.
 fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
-    let fail = |e: io::Error| format!("cannot write {}: {e}", out.display());
-    // The old file's permissions, given to the new one, so a private report stays private.
-    let keep = match fs::metadata(out) {
-        // On Unix a rename would replace a read-only file and on Windows it would fail, so it is
-        // refused first and every system behaves the same.
-        Ok(m) if m.permissions().readonly() => return Err(format!("cannot write {}: it is read-only", out.display())),
-        Ok(m) if !m.is_file() => return write_straight(out, body).map_err(fail),
-        Ok(m) => Some(m.permissions()),
-        Err(_) => None,
+    let fail = |e: io::Error| cannot_write(out, &e);
+    let keep = match old_permissions(out).map_err(fail)? {
+        Old::NotPlain => return write_straight(out, body).map_err(fail),
+        Old::Keep(keep) => keep,
     };
     let mut name = out.as_os_str().to_owned();
     name.push(format!(".{}.part", process::id()));
     let part = PathBuf::from(name);
-    // `create_new` fails when the name exists, even as a link, so a link planted there is never
-    // followed. A side file left by a stopped run has another process id and never blocks.
-    let file = match fs::OpenOptions::new().write(true).create_new(true).open(&part) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(format!("{} already exists; remove it", part.display())),
-        Err(e) => return Err(fail(e)),
-    };
+    let file = create_side_file(&part, out)?;
     let set_mode = || keep.map_or(Ok(()), |p| fs::set_permissions(&part, p));
     set_mode().and_then(|()| fill_and_sync(file, body)).and_then(|()| rename_into_place(&part, out)).map_err(|e| {
         let _ = fs::remove_file(&part);
@@ -162,46 +160,82 @@ fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>)
     })
 }
 
+/// The one text for a report that cannot be written.
+fn cannot_write(out: &Path, e: &io::Error) -> String {
+    format!("cannot write {}: {e}", out.display())
+}
+
+/// What is already at the output's name.
+enum Old {
+    /// Nothing, or a plain file whose permissions the new file takes (so a private report stays
+    /// private).
+    Keep(Option<fs::Permissions>),
+    /// A device such as /dev/null, or a pipe: a rename cannot replace it, so it is written straight.
+    NotPlain,
+}
+
+/// Looks at what is at the output's name. A read-only file is an error: on Unix a rename would
+/// replace it and on Windows it would fail, so it is refused first and every system behaves the same.
+fn old_permissions(out: &Path) -> io::Result<Old> {
+    match fs::metadata(out) {
+        Ok(m) if m.permissions().readonly() => Err(io::Error::other("it is read-only")),
+        Ok(m) if !m.is_file() => Ok(Old::NotPlain),
+        Ok(m) => Ok(Old::Keep(Some(m.permissions()))),
+        Err(_) => Ok(Old::Keep(None)),
+    }
+}
+
+/// Makes the side file. `create_new` fails when the name exists, even as a link, so a link planted
+/// there is never followed. A side file left by a stopped run has another process id and never blocks.
+fn create_side_file(part: &Path, out: &Path) -> Result<fs::File, String> {
+    fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            format!("{} already exists; remove it", part.display())
+        } else {
+            cannot_write(out, &e)
+        }
+    })
+}
+
 /// Writes straight into a file that is not a plain file, such as a device or a pipe.
 fn write_straight(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    let mut w = BufWriter::with_capacity(WRITE_BUF, fs::OpenOptions::new().write(true).open(out)?);
-    body(&mut w)?;
-    w.flush()
+    body(&mut fs::OpenOptions::new().write(true).open(out)?)
 }
 
-/// Writes the text through one buffer, then syncs it to disk, so a crash after the rename cannot
-/// leave an empty file.
-fn fill_and_sync(file: fs::File, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    let mut w = BufWriter::with_capacity(WRITE_BUF, file);
-    body(&mut w)?;
-    w.into_inner().map_err(io::IntoInnerError::into_error)?.sync_all()
+/// Writes the text, then syncs it to disk, so a crash after the rename cannot leave an empty file.
+fn fill_and_sync(mut file: fs::File, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    body(&mut file)?;
+    file.sync_data()
 }
 
-/// Renames the side file over `OUT`. On Windows a virus scanner or indexer can hold a file for a
-/// moment, so a rename refused for that reason is tried again, up to 5 more times, 100 ms apart.
+/// Renames the side file over `OUT`. A virus scanner or indexer can hold a file for a moment, so a
+/// rename refused for that reason (access denied or a sharing violation) is tried again, up to 5
+/// more times, 100 ms apart.
+#[cfg(windows)]
 fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
-    for _ in 0..5 {
+    let mut tries = 0;
+    loop {
         match fs::rename(part, out) {
-            Err(e) if held_by_another_program(&e) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) if tries < 5 && matches!(e.raw_os_error(), Some(5 | 32)) => tries += 1,
             done => return done,
         }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    fs::rename(part, out)
 }
 
-/// True on Windows when a file is held open by another program (access denied or a sharing
-/// violation); never on other systems.
-fn held_by_another_program(e: &io::Error) -> bool {
-    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32))
+/// Renames the side file over `OUT`.
+#[cfg(not(windows))]
+fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
+    fs::rename(part, out)
 }
 
 /// True when the output file already exists and is one of the named files (after links and
 /// `..` are resolved), so writing the report would replace a file that is scanned.
-fn output_is_scanned(out: &Path, paths: &[String]) -> bool {
-    let Ok(out) = fs::canonicalize(out) else {
+fn output_is_scanned<'a>(out: &Path, named: impl IntoIterator<Item = &'a Path>) -> bool {
+    let Some(out) = real_path(out) else {
         return false;
     };
-    paths.iter().any(|p| fs::canonicalize(p).is_ok_and(|c| c == out))
+    named.into_iter().any(|p| real_path(p).is_some_and(|c| c == out))
 }
 
 /// True when nothing could be read: no target was found, or every target failed to open.
@@ -378,7 +412,7 @@ fn run_every_collector(ctx: &ScanContext, packs: Option<&RulePacks>, explicit: &
 
 /// A named file that no configuration reader accepts: a program file (binary scanner) or a file a
 /// rule pack reads; otherwise one clear "not scanned" line, with the reason from the head read.
-fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, head: &Result<Head, Unread>) -> Vec<CollectorOutput> {
+fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, unread: Option<&Unread>) -> Vec<CollectorOutput> {
     #[cfg_attr(not(any(feature = "rulepack", feature = "binaries")), allow(unused_mut))]
     let mut outs: Vec<CollectorOutput> = Vec::new();
     #[cfg(feature = "rulepack")]
@@ -395,30 +429,21 @@ fn unidentified_file(ctx: &ScanContext, packs: Option<&RulePacks>, path: &str, h
     if outs.iter().any(has_items) {
         return keep_relevant_errors(path, outs);
     }
-    vec![route::not_scanned(Path::new(path), unscanned_why(head))]
+    vec![route::not_scanned(Path::new(path), unscanned_why(unread))]
 }
 
-/// Why a named file that nothing reads was not scanned, from the result of its one head read.
-fn unscanned_why(head: &Result<Head, Unread>) -> String {
-    let why = match head {
-        Ok(_) => {
-            "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
-             MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned"
-        }
-        Err(Unread::NotRegular) => "not a regular file (a pipe, device or socket), so it was not read",
-        Err(Unread::Empty) => "the file is empty",
-        Err(Unread::TooLarge) => "larger than 16 MiB, the most PQCHunter reads from one file; split it",
-        Err(Unread::Io(e)) => return io_why(e),
-    };
-    String::from(why)
-}
-
-/// A missing file, or the system's own read error.
-fn io_why(e: &io::Error) -> String {
-    if e.kind() == io::ErrorKind::NotFound {
-        return String::from("no such file or folder");
-    }
-    format!("cannot be read: {e}")
+/// Why a named file that nothing reads was not scanned: why its first part could not be read,
+/// or, when it was read, that its content is not supported.
+fn unscanned_why(unread: Option<&Unread>) -> String {
+    unread.map_or_else(
+        || {
+            String::from(
+                "its content is not a configuration file of a supported program (nginx, PostgreSQL, OpenSSH, OpenSSL, \
+                 MySQL / MariaDB, Postfix, Docker, Kubernetes), a certificate or a program file, so nothing was scanned",
+            )
+        },
+        Unread::to_string,
+    )
 }
 
 fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOutput> {
@@ -456,15 +481,22 @@ fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOu
     vec![merged]
 }
 
-/// The real path of a file place, so two names for one file compare equal. A network place
-/// (`ssh://host:22`, `service svc-1`) is not a path and is kept as written, so no file system
-/// call is made with it (on Windows, opening one could contact another host). A place that
-/// cannot be resolved is kept as written too.
+/// The real path of a file place, so two names for one file compare equal. A place that is not
+/// a file, or cannot be resolved, is kept as written.
 fn real_place(p: &str) -> String {
-    if p.contains("://") || p.starts_with("service ") {
-        return p.to_string();
+    real_path(Path::new(p)).map_or_else(|| p.to_string(), |c| c.to_string_lossy().into_owned())
+}
+
+/// The real path (links and `..` resolved) of a file or folder; None when it cannot be resolved.
+/// A network place (`ssh://host:22`, `service svc-1`) is not a path: it gives None without any
+/// file system call, because on Windows opening one could contact another host. Every real path
+/// the program works out goes through here.
+pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
+    let text = p.to_string_lossy();
+    if text.contains("://") || text.starts_with("service ") {
+        return None;
     }
-    fs::canonicalize(p).map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned())
+    fs::canonicalize(p).ok()
 }
 
 mod report;
@@ -515,7 +547,7 @@ fn push_live_rows(ctx: &ScanContext, whole_system: bool, outputs: &mut Vec<Colle
 
 /// True when the scan is of the running system: no folder named, or the root folder `/`.
 fn scans_running_system(paths: &[String]) -> bool {
-    paths.is_empty() || paths.iter().any(|p| Path::new(p).canonicalize().is_ok_and(|c| c == Path::new("/")))
+    paths.is_empty() || paths.iter().any(|p| real_path(Path::new(p)).is_some_and(|c| c == Path::new("/")))
 }
 
 /// The arguments after the program name. Any argument that is not valid UTF-8 stops the
@@ -626,6 +658,12 @@ fn main() {
     }
     let subcmd = args[idx].as_str();
     let rest = &args[idx + 1..];
+    // The report must never replace a file the run reads: a path, a rules folder or a trust file.
+    let named = rest.iter().map(Path::new).chain(ctx.trust_paths.iter().map(PathBuf::as_path));
+    if output_file.as_deref().is_some_and(|o| output_is_scanned(o, named)) {
+        say!("Error: --output names a file that is scanned; choose another name");
+        process::exit(EXIT_ERROR);
+    }
     // Certificate files named together are one pool: an issuer in one file rates a certificate in another.
     #[cfg(feature = "certs")]
     ctx.trust_paths.extend(rest.iter().map(PathBuf::from).filter(|p| p.is_file() && pqchunter_certs::trust::is_cert_file_name(p)));
@@ -660,10 +698,6 @@ fn main() {
                 }
             }
 
-            if output_file.as_deref().is_some_and(|o| output_is_scanned(o, &paths)) {
-                say!("Error: --output names a file that is scanned; choose another name");
-                process::exit(EXIT_ERROR);
-            }
             if paths.is_empty() {
                 paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
             }
@@ -691,10 +725,9 @@ fn main() {
                         outputs.extend(route::walk_folder(&ctx, &readers, p));
                     } else {
                         // The head is read once: it tells what the file is, or why it was not read.
-                        let head = walk::try_read_head(p);
-                        match head.as_ref().ok().and_then(|h| readers.identify(h)) {
-                            Some(ident) => files.push((p.to_path_buf(), ident)),
-                            None => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, &head)),
+                        match readers.file(p) {
+                            Ok(Some(ident)) => files.push((p.to_path_buf(), ident)),
+                            other => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, other.err().as_ref())),
                         }
                     }
                 }
@@ -702,7 +735,7 @@ fn main() {
             }
             if whole_system || ctx.root.is_some() {
                 // A standard file already read because it was named is not read twice.
-                let real = |p: &PathBuf| std::fs::canonicalize(p).ok();
+                let real = |p: &PathBuf| real_path(p);
                 let done: std::collections::BTreeSet<PathBuf> = outputs.iter().flat_map(|o| &o.read_files).filter_map(real).collect();
                 let fresh = |o: &CollectorOutput| !o.read_files.first().and_then(real).is_some_and(|p| done.contains(&p));
                 outputs.extend(standard_program_files(&ctx, packs.as_ref()).into_iter().filter(fresh));
@@ -1005,45 +1038,31 @@ mod tests {
     }
 
     /// Every (exit code, worst verdict) pair a scan can give, with the words the result line
-    /// showed after `Result: ` before colour existed.
-    const SUMMARY_WORDS: [(i32, Option<Verdict>, &str); 8] = [
-        (EXIT_FAIL, Some(Verdict::Fail), "FAIL"),
-        (EXIT_INTERIM, Some(Verdict::Interim), "INTERIM"),
-        (EXIT_PASS, Some(Verdict::Pass), "PASS"),
-        (EXIT_NOT_RATED, Some(Verdict::Interim), "NOT RATED (some cryptography settings could not be rated; worst rated finding: INTERIM)"),
-        (EXIT_NOT_RATED, Some(Verdict::Pass), "NOT RATED (some cryptography settings could not be rated; worst rated finding: PASS)"),
-        (EXIT_NOT_RATED, None, "NOT RATED (cryptography settings were found but could not be rated)"),
-        (EXIT_PASS, None, "NOTHING RATED (no rated findings)"),
-        (EXIT_PASS, Some(Verdict::Info), "INFO"),
+    /// showed after `Result: ` before colour existed, and the verdict whose colour the head takes.
+    const SUMMARY_WORDS: [(i32, Option<Verdict>, &str, Verdict); 8] = [
+        (EXIT_FAIL, Some(Verdict::Fail), "FAIL", Verdict::Fail),
+        (EXIT_INTERIM, Some(Verdict::Interim), "INTERIM", Verdict::Interim),
+        (EXIT_PASS, Some(Verdict::Pass), "PASS", Verdict::Pass),
+        (EXIT_NOT_RATED, Some(Verdict::Interim), "NOT RATED (some cryptography settings could not be rated; worst rated finding: INTERIM)", Verdict::NotRated),
+        (EXIT_NOT_RATED, Some(Verdict::Pass), "NOT RATED (some cryptography settings could not be rated; worst rated finding: PASS)", Verdict::NotRated),
+        (EXIT_NOT_RATED, None, "NOT RATED (cryptography settings were found but could not be rated)", Verdict::NotRated),
+        (EXIT_PASS, None, "NOTHING RATED (no rated findings)", Verdict::Info),
+        (EXIT_PASS, Some(Verdict::Info), "INFO", Verdict::Info),
     ];
 
     #[test]
-    fn summary_head_gives_the_head_its_colour_and_the_plain_tail() {
-        assert_eq!(summary_head(EXIT_FAIL, Some(Verdict::Fail)), ("FAIL", Verdict::Fail, String::new()));
-        assert_eq!(summary_head(EXIT_INTERIM, Some(Verdict::Interim)), ("INTERIM", Verdict::Interim, String::new()));
-        assert_eq!(summary_head(EXIT_PASS, Some(Verdict::Pass)), ("PASS", Verdict::Pass, String::new()));
-        assert_eq!(
-            summary_head(EXIT_NOT_RATED, Some(Verdict::Interim)),
-            ("NOT RATED", Verdict::NotRated, String::from(" (some cryptography settings could not be rated; worst rated finding: INTERIM)"))
-        );
-        assert_eq!(
-            summary_head(EXIT_NOT_RATED, None),
-            ("NOT RATED", Verdict::NotRated, String::from(" (cryptography settings were found but could not be rated)"))
-        );
-        assert_eq!(summary_head(EXIT_PASS, None), ("NOTHING RATED", Verdict::Info, String::from(" (no rated findings)")));
-    }
-
-    #[test]
     fn plain_summary_words_are_byte_identical_to_before_colour() {
-        for (code, worst, want) in SUMMARY_WORDS {
+        for (code, worst, want, colour) in SUMMARY_WORDS {
             let (head, verdict, tail) = summary_head(code, worst);
+            assert_eq!(verdict, colour, "{code} {worst:?}");
             assert_eq!(format!("{}{tail}", report::Paint(head, verdict, false)), want, "{code} {worst:?}");
         }
     }
 
     #[test]
     fn coloured_summary_paints_only_the_head_word() {
-        let (red, magenta, yellow, green, reset) = ("\x1b[1;31m", "\x1b[1;35m", "\x1b[1;33m", "\x1b[1;32m", "\x1b[0m");
+        use report::{sgr, RESET as reset};
+        let (red, magenta, yellow, green) = (sgr(Verdict::Fail), sgr(Verdict::NotRated), sgr(Verdict::Interim), sgr(Verdict::Pass));
         let painted = |code, worst| {
             let (head, verdict, tail) = summary_head(code, worst);
             format!("{}{tail}", report::Paint(head, verdict, true))
@@ -1060,9 +1079,8 @@ mod tests {
         // NOTHING RATED has no colour at all.
         assert_eq!(painted(EXIT_PASS, None), "NOTHING RATED (no rated findings)");
         // Stripping the codes gives the plain words back for every pair.
-        for (code, worst, want) in SUMMARY_WORDS {
-            let stripped = [red, magenta, yellow, green, reset].iter().fold(painted(code, worst), |t, c| t.replace(c, ""));
-            assert_eq!(stripped, want);
+        for (code, worst, want, _) in SUMMARY_WORDS {
+            assert_eq!(report::tests::strip_codes(&painted(code, worst)), want);
         }
     }
 }
@@ -1071,27 +1089,26 @@ mod tests {
 #[cfg(test)]
 mod unscanned_tests {
     use super::*;
-    use pqchunter_core::walk::{Head, Unread};
     use std::io::{Error, ErrorKind};
 
-    fn why(head: Result<Head, Unread>) -> String {
-        unscanned_why(&head)
+    fn why(unread: Unread) -> String {
+        unscanned_why(Some(&unread))
     }
 
     #[test]
     fn each_read_failure_has_its_own_reason() {
-        assert_eq!(why(Err(Unread::Io(Error::from(ErrorKind::NotFound)))), "no such file or folder");
-        assert_eq!(why(Err(Unread::NotRegular)), "not a regular file (a pipe, device or socket), so it was not read");
-        assert_eq!(why(Err(Unread::Empty)), "the file is empty");
-        assert_eq!(why(Err(Unread::TooLarge)), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+        assert_eq!(why(Unread::Io(Error::from(ErrorKind::NotFound))), "no such file or folder");
+        assert_eq!(why(Unread::NotRegular), "not a regular file (a pipe, device or socket), so it was not read");
+        assert_eq!(why(Unread::Empty), "the file is empty");
+        assert_eq!(why(Unread::TooLarge), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
         // Any other read error is shown as the system gives it.
-        assert_eq!(why(Err(Unread::Io(Error::other("disk gone")))), "cannot be read: disk gone");
-        assert_eq!(why(Err(Unread::Io(Error::from(ErrorKind::PermissionDenied)))), format!("cannot be read: {}", Error::from(ErrorKind::PermissionDenied)));
+        assert_eq!(why(Unread::Io(Error::other("disk gone"))), "cannot be read: disk gone");
+        assert_eq!(why(Unread::Io(Error::from(ErrorKind::PermissionDenied))), format!("cannot be read: {}", Error::from(ErrorKind::PermissionDenied)));
     }
 
     #[test]
     fn a_file_that_was_read_gets_the_content_reason() {
-        let text = why(Ok(Head { bytes: b"just some notes\n".to_vec(), cut: false }));
+        let text = unscanned_why(None);
         assert!(text.starts_with("its content is not a configuration file of a supported program"), "{text}");
         assert!(text.ends_with("so nothing was scanned"), "{text}");
     }

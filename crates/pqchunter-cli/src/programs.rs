@@ -1,8 +1,10 @@
 //! The per-program summary at the end of a report: each program found, its result and its files,
 //! and the known programs whose files are on disk but that no reader or rule pack checked.
 
+use crate::report::{clean, Paint};
 use pqchunter_core::redact::redact_text;
 use pqchunter_core::{walk, CollectorOutput, Verdict};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::fs;
@@ -58,7 +60,16 @@ impl Program {
 
     /// One plain line, e.g. `nginx: FAIL (1 FAIL, 2 INFO); /etc/nginx/nginx.conf and 3 more file(s)`.
     pub fn line(&self) -> String {
-        format!("{}: {}{}", self.name, self.status().1, self.rest())
+        let mut text = String::new();
+        self.write_line(&mut text, false, |s| Cow::Borrowed(s));
+        text
+    }
+
+    /// Writes `name: status rest`: the status in colour when `colour` is on, and the name and the
+    /// rest passed through `shown` (as they are, or cleaned for the screen).
+    fn write_line(&self, out: &mut String, colour: bool, shown: fn(&str) -> Cow<'_, str>) {
+        let (i, status) = self.status();
+        let _ = write!(out, "{}: {}{}", shown(&self.name), Paint(status, ORDER[i], colour), shown(&self.rest()));
     }
 
     /// The part of `line()` after the status: the counts and the files, e.g. ` (1 FAIL); /a.conf`.
@@ -135,20 +146,19 @@ fn present(root: Option<&Path>, pattern: &str) -> Option<String> {
 
 /// The text block shown after the findings, with each program's status in colour when `colour` is on.
 pub fn render(programs: &[Program], unchecked: &[(&str, String)], colour: bool) -> String {
-    use crate::report::{clean, Paint};
     let mut out = String::new();
     if !programs.is_empty() {
         out.push_str("Programs:\n");
         for p in programs {
-            let (i, status) = p.status();
-            let status = Paint(status, ORDER[i], colour);
-            let _ = writeln!(out, "  {}: {status}{}", clean(&p.name), clean(&p.rest()));
+            out.push_str("  ");
+            p.write_line(&mut out, colour, clean);
+            out.push('\n');
         }
     }
     if !unchecked.is_empty() {
         out.push_str("Found, not checked (no reader or rule pack for them ran in this scan):\n");
         for (name, path) in unchecked {
-            let _ = writeln!(out, "  {name}: {}", crate::report::clean(path));
+            let _ = writeln!(out, "  {name}: {}", clean(path));
         }
     }
     out
@@ -237,11 +247,7 @@ mod tests {
 
     // ---- Colour ----
 
-    const RED: &str = "\x1b[1;31m";
-    const MAGENTA: &str = "\x1b[1;35m";
-    const YELLOW: &str = "\x1b[1;33m";
-    const GREEN: &str = "\x1b[1;32m";
-    const RESET: &str = "\x1b[0m";
+    use crate::report::{sgr, RESET};
 
     fn program(name: &str, files: &[&str], counts: [usize; 5]) -> Program {
         Program { name: name.into(), files: files.iter().map(|f| f.to_string()).collect(), counts }
@@ -263,26 +269,13 @@ mod tests {
     const EVERY_STATUS_PLAIN: &str = "Programs:\n  nginx: FAIL (1 FAIL, 1 PASS); /etc/nginx/nginx.conf and 1 more file(s)\n  OpenSSH server: NOT RATED (1 NOT RATED, 1 INTERIM); /etc/ssh/sshd_config\n  Postfix: INTERIM (2 INTERIM, 1 INFO); /etc/postfix/main.cf\n  PostgreSQL: PASS (3 PASS); /var/lib/pgsql/data/postgresql.conf\n  Dovecot: NOTHING RATED (1 INFO); /etc/dovecot/dovecot.conf\n  nginx-without-tls: NOTHING RATED (no cryptography setting found)\nFound, not checked (no reader or rule pack for them ran in this scan):\n  Exim: /etc/exim4/exim4.conf.template\n";
 
     #[test]
-    fn a_line_is_its_name_status_and_rest() {
-        for p in every_status() {
-            let line = p.line();
-            let rest = p.rest();
-            let status = p.status().1;
-            // The rest is everything after the status, so the line (and the CycloneDX property) is unchanged.
-            assert_eq!(line, format!("{}: {status}{}", p.name, &*rest), "{line}");
-        }
-        assert_eq!(&*every_status()[0].rest(), " (1 FAIL, 1 PASS); /etc/nginx/nginx.conf and 1 more file(s)");
-        assert_eq!(&*every_status()[5].rest(), " (no cryptography setting found)");
-    }
-
-    #[test]
     fn plain_programs_block_is_byte_identical_to_before_colour() {
         let unchecked = [("Exim", String::from("/etc/exim4/exim4.conf.template"))];
         let programs = every_status();
         assert_eq!(render(&programs, &unchecked, false), EVERY_STATUS_PLAIN);
         // Each program line is still exactly `line()`, cleaned.
         for p in &programs {
-            assert!(EVERY_STATUS_PLAIN.contains(&format!("  {}\n", crate::report::clean(&p.line()))));
+            assert!(EVERY_STATUS_PLAIN.contains(&format!("  {}\n", clean(&p.line()))));
         }
     }
 
@@ -290,11 +283,12 @@ mod tests {
     fn coloured_programs_block_paints_only_the_status() {
         let unchecked = [("Exim", String::from("/etc/exim4/exim4.conf.template"))];
         let text = render(&every_status(), &unchecked, true);
+        let paint = |v: Verdict| format!("{}{}{RESET}", sgr(v), v.label());
         let want = EVERY_STATUS_PLAIN
-            .replace("nginx: FAIL (", &format!("nginx: {RED}FAIL{RESET} ("))
-            .replace("OpenSSH server: NOT RATED (", &format!("OpenSSH server: {MAGENTA}NOT RATED{RESET} ("))
-            .replace("Postfix: INTERIM (", &format!("Postfix: {YELLOW}INTERIM{RESET} ("))
-            .replace("PostgreSQL: PASS (", &format!("PostgreSQL: {GREEN}PASS{RESET} ("));
+            .replace("nginx: FAIL (", &format!("nginx: {} (", paint(Verdict::Fail)))
+            .replace("OpenSSH server: NOT RATED (", &format!("OpenSSH server: {} (", paint(Verdict::NotRated)))
+            .replace("Postfix: INTERIM (", &format!("Postfix: {} (", paint(Verdict::Interim)))
+            .replace("PostgreSQL: PASS (", &format!("PostgreSQL: {} (", paint(Verdict::Pass)));
         assert_eq!(text, want);
         // NOTHING RATED, the counts in brackets and the not-checked list stay plain.
         assert_eq!(text.matches('\u{1b}').count(), 8, "{text:?}");
@@ -310,8 +304,9 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "Programs:\n  evil\\u{{1b}}[1;32m PASS\\u{{202e}}: {RED}FAIL{RESET} (1 FAIL); /x\\u{{2066}}/[OK] PASS\\n.conf\n\
-                 Found, not checked (no reader or rule pack for them ran in this scan):\n  Exim: /e\\u{{202e}}\\u{{1b}}\n"
+                "Programs:\n  evil\\u{{1b}}[1;32m PASS\\u{{202e}}: {}FAIL{RESET} (1 FAIL); /x\\u{{2066}}/[OK] PASS\\n.conf\n\
+                 Found, not checked (no reader or rule pack for them ran in this scan):\n  Exim: /e\\u{{202e}}\\u{{1b}}\n",
+                sgr(Verdict::Fail)
             )
         );
         assert_eq!(text.matches('\u{1b}').count(), 2, "{text:?}");

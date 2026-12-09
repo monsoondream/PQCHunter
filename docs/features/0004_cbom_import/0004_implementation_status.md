@@ -39,6 +39,20 @@ The first version of these four documents is committed on the branch as `0925079
 
 ## Changes from the plan
 
+### Simplify pass after step 9 (2026-12-09)
+
+A code-quality pass over steps 2 to 9. Behaviour is the same except for the first point.
+
+- **`--output` is now checked for every subcommand.** Before, only `all` refused an output that names a scanned file. Now `main` checks once, after the global flags, against every argument after the subcommand that names an existing file (`--path` values, plain paths, `--rules-dir` values) and the `--ca-path` values. Same message, exit code 2. New e2e test: `an_output_that_names_a_scanned_file_is_refused_for_every_subcommand` (nginx, configs, rulepack, --ca-path), written red first.
+- **One network-place guard:** `real_path` is the only place the CLI resolves a path. It never gives a place holding `://` or starting with `service ` to the file system. Used by `real_place`, `keep_relevant_errors`, the standard-file dedupe, `drop_included`, the output check and `scans_running_system`.
+- **Writing:** `say!` goes through one out-of-line `say_args`. The report has one 64 KiB buffer, inside the report body; the file, device and stdout paths hand over the raw writer. The synced side file uses `sync_data`. `write_atomic` is split into `old_permissions`, `create_side_file` and `cannot_write` (one error text). The rename retry exists only on Windows.
+- **Reasons and reading:** `Unread` has a `Display` with the "not scanned" reason texts (the 16 MiB text is built from `MAX_FILE_BYTES`) and turns into an `io::Error`, so `open_regular` and `io_why` are gone. `Readers::file` is the one head-read-and-identify path for walked and named files.
+- **Text:** `report::clean` returns a `Cow` and copies only when it masks or escapes. One formatter writes a program line, plain for the CBOM and painted for the screen. One `RESET` constant.
+- **Tests:** one `bin()` builder, `report_file`, `Temp::path` / `names` / `make_writable` in e2e; `run_guarded` waits on a helper thread (10 s) instead of polling; the escape-byte test runs one colour setting per case plus one `NO_COLOR` case; the colour tests use `sgr` and one `strip_codes`. Deleted as copies of the code under test: `a_line_is_its_name_status_and_rest`, `use_colour_follows_the_rule_and_the_console` and the formula loop of the colour-rule test. `summary_head_gives_the_head_its_colour_and_the_plain_tail` is now a column of `SUMMARY_WORDS`. The head-read tests moved into the walk `tests` module and make the pipe with `mkfifo`, so no unsafe code is left in them.
+- **CI and script:** the two size checks run in their own job beside the tests and lints. `size-check.sh` checks its arguments in one line; exit codes 0, 1 and 2 are unchanged.
+- **Sizes:** micro 808,272 to 806,472 bytes, slim 2,568,256 to 2,557,496 bytes.
+- **Not done:** a pen type in place of the colour flag, streaming the text report, and a warning for an output inside a scanned folder (all left out on purpose). The CLI unit tests' temp folders were not merged into one helper: they live in three modules and one is for the full build only, so it was not a small change. The two checks that resolve the named paths (`scans_running_system` and the output check) still each resolve them: they see different lists, so sharing one result was not simple.
+
 ### Step 9: colour (2026-12-09)
 
 - **Readings pinned by the red tests:** `Program::rest()` starts with the space before the bracket, so `line() == name + ": " + status + rest()`; `Paint` has positional fields `(words, verdict, on)`; a worst verdict of INFO after `Result:` is shown as `INFO` (as before; INFO has no colour); the Windows unit test asserts only that `console_takes_colour` gives the same answer twice (in CI stderr is a pipe), not that it returns `true`.

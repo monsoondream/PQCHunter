@@ -2,7 +2,8 @@
 //! End-to-end tests: run the built `pqchunter-cli` binary on the fixtures in `tests/fixtures`
 //! and check the exit code, the text findings on stderr and the CycloneDX report on stdout.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The shipped rule packs, from the repository root.
@@ -16,8 +17,15 @@ fn fixture(rel: &str) -> String {
     root().join("tests/fixtures").join(rel).to_string_lossy().into_owned()
 }
 
+/// The binary with these arguments, run from the repository root.
+fn bin<S: AsRef<OsStr>>(args: impl IntoIterator<Item = S>) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
+    cmd.args(args).current_dir(root());
+    cmd
+}
+
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(root()).output().expect("binary runs")
+    bin(args).output().expect("binary runs")
 }
 
 fn stderr(o: &Output) -> String {
@@ -26,6 +34,11 @@ fn stderr(o: &Output) -> String {
 
 fn report(o: &Output) -> serde_json::Value {
     serde_json::from_slice(&o.stdout).expect("stdout is the CycloneDX JSON report")
+}
+
+/// The CycloneDX report written to file `p`.
+fn report_file(p: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(p).expect("the report file is written")).expect("the report file is whole JSON")
 }
 
 /// Values of property `name` over all components.
@@ -252,8 +265,7 @@ fn output_file_is_written() {
     let o = run(&["--target", "host1", "--output", &file.to_string_lossy(), "nginx", &fixture("nginx/pass.conf")]);
     assert_eq!(code(&o), 0);
     assert!(o.stdout.is_empty());
-    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(bom["metadata"]["component"]["name"], "host1");
+    assert_eq!(report_file(&file)["metadata"]["component"]["name"], "host1");
     let bad = run(&["--output", "/nonexistent/dir/x.json", "nginx", &fixture("nginx/pass.conf")]);
     assert_eq!(code(&bad), 2);
     std::fs::remove_dir_all(&dir).ok();
@@ -269,10 +281,31 @@ impl Temp {
         Self(p)
     }
 
+    /// The path of `name` in the folder.
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
     fn file(&self, name: &str, body: &str) -> String {
-        let p = self.0.join(name);
+        let p = self.path(name);
         std::fs::write(&p, body).unwrap();
         p.to_string_lossy().into_owned()
+    }
+
+    /// Every name in the folder, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// Makes file `name` writable again, so the folder can be removed on every system.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn make_writable(&self, name: &str) {
+        let p = self.path(name);
+        let mut perm = std::fs::metadata(&p).unwrap().permissions();
+        perm.set_readonly(false);
+        std::fs::set_permissions(p, perm).unwrap();
     }
 }
 
@@ -365,11 +398,7 @@ fn the_issuer_can_come_from_another_named_file_ca_path_or_the_system_store() {
     interim(&o);
     assert!(!stderr(&o).contains("CN=rsa3072-root (key"), "trust certificates are not findings");
     // The system store, as OpenSSL finds it.
-    let o = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
-        .args(["certs", &leaf])
-        .env("SSL_CERT_FILE", &root)
-        .output()
-        .expect("binary runs");
+    let o = bin(["certs", &leaf]).env("SSL_CERT_FILE", &root).output().expect("binary runs");
     interim(&o);
     // A wrong --ca-path is an error, not a quiet NOT RATED.
     let o = run(&["--ca-path", "/no/such/ca.pem", "certs", &leaf]);
@@ -437,9 +466,7 @@ fn live_probe_file(text: &str, mode: Option<&str>) -> Option<String> {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("openssl.cnf");
     std::fs::write(&file, text).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
-        .arg("--internal-libssl-probe")
-        .args(mode)
+    let out = bin(["--internal-libssl-probe"].into_iter().chain(mode))
         .env_clear()
         .env("OPENSSL_CONF", &file)
         .output()
@@ -656,9 +683,7 @@ fn a_disk_image_named_by_a_relative_path_or_a_link_keeps_its_includes() {
         std::fs::write(p, text).unwrap();
     }
     std::os::unix::fs::symlink(&image, base.join("link")).unwrap();
-    let in_base = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(&base).output().unwrap()
-    };
+    let in_base = |args: &[&str]| run_in(&base, args);
     let relative = in_base(&["--root", "img", "configs", "img/etc/ssh/sshd_config"]);
     let link = in_base(&["--root", "link", "configs", "link/etc/ssh/sshd_config"]);
     std::fs::remove_dir_all(&base).unwrap();
@@ -737,7 +762,7 @@ fn host_keys_in_a_disk_image_are_shown_but_never_change_the_result() {
 #[test]
 fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
     let scan = Temp::new("ssh-facts-scan");
-    let key = scan.0.join("k");
+    let key = scan.path("k");
     scan.file("k.pub", P256_PUB);
     let config = scan.file("sshd_config", &format!("HostKey {}\nCiphers aes256-ctr\n", key.display()));
     // A copy of the shipped OpenSSH pack with one fact changed: no code change is needed.
@@ -749,7 +774,7 @@ fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
     own.file("openssh.toml", &changed);
     let dir = own.0.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--output", &scan.file("own.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
-    let report = std::fs::read_to_string(scan.0.join("own.json")).unwrap();
+    let report = std::fs::read_to_string(scan.path("own.json")).unwrap();
     assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
     assert!(report.contains("ECDSA P-256 (label from the folder) public key"), "{report}");
     // A rules folder without an OpenSSH pack: the shipped facts are used.
@@ -757,7 +782,7 @@ fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
     other.file("postfix.toml", &std::fs::read_to_string(format!("{packs}/postfix.toml")).unwrap());
     let dir = other.0.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--output", &scan.file("other.json", ""), "all", "--rules-dir", &dir, "--path", &config]);
-    let report = std::fs::read_to_string(scan.0.join("other.json")).unwrap();
+    let report = std::fs::read_to_string(scan.path("other.json")).unwrap();
     assert_eq!(code(&o), 4, "lists not set are NOT RATED: {}", stderr(&o));
     assert!(report.contains("k.pub: ECDSA P-256 public key"), "{report}");
     // A copy that drops a setting the shipped facts rate is refused: it could hide a FAIL.
@@ -776,8 +801,7 @@ fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
 /// stream is captured as usual.
 #[cfg(unix)]
 fn run_into(args: &[&str], sink: impl Into<std::process::Stdio>, on_stdout: bool) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
-    cmd.args(args).current_dir(root());
+    let mut cmd = bin(args);
     if on_stdout {
         cmd.stdout(sink);
     } else {
@@ -818,14 +842,13 @@ fn a_full_stderr_never_stops_the_scan() {
 #[test]
 fn a_full_stderr_still_writes_the_output_file() {
     let t = Temp::new("full-stderr-output");
-    let file = t.0.join("r.cdx.json");
+    let file = t.path("r.cdx.json");
     let path = file.to_string_lossy().into_owned();
     let args = ["--no-live-openssl", "--output", &path, "all", "tests/fixtures/sshd"];
     let o = run_into(&args, dev_full(), false);
     assert_eq!(code(&o), 1, "a stderr that cannot be written must not change the exit code");
     assert!(o.stdout.is_empty());
-    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).expect("the report file is written")).expect("the report file is whole JSON");
-    assert!(props(&bom, "pqchunter:verdict").contains(&"fail".to_string()));
+    assert!(props(&report_file(&file), "pqchunter:verdict").contains(&"fail".to_string()));
 }
 
 #[cfg(unix)]
@@ -836,7 +859,7 @@ fn a_stderr_whose_reader_has_gone_never_stops_the_scan() {
     assert!(props(&report(&o), "pqchunter:verdict").contains(&"fail".to_string()));
     // The same with the report written to a file.
     let t = Temp::new("closed-stderr-output");
-    let file = t.0.join("r.cdx.json");
+    let file = t.path("r.cdx.json");
     let path = file.to_string_lossy().into_owned();
     let o = run_into(&["--no-live-openssl", "--output", &path, "all", "tests/fixtures/sshd"], closed_pipe(), false);
     assert_eq!(code(&o), 1);
@@ -885,22 +908,13 @@ fn every_message_path_keeps_its_exit_code_when_stderr_fails() {
 #[test]
 fn a_failed_report_write_with_a_failed_stderr_is_still_an_error() {
     // The report cannot go to stdout and the error cannot go to stderr: exit code 2, not a crash.
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
-    let o = cmd.args(["nginx", &fixture("nginx/pass.conf")]).current_dir(root()).stdout(dev_full()).stderr(dev_full()).output().expect("binary runs");
+    let o = bin(["nginx", &fixture("nginx/pass.conf")]).stdout(dev_full()).stderr(dev_full()).output().expect("binary runs");
     assert_eq!(code(&o), 2);
 }
 
 /// The one line printed when an argument is not valid UTF-8.
 #[cfg(unix)]
 const NOT_UTF8: &str = "Error: an argument is not valid UTF-8; PQCHunter needs UTF-8 paths and options\n";
-
-/// Runs the binary with arguments given as raw bytes, so one of them can be invalid UTF-8.
-#[cfg(unix)]
-fn run_bytes(args: &[&[u8]]) -> Output {
-    use std::os::unix::ffi::OsStrExt;
-    let args = args.iter().map(|a| std::ffi::OsStr::from_bytes(a));
-    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(root()).output().expect("binary runs")
-}
 
 /// Checks that the run was refused cleanly: exit code 2, the one message, no crash, no report.
 #[cfg(unix)]
@@ -932,7 +946,9 @@ fn an_argument_that_is_not_utf8_is_refused_with_a_message() {
         &[b"--version", b"\xff"],                                 // refused before --version is acted on
     ];
     for args in cases {
-        assert_refused(&run_bytes(args), args);
+        // Arguments given as raw bytes, so one of them can be invalid UTF-8.
+        let o = bin(args.iter().map(|a| <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(a))).output().expect("binary runs");
+        assert_refused(&o, args);
     }
 }
 
@@ -940,10 +956,8 @@ fn an_argument_that_is_not_utf8_is_refused_with_a_message() {
 #[test]
 fn a_non_utf8_argument_is_still_exit_2_when_stderr_fails() {
     use std::os::unix::ffi::OsStrExt;
-    let bad = std::ffi::OsStr::from_bytes(b"\xff");
     for on_stdout in [false, true] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
-        cmd.arg(bad).current_dir(root());
+        let mut cmd = bin([OsStr::from_bytes(b"\xff")]);
         let o = if on_stdout { cmd.stdout(dev_full()) } else { cmd.stderr(dev_full()) }.output().expect("binary runs");
         assert_eq!(code(&o), 2, "stdout on /dev/full: {on_stdout}");
     }
@@ -953,7 +967,7 @@ fn a_non_utf8_argument_is_still_exit_2_when_stderr_fails() {
 fn non_ascii_utf8_arguments_still_work() {
     // A folder, file and target name with accented letters are plain UTF-8 and scan as before.
     let t = Temp::new("utf8-caf\u{e9}");
-    let dir = t.0.join("caf\u{e9}");
+    let dir = t.path("caf\u{e9}");
     std::fs::create_dir_all(&dir).unwrap();
     let conf = dir.join("pass-\u{e9}.conf");
     std::fs::copy(root().join("tests/fixtures/nginx/pass.conf"), &conf).unwrap();
@@ -963,13 +977,12 @@ fn non_ascii_utf8_arguments_still_work() {
     assert!(stderr(&o).contains(&conf), "the path is shown as given: {}", stderr(&o));
     assert_eq!(report(&o)["metadata"]["component"]["name"], "h\u{f4}te-\u{e9}");
     // `all` with --path and an --output file whose name has an accent.
-    let out = t.0.join("rapport-\u{e9}.json");
+    let out = t.path("rapport-\u{e9}.json");
     let out_s = out.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--output", &out_s, "all", "--path", &conf]);
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(o.stdout.is_empty());
-    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).expect("the report file is written")).unwrap();
-    assert!(props(&bom, "pqchunter:verdict").contains(&"pass".to_string()));
+    assert!(props(&report_file(&out), "pqchunter:verdict").contains(&"pass".to_string()));
     // A valid but unknown non-ASCII subcommand keeps its usual message, not the UTF-8 one.
     let o = run(&["caf\u{e9}"]);
     assert_eq!(code(&o), 2);
@@ -981,33 +994,27 @@ fn non_ascii_utf8_arguments_still_work() {
 const NOT_SUPPORTED: &str = "its content is not a configuration file of a supported program";
 
 /// Runs `all` on one named path, with stdout and stderr sent to files so a full pipe cannot stall
-/// it. A run still going after 60 seconds is killed and fails the test, so a scan that blocks
+/// it. A run still going after 10 seconds is killed and fails the test, so a scan that blocks
 /// (on a named pipe, say) fails instead of hanging.
 fn run_guarded(t: &Temp, path: &str) -> (i32, String) {
-    use std::time::{Duration, Instant};
-    let out = std::fs::File::create(t.0.join("guard.out")).unwrap();
-    let err = std::fs::File::create(t.0.join("guard.err")).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"))
-        .args(["--no-live-openssl", "--no-system-ca", "all", "--path", path])
-        .current_dir(root())
-        .stdout(out)
-        .stderr(err)
-        .spawn()
-        .expect("binary runs");
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if start.elapsed() > Duration::from_secs(60) {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the scan of {path} did not finish: it blocked");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let mut cmd = bin(["--no-live-openssl", "--no-system-ca", "all", "--path", path]);
+    cmd.stdout(std::fs::File::create(t.path("guard.out")).unwrap()).stderr(std::fs::File::create(t.path("guard.err")).unwrap());
+    let mut child = cmd.spawn().expect("binary runs");
+    let id = child.id();
+    // A helper thread waits for the run; this thread waits for its answer, at most 10 seconds.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait());
+    });
+    let Ok(status) = rx.recv_timeout(std::time::Duration::from_secs(10)) else {
+        #[cfg(unix)]
+        let _ = Command::new("kill").args(["-KILL", &id.to_string()]).status();
+        #[cfg(not(unix))]
+        let _ = id;
+        panic!("the scan of {path} did not finish: it blocked");
     };
-    let text = std::fs::read_to_string(t.0.join("guard.err")).unwrap();
-    (status.code().expect("exit code"), text)
+    let text = std::fs::read_to_string(t.path("guard.err")).unwrap();
+    (status.expect("the run is waited for").code().expect("exit code"), text)
 }
 
 /// A named path that could not be scanned is reported with `why`, and nothing was scanned.
@@ -1023,7 +1030,7 @@ fn assert_not_scanned(t: &Temp, path: &str, why: &str) {
 #[test]
 fn a_missing_named_file_is_not_found() {
     let t = Temp::new("why-missing");
-    let p = t.0.join("missing.conf").to_string_lossy().into_owned();
+    let p = t.path("missing.conf").to_string_lossy().into_owned();
     assert_not_scanned(&t, &p, "no such file or folder");
 }
 
@@ -1037,7 +1044,7 @@ fn an_empty_named_file_says_it_is_empty() {
 #[test]
 fn a_named_file_over_16_mib_says_it_is_too_large() {
     let t = Temp::new("why-large");
-    let p = t.0.join("big.conf");
+    let p = t.path("big.conf");
     // A sparse file: 17 MiB long, but it takes no disk space.
     std::fs::File::create(&p).unwrap().set_len(17 << 20).unwrap();
     assert_not_scanned(&t, &p.to_string_lossy(), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
@@ -1054,7 +1061,7 @@ fn a_named_file_no_reader_takes_names_what_is_supported() {
 #[test]
 fn a_named_pipe_is_not_regular_and_never_blocks() {
     let t = Temp::new("why-fifo");
-    let p = t.0.join("pipe.conf");
+    let p = t.path("pipe.conf");
     let made = Command::new("mkfifo").arg(&p).status().expect("mkfifo runs");
     assert!(made.success(), "mkfifo");
     // No one ever writes to this pipe: a scan that opens it and waits would never end.
@@ -1088,7 +1095,7 @@ fn the_summary_counts_not_scanned_notes() {
     let t = Temp::new("why-count");
     let empty = t.file("empty.conf", "");
     let notes = t.file("notes.txt", "just some notes\n");
-    let missing = t.0.join("missing.conf").to_string_lossy().into_owned();
+    let missing = t.path("missing.conf").to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--no-system-ca", "all", "--path", &fixture("nginx/pass.conf"), &empty, &notes, &missing]);
     let err = stderr(&o);
     assert_eq!(code(&o), 0, "{err}");
@@ -1106,42 +1113,27 @@ const OLD_REPORT: &[u8] = b"{\"the old\": \"report\"}\n";
 const OUTPUT_IS_INPUT: &str = "Error: --output names a file that is scanned; choose another name";
 
 /// Runs the binary from folder `dir`, so relative paths are read from there.
-fn run_in(dir: &std::path::Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(dir).output().expect("binary runs")
-}
-
-/// Every name in a folder, sorted.
-fn names_in(dir: &std::path::Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    names.sort();
-    names
-}
-
-/// Makes a file writable again, so the test folder can be removed on every system.
-#[allow(clippy::permissions_set_readonly_false)]
-fn make_writable(p: &std::path::Path) {
-    let mut perm = std::fs::metadata(p).unwrap().permissions();
-    perm.set_readonly(false);
-    std::fs::set_permissions(p, perm).unwrap();
+fn run_in(dir: &Path, args: &[&str]) -> Output {
+    bin(args).current_dir(dir).output().expect("binary runs")
 }
 
 #[test]
 fn an_output_in_a_missing_folder_fails_cleanly() {
     let t = Temp::new("out-missing");
-    let out = t.0.join("no-such-folder").join("r.cdx.json");
+    let out = t.path("no-such-folder").join("r.cdx.json");
     let path = out.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
     let err = stderr(&o);
     assert_eq!(code(&o), 2, "{err}");
     assert!(err.contains(&format!("cannot write {path}: ")), "{err}");
     assert!(!err.contains("[OK] Wrote"), "{err}");
-    assert!(names_in(&t.0).is_empty(), "nothing is written: {:?}", names_in(&t.0));
+    assert!(t.names().is_empty(), "nothing is written: {:?}", t.names());
 }
 
 #[test]
 fn a_read_only_output_is_refused_and_kept_on_every_system() {
     let t = Temp::new("out-read-only");
-    let out = t.0.join("r.cdx.json");
+    let out = t.path("r.cdx.json");
     std::fs::write(&out, OLD_REPORT).unwrap();
     let mut perm = std::fs::metadata(&out).unwrap().permissions();
     perm.set_readonly(true);
@@ -1149,8 +1141,8 @@ fn a_read_only_output_is_refused_and_kept_on_every_system() {
     let path = out.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
     let kept = std::fs::read(&out).unwrap();
-    let names = names_in(&t.0);
-    make_writable(&out);
+    let names = t.names();
+    t.make_writable("r.cdx.json");
     let err = stderr(&o);
     assert_eq!(code(&o), 2, "{err}");
     assert!(err.contains(&format!("cannot write {path}: it is read-only")), "{err}");
@@ -1159,7 +1151,7 @@ fn a_read_only_output_is_refused_and_kept_on_every_system() {
 }
 
 /// Checks that a run was refused before any scan, with exit 2, and left `input` as it was.
-fn assert_refused_before_the_scan(o: &Output, input: &std::path::Path, body: &[u8], how: &str) {
+fn assert_refused_before_the_scan(o: &Output, input: &Path, body: &[u8], how: &str) {
     let err = stderr(o);
     assert_eq!(code(o), 2, "{how}: {err}");
     assert!(err.contains(OUTPUT_IS_INPUT), "{how}: {err}");
@@ -1172,7 +1164,7 @@ fn assert_refused_before_the_scan(o: &Output, input: &std::path::Path, body: &[u
 fn an_output_that_names_a_scanned_file_is_refused_before_the_scan() {
     let t = Temp::new("out-is-input");
     let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
-    let input = t.0.join("nginx.conf");
+    let input = t.path("nginx.conf");
     std::fs::write(&input, &body).unwrap();
     let abs = input.to_string_lossy().into_owned();
     let cases: [(&str, [&str; 6]); 5] = [
@@ -1186,11 +1178,31 @@ fn an_output_that_names_a_scanned_file_is_refused_before_the_scan() {
         assert_refused_before_the_scan(&run_in(&t.0, &args), &input, &body, how);
     }
     // An absolute output and a relative input, through a parent folder.
-    let sub = t.0.join("sub");
+    let sub = t.path("sub");
     std::fs::create_dir_all(&sub).unwrap();
     let o = run_in(&sub, &["--no-live-openssl", "--output", &abs, "all", "--path", "../nginx.conf"]);
     assert_refused_before_the_scan(&o, &input, &body, "absolute output, ../ input");
-    assert_eq!(names_in(&t.0), ["nginx.conf", "sub"], "no .part file is left");
+    assert_eq!(t.names(), ["nginx.conf", "sub"], "no .part file is left");
+}
+
+#[test]
+fn an_output_that_names_a_scanned_file_is_refused_for_every_subcommand() {
+    let t = Temp::new("out-is-input-any");
+    let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
+    let input = t.path("nginx.conf");
+    std::fs::write(&input, &body).unwrap();
+    let f = input.to_string_lossy().into_owned();
+    let cert = fixture("certs/p384_sha384_root.pem");
+    let cases: [(&str, &[&str]); 4] = [
+        ("nginx", &["--no-live-openssl", "--output", &f, "nginx", &f]),
+        ("configs", &["--no-live-openssl", "--output", &f, "configs", &f]),
+        ("rulepack --rules-dir value", &["--no-live-openssl", "--output", &f, "rulepack", "--rules-dir", &f]),
+        ("--ca-path value", &["--no-live-openssl", "--output", &f, "--ca-path", &f, "certs", &cert]),
+    ];
+    for (how, args) in cases {
+        assert_refused_before_the_scan(&run(args), &input, &body, how);
+    }
+    assert_eq!(t.names(), ["nginx.conf"], "no .part file is left");
 }
 
 #[cfg(unix)]
@@ -1198,9 +1210,9 @@ fn an_output_that_names_a_scanned_file_is_refused_before_the_scan() {
 fn an_output_that_links_to_a_scanned_file_is_refused_before_the_scan() {
     let t = Temp::new("out-links-to-input");
     let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
-    let input = t.0.join("nginx.conf");
+    let input = t.path("nginx.conf");
     std::fs::write(&input, &body).unwrap();
-    let link = t.0.join("report.cdx.json");
+    let link = t.path("report.cdx.json");
     std::os::unix::fs::symlink(&input, &link).unwrap();
     let (input_s, link_s) = (input.to_string_lossy().into_owned(), link.to_string_lossy().into_owned());
     // The output is a link to the scanned file, and the other way round.
@@ -1209,33 +1221,32 @@ fn an_output_that_links_to_a_scanned_file_is_refused_before_the_scan() {
     let o = run(&["--no-live-openssl", "--output", &input_s, "all", "--path", &link_s]);
     assert_refused_before_the_scan(&o, &input, &body, "input is a link to the output");
     assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is left as it was");
-    assert_eq!(names_in(&t.0), ["nginx.conf", "report.cdx.json"], "no .part file is left");
+    assert_eq!(t.names(), ["nginx.conf", "report.cdx.json"], "no .part file is left");
 }
 
 #[test]
 fn a_normal_run_replaces_the_output_and_an_old_part_file_does_not_block() {
     let t = Temp::new("out-replace");
-    let out = t.0.join("r.cdx.json");
+    let out = t.path("r.cdx.json");
     std::fs::write(&out, OLD_REPORT).unwrap();
     // Left by a run that was stopped: its process id is not this run's (no process has id 0).
-    let leftover = t.0.join("r.cdx.json.0.part");
+    let leftover = t.path("r.cdx.json.0.part");
     std::fs::write(&leftover, b"left by a killed run\n").unwrap();
     let path = out.to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "--target", "host1", "--output", &path, "nginx", &fixture("nginx/pass.conf")]);
     let err = stderr(&o);
     assert_eq!(code(&o), 0, "{err}");
     assert!(err.contains(&format!("[OK] Wrote CycloneDX 1.6 CBOM to {path}")), "{err}");
-    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).expect("the new report is whole JSON");
-    assert_eq!(bom["metadata"]["component"]["name"], "host1", "the old report is replaced");
+    assert_eq!(report_file(&out)["metadata"]["component"]["name"], "host1", "the old report is replaced");
     assert_eq!(std::fs::read(&leftover).unwrap(), b"left by a killed run\n", "the leftover is not touched");
-    assert_eq!(names_in(&t.0), ["r.cdx.json", "r.cdx.json.0.part"], "no new .part file is left");
+    assert_eq!(t.names(), ["r.cdx.json", "r.cdx.json.0.part"], "no new .part file is left");
 }
 
 /// Runs the binary with a terminal-like environment (TERM set, NO_COLOR as given) while its
 /// output still goes into a pipe.
 fn run_env(args: &[&str], no_color: Option<&str>, term: &str) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
-    cmd.args(args).current_dir(root()).env("TERM", term).env("COLORTERM", "truecolor");
+    let mut cmd = bin(args);
+    cmd.env("TERM", term).env("COLORTERM", "truecolor");
     match no_color {
         Some(v) => cmd.env("NO_COLOR", v),
         None => cmd.env_remove("NO_COLOR"),
@@ -1262,13 +1273,14 @@ fn piped_output_never_has_an_escape_byte() {
         &["--no-live-openssl", "all", "--path", "/nonexistent/x.conf"],
         &["--no-live-openssl", "--brief", "nginx", &pass],
     ];
+    // The most colour-friendly settings; the colour rule's other settings are unit-tested.
     for args in runs {
-        for (no_color, term) in [(None, "xterm-256color"), (Some(""), "xterm-256color"), (Some("1"), "xterm"), (None, "dumb")] {
-            let o = run_env(args, no_color, term);
-            assert!(!o.stderr.contains(&ESC), "{args:?} NO_COLOR={no_color:?} TERM={term}: {}", stderr(&o));
-            assert!(!o.stdout.contains(&ESC), "{args:?} NO_COLOR={no_color:?} TERM={term}: stdout");
-        }
+        let o = run_env(args, None, "xterm-256color");
+        assert!(!o.stderr.contains(&ESC), "{args:?}: {}", stderr(&o));
+        assert!(!o.stdout.contains(&ESC), "{args:?}: stdout");
     }
+    let o = run_env(runs[0], Some("1"), "xterm");
+    assert!(!o.stderr.contains(&ESC) && !o.stdout.contains(&ESC), "NO_COLOR=1: {}", stderr(&o));
     let err = stderr(&run_env(&["--no-live-openssl", "nginx", &evil], None, "xterm-256color"));
     assert!(err.contains("X25519\\u{1b}[2J"), "{err}");
 }
@@ -1300,7 +1312,7 @@ fn bidi_characters_in_a_file_name_are_escaped() {
     assert!(!err.contains('\u{202e}'), "{err:?}");
     assert!(err.contains("a\\u{202e}fdp.conf:1"), "{err}");
     // The same name given as a path that does not exist is escaped in the not-scanned note too.
-    let missing = t.0.join("b\u{2067}x\u{2069}.conf").to_string_lossy().into_owned();
+    let missing = t.path("b\u{2067}x\u{2069}.conf").to_string_lossy().into_owned();
     let o = run(&["--no-live-openssl", "all", "--path", &missing]);
     let err = stderr(&o);
     assert!(!err.contains(['\u{2067}', '\u{2069}']), "{err:?}");

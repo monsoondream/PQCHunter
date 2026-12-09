@@ -44,6 +44,18 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+
+  # The two size gates build their own release binaries, so they run beside the tests and lints.
+  size:
+    name: Binary size (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       # Budgets: the size before the CBOM import code plus the growth it may add
       # (micro 806,256 + 4 KiB, slim 2,566,712 + 100 KiB).
       - name: Size check (micro build)

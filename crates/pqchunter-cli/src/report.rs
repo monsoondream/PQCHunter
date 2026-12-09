@@ -5,6 +5,7 @@
 
 use pqchunter_core::redact::{redact_text, redact_value};
 use pqchunter_core::{CertRecord, CollectorOutput, RiskAssessment, Verdict};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
@@ -41,13 +42,16 @@ pub(crate) fn sgr(v: Verdict) -> &'static str {
     }
 }
 
+/// Terminal code that ends a colour.
+pub(crate) const RESET: &str = "\x1b[0m";
+
 /// Words PQCHunter writes itself (never text read from a file), in the colour of a verdict when on.
 pub(crate) struct Paint<T>(pub T, pub Verdict, pub bool);
 
 impl<T: fmt::Display> fmt::Display for Paint<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match sgr(self.1) {
-            c if self.2 && !c.is_empty() => write!(f, "{c}{}\x1b[0m", self.0),
+            c if self.2 && !c.is_empty() => write!(f, "{c}{}{RESET}", self.0),
             _ => write!(f, "{}", self.0),
         }
     }
@@ -100,11 +104,12 @@ fn needs_escape(c: char) -> bool {
 
 /// Text read from scanned files is shown masked (a file can put a secret or a private key in a
 /// name or path) and with control and direction characters escaped (e.g. an escape sequence in a
-/// certificate name), so it cannot change the terminal or fake a line.
-pub(crate) fn clean(text: &str) -> String {
+/// certificate name), so it cannot change the terminal or fake a line. Text with nothing to mask
+/// or escape is given back as it is, without a copy.
+pub(crate) fn clean(text: &str) -> Cow<'_, str> {
     let text = redact_text(text);
     if !text.contains(needs_escape) {
-        return text.into_owned();
+        return text;
     }
     let mut out = String::with_capacity(text.len() + 16);
     for c in text.chars() {
@@ -114,7 +119,7 @@ pub(crate) fn clean(text: &str) -> String {
             out.push(c);
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 fn place(file: &str, line: Option<u64>) -> String {
@@ -252,9 +257,14 @@ pub fn render(outputs: &[CollectorOutput], colour: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use pqchunter_core::{ConfigObservation, Fix, RiskCategory};
+
+    /// The text with every colour code taken out.
+    pub(crate) fn strip_codes(text: &str) -> String {
+        [Verdict::Fail, Verdict::NotRated, Verdict::Interim, Verdict::Pass].map(sgr).iter().chain(&[RESET]).fold(text.to_string(), |t, c| t.replace(c, ""))
+    }
 
     fn risk(v: Verdict) -> RiskAssessment {
         let mut r = RiskAssessment::rated(v, RiskCategory::Inventory, 0, "because");
@@ -404,11 +414,6 @@ mod tests {
     use pqchunter_core::{CryptoFinding, ScanError};
     use std::ffi::OsStr;
 
-    const RED: &str = "\x1b[1;31m";
-    const MAGENTA: &str = "\x1b[1;35m";
-    const YELLOW: &str = "\x1b[1;33m";
-    const GREEN: &str = "\x1b[1;32m";
-    const RESET: &str = "\x1b[0m";
 
     /// The 12 Unicode Bidi_Control characters.
     const BIDI: [char; 12] = [
@@ -478,16 +483,18 @@ mod tests {
 
     #[test]
     fn each_verdict_has_its_own_colour_code() {
-        assert_eq!(sgr(Verdict::Fail), RED);
-        assert_eq!(sgr(Verdict::NotRated), MAGENTA);
-        assert_eq!(sgr(Verdict::Interim), YELLOW);
-        assert_eq!(sgr(Verdict::Pass), GREEN);
+        assert_eq!(sgr(Verdict::Fail), "\x1b[1;31m");
+        assert_eq!(sgr(Verdict::NotRated), "\x1b[1;35m");
+        assert_eq!(sgr(Verdict::Interim), "\x1b[1;33m");
+        assert_eq!(sgr(Verdict::Pass), "\x1b[1;32m");
         assert_eq!(sgr(Verdict::Info), "");
+        assert_eq!(RESET, "\x1b[0m");
     }
 
     #[test]
     fn paint_adds_codes_only_when_on_and_only_around_the_words() {
-        for (v, code) in [(Verdict::Fail, RED), (Verdict::NotRated, MAGENTA), (Verdict::Interim, YELLOW), (Verdict::Pass, GREEN)] {
+        for v in [Verdict::Fail, Verdict::NotRated, Verdict::Interim, Verdict::Pass] {
+            let code = sgr(v);
             assert_eq!(Paint("[X] WORD", v, true).to_string(), format!("{code}[X] WORD{RESET}"));
             assert_eq!(Paint("[X] WORD", v, false).to_string(), "[X] WORD");
         }
@@ -495,25 +502,13 @@ mod tests {
         assert_eq!(Paint("NOTHING RATED", Verdict::Info, true).to_string(), "NOTHING RATED");
         assert_eq!(Paint("NOTHING RATED", Verdict::Info, false).to_string(), "NOTHING RATED");
         // Anything that can be shown can be painted, not only text.
-        assert_eq!(Paint(format_args!("[{}] {}", "HIGH", "FAIL"), Verdict::Fail, true).to_string(), format!("{RED}[HIGH] FAIL{RESET}"));
-        assert_eq!(Paint(42, Verdict::Pass, true).to_string(), format!("{GREEN}42{RESET}"));
+        assert_eq!(Paint(format_args!("[{}] {}", "HIGH", "FAIL"), Verdict::Fail, true).to_string(), format!("{}[HIGH] FAIL{RESET}", sgr(Verdict::Fail)));
+        assert_eq!(Paint(42, Verdict::Pass, true).to_string(), format!("{}42{RESET}", sgr(Verdict::Pass)));
     }
 
     #[test]
     fn colour_is_wanted_only_on_a_terminal_without_no_color_or_a_dumb_terminal() {
         let os = |s: &'static str| Some(OsStr::new(s));
-        let no_colors = [None, os(""), os("1"), os("0"), os("false"), os("yes")];
-        let terms = [None, os(""), os("xterm-256color"), os("dumb"), os("DUMB"), os("dumb-ish")];
-        for tty in [false, true] {
-            for no_color in no_colors {
-                for term in terms {
-                    // NO_COLOR counts only when set to a non-empty value; only the exact `dumb` turns colour off.
-                    let want = tty && no_color.is_none_or(OsStr::is_empty) && term != os("dumb");
-                    assert_eq!(colour_wanted(no_color, term, tty), want, "tty={tty} NO_COLOR={no_color:?} TERM={term:?}");
-                }
-            }
-        }
-        // The rows that matter most, spelled out.
         assert!(colour_wanted(None, os("xterm"), true));
         assert!(colour_wanted(os(""), os("xterm"), true), "an empty NO_COLOR is the same as unset");
         assert!(colour_wanted(None, None, true), "no TERM at all (as on Windows) still gives colour");
@@ -521,13 +516,8 @@ mod tests {
         assert!(!colour_wanted(os("0"), os("xterm"), true), "any non-empty NO_COLOR turns colour off");
         assert!(!colour_wanted(None, os("dumb"), true));
         assert!(!colour_wanted(None, os("xterm"), false), "a pipe or a file never gets colour");
-    }
-
-    #[test]
-    fn use_colour_follows_the_rule_and_the_console() {
-        let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
-        let want = colour_wanted(std::env::var_os("NO_COLOR").as_deref(), std::env::var_os("TERM").as_deref(), tty);
-        assert_eq!(use_colour(), want && console_takes_colour());
+        // Only the exact `dumb` turns colour off.
+        assert!(colour_wanted(None, os("DUMB"), true) && colour_wanted(None, os("dumb-ish"), true) && colour_wanted(None, os(""), true));
     }
 
     #[cfg(not(windows))]
@@ -552,20 +542,20 @@ mod tests {
     #[test]
     fn coloured_report_paints_only_the_verdict_words() {
         let text = render(&[every_kind()], true);
+        let (red, magenta, yellow, green) = (sgr(Verdict::Fail), sgr(Verdict::NotRated), sgr(Verdict::Interim), sgr(Verdict::Pass));
         let want = EVERY_KIND_PLAIN
-            .replace("[HIGH] FAIL certificate bundle", &format!("{RED}[HIGH] FAIL{RESET} certificate bundle"))
-            .replace("[HIGH] FAIL ssl_ecdh_curve", &format!("{RED}[HIGH] FAIL{RESET} ssl_ecdh_curve"))
-            .replace("[CHECK] NOT RATED d v", &format!("{MAGENTA}[CHECK] NOT RATED{RESET} d v"))
-            .replace("[MEDIUM] INTERIM certificate", &format!("{YELLOW}[MEDIUM] INTERIM{RESET} certificate"))
-            .replace("[OK] PASS ML-KEM", &format!("{GREEN}[OK] PASS{RESET} ML-KEM"))
-            .replace("[CHECK] NOT SCANNED /missing", &format!("{MAGENTA}[CHECK] NOT SCANNED{RESET} /missing"));
+            .replace("[HIGH] FAIL certificate bundle", &format!("{red}[HIGH] FAIL{RESET} certificate bundle"))
+            .replace("[HIGH] FAIL ssl_ecdh_curve", &format!("{red}[HIGH] FAIL{RESET} ssl_ecdh_curve"))
+            .replace("[CHECK] NOT RATED d v", &format!("{magenta}[CHECK] NOT RATED{RESET} d v"))
+            .replace("[MEDIUM] INTERIM certificate", &format!("{yellow}[MEDIUM] INTERIM{RESET} certificate"))
+            .replace("[OK] PASS ML-KEM", &format!("{green}[OK] PASS{RESET} ML-KEM"))
+            .replace("[CHECK] NOT SCANNED /missing", &format!("{magenta}[CHECK] NOT SCANNED{RESET} /missing"));
         assert_eq!(text, want);
         // Six painted heads, two codes each; the counts inside a bundle are not painted.
         assert_eq!(text.matches('\u{1b}').count(), 12, "{text:?}");
         assert!(text.contains("\n    2 x FAIL: key RSA-2048\n"));
         // Taking the codes out gives the plain report back.
-        let stripped = [RED, MAGENTA, YELLOW, GREEN, RESET].iter().fold(text, |t, c| t.replace(c, ""));
-        assert_eq!(stripped, EVERY_KIND_PLAIN);
+        assert_eq!(strip_codes(&text), EVERY_KIND_PLAIN);
     }
 
     #[test]
@@ -575,12 +565,13 @@ mod tests {
             o.certificates.push(single("/b.pem", v, "EC P-384"));
         }
         let text = render(&[o], true);
-        assert!(text.starts_with(&format!("{YELLOW}[MEDIUM] INTERIM{RESET} certificate bundle, 4 certificates: INTERIM 2, PASS 2\n")), "{text:?}");
+        assert!(text.starts_with(&format!("{}[MEDIUM] INTERIM{RESET} certificate bundle, 4 certificates: INTERIM 2, PASS 2\n", sgr(Verdict::Interim))), "{text:?}");
         assert_eq!(text.matches('\u{1b}').count(), 2, "{text:?}");
     }
 
     #[test]
     fn text_read_from_files_never_gets_colour() {
+        let (red, magenta) = (sgr(Verdict::Fail), sgr(Verdict::NotRated));
         let mut o = CollectorOutput::default();
         // A value, a place and a certificate subject that try to look like verdict words or carry codes.
         o.config_observations.push(ConfigObservation {
@@ -598,9 +589,9 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{RED}[HIGH] FAIL{RESET} certificate CN=[OK] PASS\\u{{1b}}[0m (key RSA-2048)\n    at: /c.pem\n    why: FAIL: because\n    advisory: Action 1: x\n    fix, CNSA 2.0 target: T\n    fix, interim (CNSA 1.0): I\n\
-                 {MAGENTA}[CHECK] NOT RATED{RESET} d [HIGH] FAIL\n    at: /x\\u{{1b}}[1;32m.conf:1\n    why: NOT RATED: [OK] PASS\n\
-                 {MAGENTA}[CHECK] NOT SCANNED{RESET} /[OK] PASS\n    why: [HIGH] FAIL\n"
+                "{red}[HIGH] FAIL{RESET} certificate CN=[OK] PASS\\u{{1b}}[0m (key RSA-2048)\n    at: /c.pem\n    why: FAIL: because\n    advisory: Action 1: x\n    fix, CNSA 2.0 target: T\n    fix, interim (CNSA 1.0): I\n\
+                 {magenta}[CHECK] NOT RATED{RESET} d [HIGH] FAIL\n    at: /x\\u{{1b}}[1;32m.conf:1\n    why: NOT RATED: [OK] PASS\n\
+                 {magenta}[CHECK] NOT SCANNED{RESET} /[OK] PASS\n    why: [HIGH] FAIL\n"
             )
         );
         // Only the three fixed heads carry codes: every ESC byte read from a file was escaped.

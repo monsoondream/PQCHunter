@@ -68,6 +68,45 @@ impl From<std::io::Error> for Unread {
     }
 }
 
+/// A plain I/O error, for callers that only pass the error on.
+impl From<Unread> for std::io::Error {
+    fn from(u: Unread) -> Self {
+        match u {
+            Unread::Io(e) => e,
+            _ => Self::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
+        }
+    }
+}
+
+/// The reason in words, as a "not scanned" note shows it.
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRegular => f.write_str("not a regular file (a pipe, device or socket), so it was not read"),
+            Self::Empty => f.write_str("the file is empty"),
+            Self::TooLarge => write!(f, "larger than {}, the most PQCHunter reads from one file; split it", size_text(MAX_FILE_BYTES)),
+            Self::Io(e) => io_reason(f, e),
+        }
+    }
+}
+
+/// A missing file, or the system's own read error.
+fn io_reason(f: &mut std::fmt::Formatter<'_>, e: &std::io::Error) -> std::fmt::Result {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return f.write_str("no such file or folder");
+    }
+    write!(f, "cannot be read: {e}")
+}
+
+/// A size limit in words: whole MiB from 1 MiB up, else whole KiB.
+fn size_text(max: u64) -> String {
+    if max >= 1 << 20 {
+        format!("{} MiB", max >> 20)
+    } else {
+        format!("{} KiB", max >> 10)
+    }
+}
+
 /// Opens a path only if it is a regular file, and gives its size. On Unix the open does not wait,
 /// so a named pipe or a device cannot block the scan; the type check on the opened file then
 /// refuses it. (Elsewhere the type is checked before opening as well.)
@@ -89,15 +128,6 @@ fn open_checked(path: &Path) -> Result<(fs::File, u64), Unread> {
         return Err(Unread::NotRegular);
     }
     Ok((file, meta.len()))
-}
-
-/// `open_checked` with a plain I/O error, for callers that only pass the error on.
-fn open_regular(path: &Path) -> std::io::Result<(fs::File, u64)> {
-    use std::io::{Error, ErrorKind};
-    open_checked(path).map_err(|u| match u {
-        Unread::Io(e) => e,
-        _ => Error::new(ErrorKind::InvalidInput, "not a regular file"),
-    })
 }
 
 /// Reads the first `HEAD_BYTES` of a file with one open and one size check on the open file.
@@ -133,10 +163,9 @@ pub fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
 /// Like `read_file`, with a smaller size limit `max` (in bytes) for files that are always small.
 pub fn read_file_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
-    let (file, len) = open_regular(path)?;
+    let (file, len) = open_checked(path)?;
     if len > max {
-        let limit = if max >= 1 << 20 { format!("{} MiB", max >> 20) } else { format!("{} KiB", max >> 10) };
-        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {limit}")));
+        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {}", size_text(max))));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
     // A file that grows while it is read is cut at the limit: what was read is what is used.
@@ -636,6 +665,12 @@ mod tests {
             fs::create_dir_all(f.parent().unwrap()).unwrap();
             fs::write(f, b"x").unwrap();
         }
+        /// A file of `len` bytes that takes no disk space (a sparse file).
+        fn sized(&self, name: &str, len: u64) -> PathBuf {
+            let p = self.0.join(name);
+            fs::File::create(&p).unwrap().set_len(len).unwrap();
+            p
+        }
     }
     impl Drop for Tree {
         fn drop(&mut self) {
@@ -809,38 +844,12 @@ mod tests {
         assert!(par_map(&items[..0], 8, |i| *i).is_empty());
         assert!(default_jobs() >= 4 && default_jobs() <= 16);
     }
-}
 
-/// The one head read keeps why a file could not be read, so a "not scanned" note can say so.
-#[cfg(test)]
-mod head_tests {
-    use super::*;
-    use std::io::ErrorKind;
-
-    /// A folder for one test, removed at the end.
-    struct Dir(PathBuf);
-    impl Dir {
-        fn new(tag: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("pqchunter-head-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&d);
-            fs::create_dir_all(&d).unwrap();
-            Self(d)
-        }
-        /// A file of `len` bytes that takes no disk space (a sparse file).
-        fn sized(&self, name: &str, len: u64) -> PathBuf {
-            let p = self.0.join(name);
-            fs::File::create(&p).unwrap().set_len(len).unwrap();
-            p
-        }
-    }
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    // ---- Why a file's first part was not read, kept so a "not scanned" note can say so ----
 
     /// The name of the `Unread` value, or "head" for a file that was read.
     fn kind(r: &Result<Head, Unread>) -> &'static str {
+        use std::io::ErrorKind;
         match r {
             Ok(_) => "head",
             Err(Unread::NotRegular) => "not regular",
@@ -854,7 +863,7 @@ mod head_tests {
 
     #[test]
     fn each_reason_a_file_is_not_read_is_kept() {
-        let d = Dir::new("reasons");
+        let d = Tree::new("head-reasons");
         let text = d.0.join("small.conf");
         fs::write(&text, b"x").unwrap();
         let Ok(head) = try_read_head(&text) else { panic!("a small text file is read") };
@@ -874,7 +883,7 @@ mod head_tests {
 
     #[test]
     fn read_head_is_the_head_or_nothing() {
-        let d = Dir::new("same");
+        let d = Tree::new("head-same");
         let text = d.0.join("a.conf");
         fs::write(&text, b"abc").unwrap();
         for p in [text.clone(), d.0.join("missing"), d.sized("empty", 0), d.sized("big", 17 << 20), d.0.clone()] {
@@ -882,21 +891,29 @@ mod head_tests {
         }
     }
 
+    #[test]
+    fn the_reasons_read_as_the_not_scanned_note_shows_them() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(Unread::TooLarge.to_string(), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+        assert_eq!(Unread::Io(Error::from(ErrorKind::NotFound)).to_string(), "no such file or folder");
+        assert_eq!(Unread::Io(Error::other("disk gone")).to_string(), "cannot be read: disk gone");
+        // As a plain I/O error, the system's own error is kept and anything else is "not a regular file".
+        assert_eq!(Error::from(Unread::Io(Error::other("disk gone"))).to_string(), "disk gone");
+        assert_eq!(Error::from(Unread::NotRegular).to_string(), "not a regular file");
+        assert_eq!(read_file_at_most(&std::env::current_exe().unwrap(), 2048).unwrap_err().to_string(), "larger than 2 KiB");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_pipe_is_not_regular_and_never_blocks() {
-        use std::os::unix::ffi::OsStrExt;
-        let d = Dir::new("fifo");
+        let d = Tree::new("head-fifo");
         let p = d.0.join("pipe");
-        let name = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
-        // SAFETY: `name` is a valid NUL-terminated path that lives through the call.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo");
+        assert!(std::process::Command::new("mkfifo").arg(&p).status().unwrap().success(), "mkfifo");
         // No one writes to the pipe: a blocking open would wait for ever, so read it on another
         // thread and fail the test if it does not finish in time.
         let (tx, rx) = std::sync::mpsc::channel();
-        let q = p.clone();
         thread::spawn(move || {
-            let _ = tx.send(kind(&try_read_head(&q)));
+            let _ = tx.send(kind(&try_read_head(&p)));
         });
         let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("reading a pipe's head must not block");
         assert_eq!(got, "not regular");
@@ -906,7 +923,7 @@ mod head_tests {
     #[test]
     fn a_file_without_read_right_is_an_io_error() {
         use std::os::unix::fs::PermissionsExt;
-        let d = Dir::new("perm");
+        let d = Tree::new("head-perm");
         let p = d.0.join("locked.conf");
         fs::write(&p, b"x").unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();

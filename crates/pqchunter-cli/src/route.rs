@@ -5,10 +5,9 @@
 //! (a mixed or damaged file) is reported as not scanned, never rated.
 
 use pqchunter_core::identify::Fit;
-use pqchunter_core::walk::{self, Head};
+use pqchunter_core::walk::{self, Head, Unread};
 use pqchunter_core::{Collector, CollectorOutput, ScanContext, ScanError, Verdict};
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "configs")]
@@ -90,9 +89,10 @@ impl Readers {
         }
     }
 
-    /// What a file is, from its first part.
-    pub fn file(&self, path: &Path) -> Option<Ident> {
-        walk::read_head(path).and_then(|h| self.identify(&h))
+    /// What a file is, from its first part, read once; the error says why that part could not
+    /// be read.
+    pub fn file(&self, path: &Path) -> Result<Option<Ident>, Unread> {
+        walk::try_read_head(path).map(|h| self.identify(&h))
     }
 }
 
@@ -136,7 +136,7 @@ pub fn scan_files(ctx: &ScanContext, readers: &Readers, files: Vec<(PathBuf, Ide
 /// rates a line that reading lacks), so a file that includes another can never hide a finding.
 fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutput> {
     let mut real: HashMap<PathBuf, PathBuf> = HashMap::new();
-    let mut canonical = |p: &Path| real.entry(p.to_path_buf()).or_insert_with(|| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())).clone();
+    let mut canonical = |p: &Path| real.entry(p.to_path_buf()).or_insert_with(|| crate::real_path(p).unwrap_or_else(|| p.to_path_buf())).clone();
     read.sort_by(|a, b| b.1.read_files.len().cmp(&a.1.read_files.len()).then_with(|| a.0.cmp(&b.0)));
     let mut covered: HashSet<PathBuf> = HashSet::new();
     // Best (most lenient) rated verdict the kept readings give each line: (file, line, setting).
@@ -165,7 +165,7 @@ fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutp
 
 /// Walks a folder and reads every file whose content a reader accepts, whatever its name.
 pub fn walk_folder(ctx: &ScanContext, readers: &Readers, dir: &Path) -> Vec<CollectorOutput> {
-    let found = walk::find_files(dir, ctx.walk(ctx.max_depth), &|f: &Path| readers.file(f));
+    let found = walk::find_files(dir, ctx.walk(ctx.max_depth), &|f: &Path| readers.file(f).ok().flatten());
     let mut outputs: Vec<CollectorOutput> = found
         .unreadable
         .iter()
@@ -180,6 +180,9 @@ mod tests {
     use super::*;
 
     /// A folder of test files, removed at the end. Only the tests of the full build use it.
+    #[cfg(feature = "full")]
+    use std::fs;
+
     #[cfg(feature = "full")]
     struct Tree(PathBuf);
     #[cfg(feature = "full")]
@@ -273,7 +276,7 @@ mod tests {
     #[test]
     fn unreadable_folders_and_unknown_files_are_handled() {
         let readers = Readers::compiled();
-        assert_eq!(readers.file(Path::new("/no/such/file")), None);
+        assert!(matches!(readers.file(Path::new("/no/such/file")), Err(Unread::Io(_))));
         let out = walk_folder(&ctx(), &readers, Path::new("/no/such/pqchunter/dir"));
         assert!(out[0].errors[0].message.starts_with("folder could not be listed"));
         let bin = Head { bytes: b"\x7fELF\0\0".to_vec(), cut: false };
