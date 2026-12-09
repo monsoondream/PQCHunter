@@ -44,6 +44,16 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+      # Budgets: the size before the CBOM import code plus the growth it may add
+      # (micro 806,256 + 4 KiB, slim 2,566,712 + 100 KiB).
+      - name: Size check (micro build)
+        run: |
+          cargo build -p pqchunter-cli --profile release-micro --no-default-features --features micro --locked
+          scripts/size-check.sh target/release-micro/pqchunter-cli 810352
+      - name: Size check (slim build)
+        run: |
+          cargo build -p pqchunter-cli --release --no-default-features --features slim --locked
+          scripts/size-check.sh target/release/pqchunter-cli 2669112
 
   macos:
     name: Tests (macOS)
@@ -102,3 +112,7 @@ jobs:
       - name: Build and pack (with a smoke scan)
         shell: bash
         run: scripts/build-release.sh "${{ matrix.target }}" "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" dist
+      - name: Full build size (step summary only, not gated)
+        shell: bash
+        run: |
+          echo "- full ${{ matrix.target }}: $(tar -xzOf dist/*.tar.gz "pqchunter-cli${{ runner.os == 'Windows' && '.exe' || '' }}" | wc -c | tr -d ' ') bytes" >> "$GITHUB_STEP_SUMMARY"

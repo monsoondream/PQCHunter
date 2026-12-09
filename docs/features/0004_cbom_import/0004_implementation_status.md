@@ -19,7 +19,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Done | 2026-12-09. A new `write_atomic` in main.rs writes `OUT.<pid>.part` (`create_new`, 64 KiB buffer, `sync_all`), renames it over `OUT` (retried on Windows), removes it on error and refuses a read-only `OUT`; `all` refuses an `--output` that is one of its paths before the scan; the `write_report` comment corrected; A, X and U pass (U unchanged) |
 | 6 | Existing bug B5: the merge never opens a network place as a path | Done | 2026-12-09. A new `real_place` in main.rs keeps a place holding `://` or starting with `service ` as written and canonicalizes only the rest; the merge's `canonical` closure calls it; three unit tests; A, X and U pass (U unchanged) |
 | 7 | Windows CI lints and unit-tests the CLI | Done locally; CI result pending the user's push | 2026-12-09. ci.yml job `windows`: toolchain with `-c clippy`, new steps "Clippy" and "CLI unit tests" (`--bin pqchunter-cli`). The programs test that builds `/etc/...` paths is Unix only (see "Tests guarded on Windows"). Every other `--bin pqchunter-cli` test was read for Windows: the output-file tests that need Unix modes, links or `/dev/null` were already Unix only; the rest use the temporary folder, `create_new`, `set_readonly` and a rename over a closed file, which work the same on Windows. The `Tree` test helper in route.rs is now built only with the `full` feature, so `cargo clippy --tests` of the micro and slim builds has no dead code. Checked here: A, X, YAML parse, and `cargo clippy --tests -D warnings` for `x86_64-pc-windows-msvc` with micro. Not checked here: linking and running the tests for Windows (no MSVC linker) and clippy of slim and full for Windows (ring needs a C compiler for the target); the Windows CI job checks these |
-| 8 | Size gates in CI | Not started | |
+| 8 | Size gates in CI | Done locally; runner sizes pending the user's push | 2026-12-09. New `scripts/size-check.sh FILE MAX_BYTES` (POSIX sh, `wc -c`; exit 0 within budget, 1 over, 2 for bad arguments or no such file; one line with size and budget, also added to `$GITHUB_STEP_SUMMARY` when set). ci.yml Linux job builds micro and slim and checks both; the release-build job adds each target's full size to its step summary (not gated). release.yml unchanged. Budgets are local step-8 sizes plus LLD 10.4 growth (see "Binary sizes"). Checked here: a hand test of the script (under, equal, over, missing file, missing or bad budget, extra argument, step summary), shellcheck, the two CI size steps run as written, the summary line on a test archive, YAML parse, A and X. **Still to do on the first push:** read the micro and slim sizes from the Linux job log; if they differ from the local ones, set each budget in ci.yml to runner size + growth and push again |
 | 9 | Colour and bidi escapes in every report | Not started | |
 | 10 | Seen rule in core | Not started | |
 | 11 | IANA TLS 1.2 names in core | Not started | |
@@ -38,6 +38,11 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 The first version of these four documents is committed on the branch as `0925079` (design only, no code). Step 1's commit adds the step 1 numbers and the Anneal check.
 
 ## Changes from the plan
+
+### Step 8: size budgets (2026-12-09)
+
+- **Budgets from the step-8 size, not the step-1 size.** Steps 2 to 7 already grew micro by 6,208 bytes (800,048 to 806,256) and slim by 17,152 bytes (2,549,560 to 2,566,712), so the step-1 size + 4 KiB (804,144) would fail micro at once. LLD 10.4 bases each budget on the step-8 size, so the budgets are the local step-8 sizes plus the growth.
+- **No first push with very high budgets.** This machine cannot push, so the budgets are set from the local sizes now. The runner sizes are read on the user's first push; if they differ, each budget becomes runner size + growth.
 
 ### Step 5 follow-up: permissions (2026-12-09)
 
@@ -114,8 +119,8 @@ Local builds on `x86_64-unknown-linux-gnu` (micro, slim, full) and `x86_64-unkno
 
 | Build | Before (step 1) | CI runner (step 8) | CI budget | After (step 21) |
 |---|---|---|---|---|
-| micro (`release-micro`) | 800,048 | | runner + 4 KiB | |
-| slim | 2,549,560 | | runner + 100 KiB | |
+| micro (`release-micro`) | 800,048 | pending (local step 8: 806,256) | 810,352 (local step 8 + 4,096) | |
+| slim | 2,549,560 | pending (local step 8: 2,566,712) | 2,669,112 (local step 8 + 102,400) | |
 | full | 4,176,088 | (ci.yml release-build step summary only) | not gated | |
 | `nmap-to-cbom` (musl, size profile) | new (step 15: ; step 16: ) | | 491,520 | |
 
