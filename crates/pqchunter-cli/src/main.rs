@@ -8,6 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process;
 use uuid::Uuid;
 
+/// Writes one line to stderr. A failed write (a full disk, or a pipe whose reader has gone) is
+/// dropped: a message that cannot be shown must not stop the scan or change its exit code.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod programs;
 mod route;
 
@@ -146,9 +154,9 @@ fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>,
         notes.push(format!("{unchecked} program(s) were found but not checked, see the program list (pqchunter:not_checked_* in the report)"));
     }
     if notes.is_empty() {
-        eprintln!("Result: {label} (exit code {code})");
+        say!("Result: {label} (exit code {code})");
     } else {
-        eprintln!("Result: {label} (exit code {code}); {}", notes.join("; "));
+        say!("Result: {label} (exit code {code}); {}", notes.join("; "));
     }
 }
 
@@ -156,7 +164,7 @@ fn print_summary(outputs: &[CollectorOutput], code: i32, worst: Option<Verdict>,
 fn print_unscanned(outputs: &[CollectorOutput]) {
     const MAX_SHOWN: usize = 10;
     for error in outputs.iter().flat_map(|o| &o.errors).take(MAX_SHOWN) {
-        eprintln!("Not scanned: {} ({})", report::clean(&error.path), report::clean(&error.message));
+        say!("Not scanned: {} ({})", report::clean(&error.path), report::clean(&error.message));
     }
 }
 
@@ -169,7 +177,7 @@ const BANNER: &str = concat!(
 );
 
 fn print_usage() {
-    eprintln!(
+    say!(
         "{BANNER}\n\nUsage:\n  pqchunter-cli [-h|--help] [-V|--version] [--target <name>] [--relaxed-policy] [--brief] [--ca-path <file|dir>]... [--no-system-ca] [--no-live-openssl] [--root <folder>] [--jobs <n>] [--one-file-system] [--output <file.cdx.json>] <subcommand> [args...]\n\nSubcommands:\n  all [--rules-dir <dir>] [--path <path>]... [--max-depth <n>]   (without --rules-dir: the built-in rule packs)\n  openssl-live                                      (requires feature `live-openssl`)\n  rulepack [--rules-dir <dir>] [config-file]...    (requires feature `rulepack`)\n  binary <path-to-binary>...                        (requires feature `binaries`)\n  certs [--max-depth <n>] [cert-path]...            (requires feature `certs`)\n  docker [path]...                                  (requires feature `docker`)\n  k8s [path]...                                     (requires feature `k8s`)\n  nginx [path]...                                   (requires feature `nginx`)\n  postgres [path]...                                (requires feature `postgres`)\n  configs [path]...                                 (requires feature `configs`)"
     );
 }
@@ -223,7 +231,7 @@ fn load_rule_packs(dir: Option<&std::path::Path>) -> Option<RulePacks> {
         None => Some(RulePackEvaluator::built_in()),
         Some(Ok(ev)) => Some(ev),
         Some(Err(message)) => {
-            eprintln!("Rulepack error: {message}");
+            say!("Rulepack error: {message}");
             process::exit(EXIT_ERROR);
         }
     }
@@ -351,7 +359,7 @@ fn parse_jobs(value: &str) -> usize {
     match value.parse::<usize>() {
         Ok(n) if (1..=256).contains(&n) => n,
         _ => {
-            eprintln!("Error: --jobs needs a whole number from 1 to 256, not '{value}'.");
+            say!("Error: --jobs needs a whole number from 1 to 256, not '{value}'.");
             process::exit(EXIT_ERROR);
         }
     }
@@ -360,7 +368,7 @@ fn parse_jobs(value: &str) -> usize {
 /// The value of `--max-depth`; anything but a whole number is a usage error.
 fn parse_depth(value: &str) -> usize {
     value.parse().unwrap_or_else(|_| {
-        eprintln!("Error: --max-depth needs a whole number, not '{value}'.");
+        say!("Error: --max-depth needs a whole number, not '{value}'.");
         process::exit(EXIT_ERROR);
     })
 }
@@ -371,7 +379,7 @@ fn live_source() -> Option<std::sync::Arc<pqchunter_core::live::LiveSource>> {
     match env::current_exe() {
         Ok(exe) => Some(std::sync::Arc::new(pqchunter_core::live::LiveSource::new(move || pqchunter_libssl::live_check(&exe)))),
         Err(e) => {
-            eprintln!("Live OpenSSL check skipped: this program's own path is not known ({e}).");
+            say!("Live OpenSSL check skipped: this program's own path is not known ({e}).");
             None
         }
     }
@@ -419,7 +427,7 @@ fn main() {
                 return;
             }
             "-V" | "--version" => {
-                println!("{BANNER}");
+                let _ = writeln!(io::stdout().lock(), "{BANNER}");
                 return;
             }
             "--target" if idx + 1 < args.len() => {
@@ -437,7 +445,7 @@ fn main() {
             "--ca-path" if idx + 1 < args.len() => {
                 let p = PathBuf::from(&args[idx + 1]);
                 if !p.exists() {
-                    eprintln!("Error: --ca-path {} does not exist.", p.display());
+                    say!("Error: --ca-path {} does not exist.", p.display());
                     process::exit(EXIT_ERROR);
                 }
                 ctx.trust_paths.push(p);
@@ -456,7 +464,7 @@ fn main() {
                 // against it and none is read from outside it.
                 let p = PathBuf::from(&args[idx + 1]);
                 let Some(p) = std::fs::canonicalize(&p).ok().filter(|c| c.is_dir()) else {
-                    eprintln!("Error: --root {} is not a folder.", p.display());
+                    say!("Error: --root {} is not a folder.", p.display());
                     process::exit(EXIT_ERROR);
                 };
                 ctx.root = Some(p);
@@ -475,7 +483,7 @@ fn main() {
                 idx += 2;
             }
             flag if flag.starts_with("--") => {
-                eprintln!("Unknown global flag: {flag}");
+                say!("Unknown global flag: {flag}");
                 print_usage();
                 process::exit(EXIT_ERROR);
             }
@@ -581,14 +589,14 @@ fn main() {
             // It checks this system's own library only, so a path or option would be silently
             // ignored and the user would think those files were checked.
             if let Some(arg) = rest.first() {
-                eprintln!(
+                say!(
                     "Error: `openssl-live` takes no path or option (got `{arg}`): it checks only this system's own OpenSSL library and configuration. To scan OpenSSL configuration files in a folder, use `all --path <folder>`."
                 );
                 process::exit(EXIT_ERROR);
             }
             #[cfg(not(feature = "live-openssl"))]
             {
-                eprintln!("Error: `openssl-live` requires feature `live-openssl`.");
+                say!("Error: `openssl-live` requires feature `live-openssl`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "live-openssl")]
@@ -601,7 +609,7 @@ fn main() {
             #[cfg(not(feature = "rulepack"))]
             {
                 let _ = rest;
-                eprintln!("Error: `rulepack` requires feature `rulepack`.");
+                say!("Error: `rulepack` requires feature `rulepack`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "rulepack")]
@@ -619,7 +627,7 @@ fn main() {
                     }
                 }
                 let ev = rules_dir.as_deref().map_or_else(|| Ok(RulePackEvaluator::built_in()), RulePackEvaluator::from_directory).unwrap_or_else(|e| {
-                    eprintln!("Rulepack error: {e}");
+                    say!("Rulepack error: {e}");
                     process::exit(EXIT_ERROR);
                 });
                 if files.is_empty() {
@@ -640,7 +648,7 @@ fn main() {
             #[cfg(not(feature = "binaries"))]
             {
                 let _ = rest;
-                eprintln!("Error: `binary` requires feature `binaries`.");
+                say!("Error: `binary` requires feature `binaries`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "binaries")]
@@ -650,7 +658,7 @@ fn main() {
             #[cfg(not(feature = "certs"))]
             {
                 let _ = rest;
-                eprintln!("Error: `certs` requires feature `certs`.");
+                say!("Error: `certs` requires feature `certs`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "certs")]
@@ -673,7 +681,7 @@ fn main() {
             #[cfg(not(feature = "docker"))]
             {
                 let _ = rest;
-                eprintln!("Error: `docker` requires feature `docker`.");
+                say!("Error: `docker` requires feature `docker`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "docker")]
@@ -683,7 +691,7 @@ fn main() {
             #[cfg(not(feature = "k8s"))]
             {
                 let _ = rest;
-                eprintln!("Error: `k8s` requires feature `k8s`.");
+                say!("Error: `k8s` requires feature `k8s`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "k8s")]
@@ -693,7 +701,7 @@ fn main() {
             #[cfg(not(feature = "nginx"))]
             {
                 let _ = rest;
-                eprintln!("Error: `nginx` requires feature `nginx`.");
+                say!("Error: `nginx` requires feature `nginx`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "nginx")]
@@ -703,7 +711,7 @@ fn main() {
             #[cfg(not(feature = "postgres"))]
             {
                 let _ = rest;
-                eprintln!("Error: `postgres` requires feature `postgres`.");
+                say!("Error: `postgres` requires feature `postgres`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "postgres")]
@@ -713,14 +721,14 @@ fn main() {
             #[cfg(not(feature = "configs"))]
             {
                 let _ = rest;
-                eprintln!("Error: `configs` requires feature `configs`.");
+                say!("Error: `configs` requires feature `configs`.");
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "configs")]
             outputs.extend(run_collector_target(&ConfigsCollector, &ctx, rest));
         }
         _ => {
-            eprintln!("Unknown subcommand: {subcmd}");
+            say!("Unknown subcommand: {subcmd}");
             print_usage();
             process::exit(EXIT_ERROR);
         }
@@ -740,16 +748,16 @@ fn main() {
     let found = found.unwrap_or_else(|| programs::summarize(&outputs));
     let system = programs::properties(&found, &unchecked);
     if let Err(err) = write_report(output_file.as_deref(), &ctx.target_name, &outputs, &system) {
-        eprintln!("{}", report::clean(&err));
+        say!("{}", report::clean(&err));
         process::exit(EXIT_ERROR);
     }
     if let Some(path) = &output_file {
-        eprintln!("[OK] Wrote CycloneDX 1.6 CBOM to {}", path.display());
+        say!("[OK] Wrote CycloneDX 1.6 CBOM to {}", path.display());
     }
 
     if nothing_scanned(&outputs) {
         print_unscanned(&outputs);
-        eprintln!("Result: nothing was scanned; exit code {EXIT_ERROR}");
+        say!("Result: nothing was scanned; exit code {EXIT_ERROR}");
         process::exit(EXIT_ERROR);
     }
     let (code, worst) = exit_code(&outputs);

@@ -13,7 +13,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 0d | Hardening pass | Done | 2026-12-09: four reviews (maintainability and KISS; stability and faults; performance, size and I/O; security and fuzzing), applied as listed under "Changes from the plan". Steps renumbered: the bug fixes are steps 2 to 6 and the size gates step 8; the other steps follow as 7 and 9 to 22 |
 | 0e | Second-pass reviews | Done | 2026-12-09: a security review and a performance and DRY review, applied as listed under "Changes from the plan". Proofs cut to `seen` only; steps 14 and 15 merged, so there are 22 steps and the proof step is last |
 | 1 | Baseline: backup, saved scans, outputs, sizes, Anneal check, first commit, draft pull request | Done | 2026-12-09. Backup branch made; the four saved scans match their SHA-256; sizes below; `$BASE` filled (176-line report, 1,910-line CBOM without serial and time); A, X and U pass. Anneal check: running, result written with step 2. Draft pull request: not opened (pushing needs the user; this machine has a read-only deploy key). |
-| 2 | Existing bug B1: a failed stderr or stdout write never aborts | Not started | |
+| 2 | Existing bug B1: a failed stderr or stdout write never aborts | Done | 2026-12-09. A `say!` macro in main.rs writes to a locked stderr and drops the error; all 26 `eprintln!` became `say!` and `--version` writes with `writeln!` to stdout; no `eprintln!` or `println!` left in the CLI source; A, X and U pass |
 | 3 | Existing bug B2: a non-UTF-8 argument is refused | Not started | |
 | 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Not started | |
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Not started | |
@@ -58,6 +58,10 @@ The second-pass reviews of 2026-12-09 (row 0e) changed the design again before a
 - **Performance and size:** a named file's head is read once, not three times; the reader numbers are split into reader alone (0.04 s / 43 MiB), worst case (0.08 s / 150 MiB) and whole run (0.29 s / 97 MiB); the converter keeps about 250 bytes per service (about 13 MB for 50,000 services); a place is about 600 bytes at most; no `musl-tools`; no converter `clippy.toml` (the root one applies); the size summary goes in ci.yml's release-build job, so release.yml changes only in step 19.
 - **Kept, not changed:** the facts stay in `nmap-facts.xml` (const tables would save about 4 KiB, but a new nmap name would then be a code change); recorded in LLD 15.
 - **Simpler documents:** steps 14 and 15 merged (22 steps); checks X and C trimmed (macOS and the converter's other targets are covered by CI); the "Where things are" table removed (the LLD and the plan's file lists say it); the converter's `limit::Capped` renamed `limit::EventLimit`, so it is not confused with the reader's `Capped`.
+
+Step 2 (B1):
+
+- **Tests wider than the plan:** besides `/dev/full`, the e2e tests also use a pipe whose reader has gone, and check the exit code of 15 message paths (usage, flag errors, rule folder errors, nothing scanned, output errors, the result line) with stderr failing. The code change is as planned.
 
 ## Saved nmap scans
 

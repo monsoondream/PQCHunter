@@ -767,3 +767,121 @@ fn openssh_facts_come_from_the_rules_folder_when_it_has_them() {
         std::fs::remove_dir_all(&t.0).ok();
     }
 }
+
+/// Runs the binary with its stderr (or, with `on_stdout`, its stdout) sent to `sink`; the other
+/// stream is captured as usual.
+#[cfg(unix)]
+fn run_into(args: &[&str], sink: impl Into<std::process::Stdio>, on_stdout: bool) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
+    cmd.args(args).current_dir(root());
+    if on_stdout {
+        cmd.stdout(sink);
+    } else {
+        cmd.stderr(sink);
+    }
+    cmd.output().expect("binary runs")
+}
+
+/// `/dev/full` takes no bytes: every write to it fails with "no space left on device".
+#[cfg(unix)]
+fn dev_full() -> std::fs::File {
+    std::fs::OpenOptions::new().write(true).open("/dev/full").expect("/dev/full opens")
+}
+
+/// The write end of a pipe whose read end is already closed: every write to it fails.
+#[cfg(unix)]
+fn closed_pipe() -> std::io::PipeWriter {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    writer
+}
+
+/// The scan of the sshd fixtures, whose worst finding is a FAIL (exit code 1).
+#[cfg(unix)]
+const SSHD_FAIL: [&str; 3] = ["--no-live-openssl", "all", "tests/fixtures/sshd"];
+
+#[cfg(unix)]
+#[test]
+fn a_full_stderr_never_stops_the_scan() {
+    let o = run_into(&SSHD_FAIL, dev_full(), false);
+    // Not a crash (134 in a release build, 101 in a test build): the code of the verdict.
+    assert_eq!(code(&o), 1, "a stderr that cannot be written must not change the exit code");
+    let bom = report(&o);
+    assert!(props(&bom, "pqchunter:verdict").contains(&"fail".to_string()), "the report on stdout is whole");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_full_stderr_still_writes_the_output_file() {
+    let t = Temp::new("full-stderr-output");
+    let file = t.0.join("r.cdx.json");
+    let path = file.to_string_lossy().into_owned();
+    let args = ["--no-live-openssl", "--output", &path, "all", "tests/fixtures/sshd"];
+    let o = run_into(&args, dev_full(), false);
+    assert_eq!(code(&o), 1, "a stderr that cannot be written must not change the exit code");
+    assert!(o.stdout.is_empty());
+    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).expect("the report file is written")).expect("the report file is whole JSON");
+    assert!(props(&bom, "pqchunter:verdict").contains(&"fail".to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stderr_whose_reader_has_gone_never_stops_the_scan() {
+    let o = run_into(&SSHD_FAIL, closed_pipe(), false);
+    assert_eq!(code(&o), 1, "a closed stderr pipe must not change the exit code");
+    assert!(props(&report(&o), "pqchunter:verdict").contains(&"fail".to_string()));
+    // The same with the report written to a file.
+    let t = Temp::new("closed-stderr-output");
+    let file = t.0.join("r.cdx.json");
+    let path = file.to_string_lossy().into_owned();
+    let o = run_into(&["--no-live-openssl", "--output", &path, "all", "tests/fixtures/sshd"], closed_pipe(), false);
+    assert_eq!(code(&o), 1);
+    assert!(std::fs::metadata(&file).is_ok_and(|m| m.len() > 0), "the report file is written");
+}
+
+#[cfg(unix)]
+#[test]
+fn version_does_not_crash_when_stdout_cannot_be_written() {
+    for flag in ["--version", "-V"] {
+        assert_eq!(code(&run_into(&[flag], dev_full(), true)), 0, "{flag} with stdout on /dev/full");
+        assert_eq!(code(&run_into(&[flag], closed_pipe(), true)), 0, "{flag} with a closed stdout pipe");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn every_message_path_keeps_its_exit_code_when_stderr_fails() {
+    let pass = fixture("nginx/pass.conf");
+    let fail = fixture("nginx/fail.conf");
+    let cases: [(&[&str], i32); 15] = [
+        (&[], 2),                                                              // usage, no arguments
+        (&["--help"], 0),                                                      // usage asked for
+        (&["--nope", "nginx"], 2),                                             // unknown flag and usage
+        (&["bogus"], 2),                                                       // unknown subcommand
+        (&["--jobs", "0", "nginx", &pass], 2),                                 // bad --jobs
+        (&["all", "--max-depth", "two", &pass], 2),                            // bad --max-depth
+        (&["--ca-path", "/nonexistent/ca.pem", "nginx", &pass], 2),            // missing --ca-path
+        (&["--root", "/nonexistent/image", "all"], 2),                         // bad --root
+        (&["all", "--rules-dir", "no/such/folder", "--path", &pass], 2),       // rules folder for `all`
+        (&["rulepack", "--rules-dir", "no/such/folder", &pass], 2),            // rules folder for `rulepack`
+        (&["nginx", "/nonexistent/nginx.conf"], 2),                            // nothing was scanned
+        (&["--output", "/nonexistent/dir/x.json", "nginx", &pass], 2),         // the report cannot be written
+        (&["--brief", "nginx", &pass], 0),                                     // the result line alone
+        (&["nginx", &fail, "/nonexistent/x.conf"], 1),                         // the result line with notes
+        (&["--output", "/dev/null", "nginx", &fail], 1),                       // the "wrote the report" line
+    ];
+    for (args, want) in cases {
+        assert_eq!(code(&run(args)), want, "without a fault: {args:?}");
+        assert_eq!(code(&run_into(args, dev_full(), false)), want, "stderr on /dev/full: {args:?}");
+        assert_eq!(code(&run_into(args, closed_pipe(), false)), want, "closed stderr pipe: {args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_report_write_with_a_failed_stderr_is_still_an_error() {
+    // The report cannot go to stdout and the error cannot go to stderr: exit code 2, not a crash.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
+    let o = cmd.args(["nginx", &fixture("nginx/pass.conf")]).current_dir(root()).stdout(dev_full()).stderr(dev_full()).output().expect("binary runs");
+    assert_eq!(code(&o), 2);
+}
