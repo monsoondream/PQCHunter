@@ -46,6 +46,8 @@ The installer picks the build for your machine and always checks its SHA-256 che
 curl -fsSL https://raw.githubusercontent.com/monsoondream/PQCHunter/main/scripts/install.sh | PQCHUNTER_REQUIRE_COSIGN=1 sh
 ```
 
+Rate the SSH and TLS services on a network (with nmap and the `nmap-to-cbom` converter; scan only networks you are authorized to scan): [network scan guide](https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/network-scan.md).
+
 More: [install and verification](https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/install.md) · [usage](https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/usage.md) · [development and rule packs](https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/development.md)
 
 ## Licence

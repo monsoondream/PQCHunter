@@ -64,6 +64,8 @@ The archive holds `pqchunter-cli` (`pqchunter-cli.exe` on Windows), a copy of th
 
 Intel Macs, FreeBSD, QNX and other systems have no prebuilt binary yet. Build from source (section 5) or install from crates.io (section 4).
 
+**Network scans** also need nmap and the `nmap-to-cbom` converter, which is released on its own (with its own checksum and signature): see the [network scan guide](network-scan.md#1-install).
+
 ## 3. Verify the signature with cosign (recommended)
 
 Each release archive is signed in the release pipeline with keyless [Sigstore cosign](https://docs.sigstore.dev/). It has no long-lived signing key: the signature is tied to the GitHub release workflow and logged publicly. Install cosign, then run:

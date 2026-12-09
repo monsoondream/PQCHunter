@@ -37,6 +37,16 @@ pqchunter-cli --output tree.cdx.json all --max-depth 12 --path /mnt/image/etc
 | `--jobs <n>` | Folders listed and files read at the same time (default: 2 × CPUs, 4 to 16). Raise it for slow network disks |
 | `--one-file-system` | Stay on the start folder's disk; do not go into other mounted disks |
 
+### Network scans (a CycloneDX file)
+
+```sh
+pqchunter-cli --target "network 192.0.2.0/24" --output rated.cdx.json all --path scan.cbom.json
+```
+
+A CycloneDX file named with `all --path` is read as a list of network services, for example one made from an nmap scan by the `nmap-to-cbom` converter. Every SSH and TLS item and certificate in it is rated with the same rules as configuration files, and each service gets its own line in the Programs list. TLS facts seen on the network are only ever FAIL or NOT RATED, because a scan cannot see everything a server accepts. `--path` can be given more than once, and CBOM files and other files can be scanned in one run.
+
+How to scan, which nmap command to run, what each verdict means for scanned facts, and the file format other tools can write: [network scan guide](network-scan.md).
+
 ### Live OpenSSL check
 
 ```sh

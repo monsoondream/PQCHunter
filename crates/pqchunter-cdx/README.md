@@ -9,6 +9,13 @@ service with the SSH, TLS and certificate items that only it lists. The reader r
 It reads files of up to 1,000,000 list entries and 100,000 services, borrows text from the
 input instead of copying it, and its errors name only a line and column, never the input.
 
+The file format it reads (the CBOM contract) is in the
+[network scan guide](https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/network-scan.md#6-cbom-contract),
+with one example file each for an
+[SSH server](https://github.com/monsoondream/PQCHunter/blob/main/crates/pqchunter-cdx/tests/data/ssh.cbom.json),
+a [TLS server](https://github.com/monsoondream/PQCHunter/blob/main/crates/pqchunter-cdx/tests/data/tls.cbom.json)
+and a [certificate](https://github.com/monsoondream/PQCHunter/blob/main/crates/pqchunter-cdx/tests/data/cert.cbom.json).
+
 This crate is one part of [PQCHunter](https://github.com/monsoondream/PQCHunter), a tool that finds
 the cryptography a system uses, writes it as a CycloneDX CBOM, and rates it against NSA's CNSA 2.0
 advisory. To scan a system, install the command-line tool:
