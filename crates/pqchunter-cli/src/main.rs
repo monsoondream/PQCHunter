@@ -199,7 +199,17 @@ fn create_side_file(part: &Path, out: &Path) -> Result<fs::File, String> {
 
 /// Writes straight into a file that is not a plain file, such as a device or a pipe.
 fn write_straight(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    body(&mut fs::OpenOptions::new().write(true).open(out)?)
+    body(&mut open_not_plain(out)?)
+}
+
+/// Opens `OUT` for writing and checks the opened file, not the name: if the name was swapped for a
+/// plain file (or a link to one) after it was first checked, nothing is written into it.
+fn open_not_plain(out: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new().write(true).open(out)?;
+    if file.metadata()?.is_file() {
+        return Err(io::Error::other("it changed while being written; run again"));
+    }
+    Ok(file)
 }
 
 /// Writes the text, then syncs it to disk, so a crash after the rename cannot leave an empty file.
@@ -1119,6 +1129,23 @@ mod unscanned_tests {
 #[cfg(test)]
 mod write_atomic_tests {
     use super::*;
+
+    /// A name swapped for a plain file after it was checked is never written into.
+    #[test]
+    fn a_plain_file_is_never_written_straight() {
+        let p = std::env::temp_dir().join(format!("pqchunter-not-plain-{}-{}", std::process::id(), line!()));
+        std::fs::write(&p, b"keep").unwrap();
+        assert!(open_not_plain(&p).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"keep");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// A device is still opened for writing.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_opens_for_writing() {
+        assert!(open_not_plain(std::path::Path::new("/dev/null")).is_ok());
+    }
 
     /// A report the user made private stays private after it is written again: the new file
     /// takes the old file's permissions, not the default ones.

@@ -83,11 +83,21 @@ fn fill<T>(part: &Path, out: &Path, file: fs::File, keep: Option<fs::Permissions
 /// Writes straight into a file that is not a plain file, such as a device or a pipe.
 fn write_straight<T>(out: &Path, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
     let fail = |e: io::Error| cannot_write(out, &e);
-    let file = fs::OpenOptions::new().write(true).open(out).map_err(fail)?;
+    let file = open_not_plain(out).map_err(fail)?;
     let mut w = BufWriter::with_capacity(WRITE_BUF, file);
     let v = body(&mut w)?;
     w.flush().map_err(fail)?;
     Ok(v)
+}
+
+/// Opens `OUT` for writing and checks the opened file, not the name: if the name was swapped for a
+/// plain file (or a link to one) after it was first checked, nothing is written into it.
+fn open_not_plain(out: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new().write(true).open(out)?;
+    if file.metadata()?.is_file() {
+        return Err(io::Error::other("it changed while being written; run again"));
+    }
+    Ok(file)
 }
 
 /// Renames the side file over `OUT`. A virus scanner or indexer can hold a file for a moment, so a
@@ -116,6 +126,23 @@ fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
 #[allow(clippy::cognitive_complexity)]
 mod tests {
     use super::*;
+
+    /// A name swapped for a plain file after it was checked is never written into.
+    #[test]
+    fn a_plain_file_is_never_written_straight() {
+        let p = std::env::temp_dir().join(format!("pqchunter-not-plain-{}-{}", std::process::id(), line!()));
+        std::fs::write(&p, b"keep").unwrap();
+        assert!(open_not_plain(&p).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"keep");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// A device is still opened for writing.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_opens_for_writing() {
+        assert!(open_not_plain(std::path::Path::new("/dev/null")).is_ok());
+    }
     use std::fs;
     use std::path::PathBuf;
     use std::process;
