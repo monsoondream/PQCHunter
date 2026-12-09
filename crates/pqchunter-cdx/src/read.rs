@@ -641,6 +641,11 @@ impl Bom<'_> {
         let props = self.metadata.as_ref().map_or(&[][..], |m| &m.properties.0[..]);
         with_prefix(props, COVERAGE)
     }
+
+    /// How many services the file lists, linked or not.
+    pub fn service_count(&self) -> usize {
+        self.services.0.len()
+    }
 }
 
 /// Properties whose name starts with `prefix`: (rest of the name, value), in file order.
@@ -703,13 +708,14 @@ impl Suite<'_> {
 
 impl Service<'_> {
     /// The first two endpoints of the form `<scheme>://` (scheme of 2 or more characters, no
-    /// backslash, no control character), as written and joined by ", "; else "service <bom-ref>".
+    /// backslash, no control character), as written and joined by ", "; else "service <bom-ref>"
+    /// with each backslash and control character of the bom-ref replaced by `_`.
     pub fn place(&self) -> String {
         let mut kept = self.endpoints.0.iter().map(|e| &*e.0).filter(|e| is_place(e)).take(2);
         match (kept.next(), kept.next()) {
             (Some(a), Some(b)) => format!("{}, {}", short(a), short(b)),
             (Some(a), None) => short(a).to_string(),
-            _ => format!("service {}", short(&self.bom_ref)),
+            _ => format!("service {}", short(&self.bom_ref).chars().map(no_path_char).collect::<String>()),
         }
     }
 
@@ -739,6 +745,12 @@ fn is_place(endpoint: &str) -> bool {
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
     let rest_ok = !chars.as_str().is_empty() && chars.all(is_scheme_char);
     first_ok && rest_ok && !endpoint.chars().any(|c| c == '\\' || c.is_control())
+}
+
+/// `_` for a backslash or a control character, so a fallback place never looks like a path or
+/// carries terminal codes.
+fn no_path_char(c: char) -> char {
+    if c == '\\' || c.is_control() { '_' } else { c }
 }
 
 fn is_scheme_char(c: char) -> bool {

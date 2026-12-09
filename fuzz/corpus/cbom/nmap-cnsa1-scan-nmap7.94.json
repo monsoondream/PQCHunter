@@ -1,0 +1,81 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp384r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-cert",
+      "name": "commonName=cnsa1-p384",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=cnsa1-p384",
+          "issuerName": "commonName=cnsa1-p384",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIBuzCCAUKgAwIBAgIUbM1q2SAtMo8NFr15+mhH21qWGwIwCgYIKoZIzj0EAwMw\u000aFTETMBEGA1UEAwwKY25zYTEtcDM4NDAeFw0yNjEyMDkxNjQ5NTRaFw0zNjEyMDYx\u000aNjQ5NTRaMBUxEzARBgNVBAMMCmNuc2ExLXAzODQwdjAQBgcqhkjOPQIBBgUrgQQA\u000aIgNiAASEtqcM430U00h3GpwEXU11Crmis2yOUWnKwl/33gQlVpTTtT2oXxGnDa8+\u000abvLCopJHH08ojgaXT2xPVuBT2h/nOkE4JfgvC5e6eAIIczIJEb7TD86fmslHpxKD\u000aB9GM+OyjUzBRMB0GA1UdDgQWBBSW8PAB/TOW4MbGwZOZEF/Zp3MX+zAfBgNVHSME\u000aGDAWgBSW8PAB/TOW4MbGwZOZEF/Zp3MX+zAPBgNVHRMBAf8EBTADAQH/MAoGCCqG\u000aSM49BAMDA2cAMGQCMHmoskHkP0aVoGrTS29PSIhQ3DJkgensBlAv2IRkDJaenoJs\u000aHRvWpTLklL7xxiTNUgIwYloMtjiFVgOnD0mdXFPRGIGycjK5g2r9ClhtiuQKuWaL\u000an29WYhp+OOWFQWH6t8XW\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "bom-ref": "svc-1",
+      "name": "http",
+      "version": "OpenSSL s_server -www httpd",
+      "endpoints": [
+        "tls://192.0.2.10:8445"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "svc-1",
+      "dependsOn": [
+        "svc-1-tls-1.2",
+        "svc-1-cert"
+      ]
+    }
+  ],
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "nmap",
+          "version": "7.94SVN"
+        },
+        {
+          "type": "application",
+          "name": "nmap-to-cbom",
+          "version": "test"
+        }
+      ]
+    }
+  }
+}

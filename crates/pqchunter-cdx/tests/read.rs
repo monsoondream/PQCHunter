@@ -519,6 +519,7 @@ fn one_ssh_service_and_two_bare_ones() {
     let linked = read::link(&bom);
     assert_eq!(labels(&linked), ["service a (ssh)"]);
     assert_eq!((linked.unread, linked.bare), (0, 2));
+    assert_eq!(bom.service_count(), 3, "linked and bare services together");
 }
 
 #[test]
@@ -541,6 +542,7 @@ fn a_shared_item_does_not_take_the_other_items() {
     assert_eq!(labels(&linked), ["service a (x)"]);
     assert_eq!(kinds(&linked.services[0].1), ["cert"]);
     assert_eq!((linked.unread, linked.bare), (1, 1));
+    assert_eq!(bom.service_count(), 2);
 }
 
 #[test]
@@ -677,6 +679,18 @@ fn place_skips_paths_and_bad_endpoints() {
 #[test]
 fn place_falls_back_to_the_bom_ref() {
     assert_eq!(place_of(&[]), "service svc-9");
+}
+
+/// The bom-ref is any text, so the fallback place must not carry its backslashes or control
+/// characters (the rule the cbom fuzz target checks).
+#[test]
+fn a_fallback_place_holds_no_backslash_or_control_character() {
+    let r = r"C:\\x\u001b[31m\u009b\\\\host";
+    let svc = format!(r#"{{"bom-ref":"{r}","endpoints":["/etc/passwd"]}}"#);
+    let text = bom_of(&[svc], &[item("c", "certificate", None)], &[dep(r, &["c"])]);
+    let bom = parse(&text);
+    let linked = read::link(&bom);
+    assert_eq!(linked.services[0].0.place(), "service C:_x_[31m___host");
 }
 
 #[test]

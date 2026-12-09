@@ -1,5 +1,6 @@
 //! Helpers shared by the fuzz targets.
 
+use pqchunter_cdx::read;
 use pqchunter_core::{Collector, CollectorOutput, RiskAssessment, ScanContext, Verdict};
 use std::path::PathBuf;
 
@@ -43,4 +44,27 @@ pub fn check_output(out: &CollectorOutput) {
     let bom = pqchunter_cdx::collector_outputs_to_cyclonedx_1_6("fuzz", std::slice::from_ref(out), "urn:uuid:0", "t", "0", &[])
         .expect("report builds");
     assert!(!bom.contains("PRIVATE KEY-----"), "private key in report");
+}
+
+/// The CBOM reader on any bytes: sniff, parse, link and the scan coverage, then the place and
+/// label of every linked service. Rating is fuzzed in the `policy`, `configs` and `certs` targets.
+pub fn cbom(data: &[u8]) {
+    let _ = read::sniff(data);
+    let Ok(bom) = read::parse(data) else { return };
+    let linked = read::link(&bom);
+    bom.coverage().for_each(drop);
+    for (service, _) in &linked.services {
+        let place = service.place();
+        check_place(&place);
+        assert!(service.label().starts_with(&place), "label does not start with the place: {place:?}");
+    }
+    assert_eq!(linked.services.len() + linked.bare, bom.service_count(), "a service was lost or counted twice");
+}
+
+/// A place is a `<scheme>://` endpoint or `service <bom-ref>`: never a path, never a
+/// backslash or a control character, so it can never be opened as a file or a network share.
+fn check_place(place: &str) {
+    let scheme = place.split_once("://").is_some_and(|(s, _)| s.len() >= 2 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b)));
+    assert!(scheme || place.starts_with("service "), "not a place: {place:?}");
+    assert!(!place.contains('\\') && !place.chars().any(char::is_control), "backslash or control character: {place:?}");
 }

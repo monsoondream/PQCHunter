@@ -49,6 +49,11 @@ jobs:
         run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
       - name: Converter clippy
         run: cargo clippy --locked --manifest-path converters/nmap/Cargo.toml --all-targets -- -D warnings
+      # The converter's own fuzz crate, also only compiled here.
+      - name: Converter fuzz tests compile
+        run: cargo check --manifest-path converters/nmap/fuzz/Cargo.toml --bins --locked
+      - name: Converter fuzz tests clippy
+        run: cargo clippy --manifest-path converters/nmap/fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Converter size check (musl)
         run: |
           rustup target add x86_64-unknown-linux-musl

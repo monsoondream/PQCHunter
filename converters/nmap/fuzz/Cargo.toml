@@ -1,0 +1,19 @@
+[package]
+name = "nmap-to-cbom-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "AFL++ fuzz target for nmap-to-cbom (run with FUZZ_DIR=converters/nmap/fuzz scripts/fuzz.sh)"
+
+# Separate from the converter and the main workspace: built only with `cargo afl build`.
+[workspace]
+
+[dependencies]
+afl = "0.19"
+nmap-to-cbom = { path = ".." }
+# The reader PQCHunter uses on the converter's output.
+pqchunter-cdx = { path = "../../../crates/pqchunter-cdx" }
+
+[profile.release]
+debug = true
+panic = "abort"

@@ -1,0 +1,710 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-ssh",
+      "name": "SSH 2.0",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "version": "2.0"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:ssh:kex_algorithms",
+          "value": "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,ext-info-s,kex-strict-s-v00@openssh.com"
+        },
+        {
+          "name": "pqchunter:ssh:server_host_key_algorithms",
+          "value": "rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519"
+        },
+        {
+          "name": "pqchunter:ssh:encryption_algorithms",
+          "value": "chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr"
+        },
+        {
+          "name": "pqchunter:ssh:mac_algorithms",
+          "value": "umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1"
+        },
+        {
+          "name": "pqchunter:ssh:compression_algorithms",
+          "value": "none,zlib@openssh.com"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-1.0",
+      "name": "TLS 1.0",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.0",
+          "cipherSuites": [
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-1.1",
+      "name": "TLS 1.1",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.1",
+          "cipherSuites": [
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CCM"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_CCM_8"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CCM"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_CCM_8"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_ARIA_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_ARIA_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_AES_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDH_anon_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CCM"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CCM_8"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CCM"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CCM_8"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_RSA_WITH_ARIA_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_ARIA_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-1.3",
+      "name": "TLS 1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-cert",
+      "name": "commonName=4f0ee983cdd5",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=4f0ee983cdd5",
+          "issuerName": "commonName=4f0ee983cdd5",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIDATCCAemgAwIBAgIUZlL2Ioum6YoxIeQSpo9DoyKjWKkwDQYJKoZIhvcNAQEL\u000aBQAwFzEVMBMGA1UEAwwMNGYwZWU5ODNjZGQ1MB4XDTI2MTIwOTE2NDkyOFoXDTM2\u000aMTIwNjE2NDkyOFowFzEVMBMGA1UEAwwMNGYwZWU5ODNjZGQ1MIIBIjANBgkqhkiG\u000a9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9dxSlegADyXfmNZYyPcqvp8TNE3EzED6UmJh\u000al15axNb6DqEeky1Dz9K3AdzYf1WxNpMFZ4XJCC0if8uVPlfPbhTwebYDre3Zisvo\u000aG9BuDZoo3Gt7AKJuH8XucmBNTFyorc+1z6jt7GWUHMYKxQYMJfBfusD/XG/RLtq9\u000at9f1T4SOCHjwxwWJE/4OLqLxwG0ZvuFKQ2e0Hch19v18j4YshRxgbNaFsAqGHqJS\u000a84X8ypfrz+zG16Bdio81cTiR1z4Sg1ZcTdKhor9YjXhuixJG83Y5lWXDTI1D3fFi\u000aOQfmBBTzC5PmdjnYb39uIkdO1Ook6Wi30rHfsspRpMrijly1OQIDAQABo0UwQzAJ\u000aBgNVHRMEAjAAMBcGA1UdEQQQMA6CDDRmMGVlOTgzY2RkNTAdBgNVHQ4EFgQUTdVK\u000aKe01Rt29PVReAUqgqHQfDL0wDQYJKoZIhvcNAQELBQADggEBAErvNuMSvWyYqrn0\u000aJFhaaG2BE0O1IASuEwpLu9iP6dqJcoR0kUvcEuSsPgBzC5ZXthuMMmaBzzQddRKD\u000aVq0tn0GyDnGdC/ui59iDoZRpIpjnD28BaYr4PwKm0VrrXDLDI0+I7niGfxquK0Sb\u000a1wtp1PmD6OWKpwje3cZw/NHYfiggUNnKN4fn1IVQ90u1kGAoZOIJPgsxJ+ijlLWy\u000azXfWzSldRZ263rhl87A3eWmPJO6Qk9By4xmX4TGSDrozYdI+wHjG8aQi8Qwwoyqp\u000aCX6bi5L+s5RBjjmANafKDuvQIDbIemMFQ9TFW46D6f3uWIoQ7iOWxi6WIW2Rm0jj\u000aYmUkUjU=\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_CCM"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_CCM"
+            },
+            {
+              "name": "TLS_RSA_WITH_AES_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_RSA_WITH_ARIA_128_GCM_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_ARIA_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA"
+            },
+            {
+              "name": "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-tls-1.3",
+      "name": "TLS 1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-cert",
+      "name": "commonName=4f0ee983cdd5",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=4f0ee983cdd5",
+          "issuerName": "commonName=4f0ee983cdd5",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIDATCCAemgAwIBAgIUZlL2Ioum6YoxIeQSpo9DoyKjWKkwDQYJKoZIhvcNAQEL\u000aBQAwFzEVMBMGA1UEAwwMNGYwZWU5ODNjZGQ1MB4XDTI2MTIwOTE2NDkyOFoXDTM2\u000aMTIwNjE2NDkyOFowFzEVMBMGA1UEAwwMNGYwZWU5ODNjZGQ1MIIBIjANBgkqhkiG\u000a9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9dxSlegADyXfmNZYyPcqvp8TNE3EzED6UmJh\u000al15axNb6DqEeky1Dz9K3AdzYf1WxNpMFZ4XJCC0if8uVPlfPbhTwebYDre3Zisvo\u000aG9BuDZoo3Gt7AKJuH8XucmBNTFyorc+1z6jt7GWUHMYKxQYMJfBfusD/XG/RLtq9\u000at9f1T4SOCHjwxwWJE/4OLqLxwG0ZvuFKQ2e0Hch19v18j4YshRxgbNaFsAqGHqJS\u000a84X8ypfrz+zG16Bdio81cTiR1z4Sg1ZcTdKhor9YjXhuixJG83Y5lWXDTI1D3fFi\u000aOQfmBBTzC5PmdjnYb39uIkdO1Ook6Wi30rHfsspRpMrijly1OQIDAQABo0UwQzAJ\u000aBgNVHRMEAjAAMBcGA1UdEQQQMA6CDDRmMGVlOTgzY2RkNTAdBgNVHQ4EFgQUTdVK\u000aKe01Rt29PVReAUqgqHQfDL0wDQYJKoZIhvcNAQELBQADggEBAErvNuMSvWyYqrn0\u000aJFhaaG2BE0O1IASuEwpLu9iP6dqJcoR0kUvcEuSsPgBzC5ZXthuMMmaBzzQddRKD\u000aVq0tn0GyDnGdC/ui59iDoZRpIpjnD28BaYr4PwKm0VrrXDLDI0+I7niGfxquK0Sb\u000a1wtp1PmD6OWKpwje3cZw/NHYfiggUNnKN4fn1IVQ90u1kGAoZOIJPgsxJ+ijlLWy\u000azXfWzSldRZ263rhl87A3eWmPJO6Qk9By4xmX4TGSDrozYdI+wHjG8aQi8Qwwoyqp\u000aCX6bi5L+s5RBjjmANafKDuvQIDbIemMFQ9TFW46D6f3uWIoQ7iOWxi6WIW2Rm0jj\u000aYmUkUjU=\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "bom-ref": "svc-1",
+      "name": "ssh",
+      "version": "OpenSSH 10.2p1 Ubuntu 2ubuntu3.8",
+      "endpoints": [
+        "ssh://192.0.2.10:22"
+      ]
+    },
+    {
+      "bom-ref": "svc-2",
+      "name": "smtp",
+      "version": "Postfix smtpd",
+      "endpoints": [
+        "tls://192.0.2.10:25"
+      ]
+    },
+    {
+      "bom-ref": "svc-3",
+      "name": "http",
+      "version": "nginx 1.28.3",
+      "endpoints": [
+        "tcp://192.0.2.10:80"
+      ]
+    },
+    {
+      "bom-ref": "svc-4",
+      "name": "http",
+      "version": "nginx 1.28.3",
+      "endpoints": [
+        "tls://192.0.2.10:443"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "svc-1",
+      "dependsOn": [
+        "svc-1-ssh"
+      ]
+    },
+    {
+      "ref": "svc-2",
+      "dependsOn": [
+        "svc-2-tls-1.0",
+        "svc-2-tls-1.1",
+        "svc-2-tls-1.2",
+        "svc-2-tls-1.3",
+        "svc-2-cert"
+      ]
+    },
+    {
+      "ref": "svc-4",
+      "dependsOn": [
+        "svc-4-tls-1.2",
+        "svc-4-tls-1.3",
+        "svc-4-cert"
+      ]
+    }
+  ],
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "nmap",
+          "version": "7.94SVN"
+        },
+        {
+          "type": "application",
+          "name": "nmap-to-cbom",
+          "version": "test"
+        }
+      ]
+    }
+  }
+}

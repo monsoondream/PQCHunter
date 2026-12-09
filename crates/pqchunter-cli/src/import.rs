@@ -1152,4 +1152,45 @@ mod tests {
         std::fs::write(&g.0, &big).unwrap();
         only_message(read_named(&ctx(), g.path(), &head), g.path());
     }
+
+    // ---------- the fuzz corpus ----------
+
+    /// The seeds of the `cbom` fuzz target, or the folder named by `PQCHUNTER_CBOM_CORPUS` (an AFL
+    /// queue, for one).
+    fn corpus() -> Vec<std::path::PathBuf> {
+        let dir = std::env::var_os("PQCHUNTER_CBOM_CORPUS")
+            .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/cbom"), std::path::PathBuf::from);
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        let files: Vec<_> = entries.map(|e| e.expect("a folder entry").path()).filter(|p| p.is_file()).collect();
+        assert!(!files.is_empty(), "no seed in {}", dir.display());
+        files
+    }
+
+    /// SSH rows are named by the SSH list fields or start with "SSH "; every other row of a
+    /// service comes from a TLS or certificate item.
+    fn is_ssh_row(directive: &str) -> bool {
+        directive.starts_with("SSH ") || ssh::KEXINIT_LISTS.iter().any(|(field, _)| directive.starts_with(field))
+    }
+
+    /// What a network scan saw of TLS is never PASS or INTERIM.
+    fn assert_tls_rows_unproven(file: &Path, out: &CollectorOutput) {
+        for r in out.config_observations.iter().filter(|r| !is_ssh_row(&r.directive)) {
+            assert!(matches!(r.risk.verdict, Verdict::NotRated | Verdict::Fail), "{}: {r:?}", file.display());
+        }
+    }
+
+    /// Every seed is refused or rated without a panic, and no TLS or certificate row reads PASS
+    /// or INTERIM. A crash the fuzzer finds is added to the seeds, so this test keeps it fixed.
+    #[test]
+    fn corpus_rates_safely() {
+        for file in corpus() {
+            eprintln!("seed {}", file.display());
+            let bytes = std::fs::read(&file).expect("the seed reads");
+            let _ = read::sniff(&bytes);
+            let Ok(bom) = read::parse(&bytes) else { continue };
+            for out in rate_bom(&ctx(), PATH, &bom) {
+                assert_tls_rows_unproven(&file, &out);
+            }
+        }
+    }
 }

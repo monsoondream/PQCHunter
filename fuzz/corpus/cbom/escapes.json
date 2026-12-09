@@ -1,0 +1,1 @@
+﻿{"bomFormat":"Cyclone\u0044X","specVersion":"1.\u0037","services":[{"bom-ref":"\ud83d\ude00","endpoints":["tls://\u00e9:1"]}],"components":[],"dependencies":[{"ref":"\ud83d\ude00","dependsOn":["\ud800"]}]}

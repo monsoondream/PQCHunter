@@ -1,0 +1,22 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "services": [
+    { "bom-ref": "svc-1", "name": "ssh", "version": "OpenSSH 10.2p1",
+      "endpoints": ["ssh://192.0.2.10:22", "ssh://host.example.test:22"] }
+  ],
+  "components": [
+    { "type": "cryptographic-asset", "bom-ref": "svc-1-ssh", "name": "SSH 2.0",
+      "cryptoProperties": { "assetType": "protocol",
+        "protocolProperties": { "type": "ssh", "version": "2.0" } },
+      "properties": [
+        { "name": "pqchunter:ssh:kex_algorithms",
+          "value": "mlkem768x25519-sha256,ecdh-sha2-nistp384,ext-info-s,kex-strict-s-v00@openssh.com" },
+        { "name": "pqchunter:ssh:server_host_key_algorithms", "value": "ecdsa-sha2-nistp384,rsa-sha2-512" },
+        { "name": "pqchunter:ssh:encryption_algorithms", "value": "aes256-gcm@openssh.com,aes256-ctr" },
+        { "name": "pqchunter:ssh:mac_algorithms", "value": "hmac-sha2-512-etm@openssh.com" }
+      ] }
+  ],
+  "dependencies": [ { "ref": "svc-1", "dependsOn": ["svc-1-ssh"] } ]
+}
