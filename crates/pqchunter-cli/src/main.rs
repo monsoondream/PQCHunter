@@ -403,8 +403,17 @@ fn scans_running_system(paths: &[String]) -> bool {
     paths.is_empty() || paths.iter().any(|p| Path::new(p).canonicalize().is_ok_and(|c| c == Path::new("/")))
 }
 
+/// The arguments after the program name. Any argument that is not valid UTF-8 stops the
+/// program with a short message and exit code 2, before any argument is acted on.
+fn utf8_args() -> Vec<String> {
+    env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<_, _>>().unwrap_or_else(|_| {
+        say!("Error: an argument is not valid UTF-8; PQCHunter needs UTF-8 paths and options");
+        process::exit(EXIT_ERROR);
+    })
+}
+
 fn main() {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let args = utf8_args();
     #[cfg(feature = "live-openssl")]
     if args.first().map(String::as_str) == Some(pqchunter_libssl::PROBE_ARG) {
         process::exit(pqchunter_libssl::probe_main(args.get(1).map(String::as_str)));

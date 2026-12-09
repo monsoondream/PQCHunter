@@ -14,7 +14,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 0e | Second-pass reviews | Done | 2026-12-09: a security review and a performance and DRY review, applied as listed under "Changes from the plan". Proofs cut to `seen` only; steps 14 and 15 merged, so there are 22 steps and the proof step is last |
 | 1 | Baseline: backup, saved scans, outputs, sizes, Anneal check, first commit, draft pull request | Done | 2026-12-09. Backup branch made; the four saved scans match their SHA-256; sizes below; `$BASE` filled (176-line report, 1,910-line CBOM without serial and time); A, X and U pass. Anneal check: running, result written with step 2. Draft pull request: not opened (pushing needs the user; this machine has a read-only deploy key). |
 | 2 | Existing bug B1: a failed stderr or stdout write never aborts | Done | 2026-12-09. A `say!` macro in main.rs writes to a locked stderr and drops the error; all 26 `eprintln!` became `say!` and `--version` writes with `writeln!` to stdout; no `eprintln!` or `println!` left in the CLI source; A, X and U pass |
-| 3 | Existing bug B2: a non-UTF-8 argument is refused | Not started | |
+| 3 | Existing bug B2: a non-UTF-8 argument is refused | Done | 2026-12-09. A new `utf8_args()` in main.rs reads `env::args_os` and turns each argument into a `String`; the first one that is not UTF-8 stops the run with one `say!` line and exit 2, before any argument is acted on; A, X and U pass |
 | 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Not started | |
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Not started | |
 | 6 | Existing bug B5: the merge never opens a network place as a path | Not started | |

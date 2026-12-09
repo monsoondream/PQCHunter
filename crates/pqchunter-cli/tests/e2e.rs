@@ -885,3 +885,90 @@ fn a_failed_report_write_with_a_failed_stderr_is_still_an_error() {
     let o = cmd.args(["nginx", &fixture("nginx/pass.conf")]).current_dir(root()).stdout(dev_full()).stderr(dev_full()).output().expect("binary runs");
     assert_eq!(code(&o), 2);
 }
+
+/// The one line printed when an argument is not valid UTF-8.
+#[cfg(unix)]
+const NOT_UTF8: &str = "Error: an argument is not valid UTF-8; PQCHunter needs UTF-8 paths and options\n";
+
+/// Runs the binary with arguments given as raw bytes, so one of them can be invalid UTF-8.
+#[cfg(unix)]
+fn run_bytes(args: &[&[u8]]) -> Output {
+    use std::os::unix::ffi::OsStrExt;
+    let args = args.iter().map(|a| std::ffi::OsStr::from_bytes(a));
+    Command::new(env!("CARGO_BIN_EXE_pqchunter-cli")).args(args).current_dir(root()).output().expect("binary runs")
+}
+
+/// Checks that the run was refused cleanly: exit code 2, the one message, no crash, no report.
+#[cfg(unix)]
+fn assert_refused(o: &Output, args: &[&[u8]]) {
+    let err = stderr(o);
+    assert_eq!(code(o), 2, "{args:?}: {err}");
+    assert!(!err.contains("panicked"), "{args:?} must not crash: {err}");
+    assert_eq!(err, NOT_UTF8, "{args:?}: stderr holds only the message");
+    assert!(o.stdout.is_empty(), "{args:?}: no report on stdout");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_is_refused_with_a_message() {
+    let pass = fixture("nginx/pass.conf");
+    let pass = pass.as_bytes();
+    let cases: [&[&[u8]]; 12] = [
+        &[b"\xff"],                                               // the only argument
+        &[b"--\xff", b"nginx", pass],                             // a flag
+        &[b"--pa\xffth", b"nginx", pass],                         // a flag with one bad byte inside
+        &[b"--output", b"/tmp/r\xff.json", b"nginx", pass],       // the value of --output
+        &[b"--target", b"caf\xe9", b"nginx", pass],               // the value of --target (Latin-1 e acute)
+        &[b"--no-live-openssl", b"\xff", pass],                   // the subcommand
+        &[b"nginx", pass, b"\xff"],                               // a later path
+        &[b"all", b"--path", b"/tmp/\xff.conf"],                  // the value of --path
+        &[b"all", b"--max-depth", b"\xff", pass],                 // the value of --max-depth
+        &[b"all", pass, b"\xc3"],                                 // a cut two-byte character at the end
+        &[b"--help", b"\xff"],                                    // refused before --help is acted on
+        &[b"--version", b"\xff"],                                 // refused before --version is acted on
+    ];
+    for args in cases {
+        assert_refused(&run_bytes(args), args);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_argument_is_still_exit_2_when_stderr_fails() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"\xff");
+    for on_stdout in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqchunter-cli"));
+        cmd.arg(bad).current_dir(root());
+        let o = if on_stdout { cmd.stdout(dev_full()) } else { cmd.stderr(dev_full()) }.output().expect("binary runs");
+        assert_eq!(code(&o), 2, "stdout on /dev/full: {on_stdout}");
+    }
+}
+
+#[test]
+fn non_ascii_utf8_arguments_still_work() {
+    // A folder, file and target name with accented letters are plain UTF-8 and scan as before.
+    let t = Temp::new("utf8-caf\u{e9}");
+    let dir = t.0.join("caf\u{e9}");
+    std::fs::create_dir_all(&dir).unwrap();
+    let conf = dir.join("pass-\u{e9}.conf");
+    std::fs::copy(root().join("tests/fixtures/nginx/pass.conf"), &conf).unwrap();
+    let conf = conf.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--target", "h\u{f4}te-\u{e9}", "nginx", &conf]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stderr(&o).contains(&conf), "the path is shown as given: {}", stderr(&o));
+    assert_eq!(report(&o)["metadata"]["component"]["name"], "h\u{f4}te-\u{e9}");
+    // `all` with --path and an --output file whose name has an accent.
+    let out = t.0.join("rapport-\u{e9}.json");
+    let out_s = out.to_string_lossy().into_owned();
+    let o = run(&["--no-live-openssl", "--output", &out_s, "all", "--path", &conf]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    let bom: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).expect("the report file is written")).unwrap();
+    assert!(props(&bom, "pqchunter:verdict").contains(&"pass".to_string()));
+    // A valid but unknown non-ASCII subcommand keeps its usual message, not the UTF-8 one.
+    let o = run(&["caf\u{e9}"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("Unknown subcommand: caf\u{e9}"), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("not valid UTF-8"), "{}", stderr(&o));
+}
