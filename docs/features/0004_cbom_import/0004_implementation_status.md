@@ -39,6 +39,10 @@ The first version of these four documents is committed on the branch as `0925079
 
 ## Changes from the plan
 
+### Step 5 follow-up: permissions (2026-12-09)
+
+- A security review of the step 5 commit found that a rewritten report got the default permissions, so a report made private (for example 0600) could become readable by others. The side file now takes the old file's permissions before any text is written into it. Test: `a_rewritten_report_keeps_its_permissions` (Unix). The owner is not copied; a run as root writing another user's report keeps root as owner, as before step 5 the file's owner was kept.
+
 ### Step 1: Anneal check (2026-12-09)
 
 - **Blocked for the real crate**, so step 22 is skipped by the plan's fallback rule. Making proofs possible later needs `serde` and `libc` to be optional in `pqchunter-core` (a design change, not taken here).

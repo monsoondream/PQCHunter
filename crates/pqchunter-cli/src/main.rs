@@ -134,13 +134,15 @@ fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], 
 /// be replaced by a rename, so it is written straight.
 fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
     let fail = |e: io::Error| format!("cannot write {}: {e}", out.display());
-    match fs::metadata(out) {
+    // The old file's permissions, given to the new one, so a private report stays private.
+    let keep = match fs::metadata(out) {
         // On Unix a rename would replace a read-only file and on Windows it would fail, so it is
         // refused first and every system behaves the same.
         Ok(m) if m.permissions().readonly() => return Err(format!("cannot write {}: it is read-only", out.display())),
         Ok(m) if !m.is_file() => return write_straight(out, body).map_err(fail),
-        _ => {}
-    }
+        Ok(m) => Some(m.permissions()),
+        Err(_) => None,
+    };
     let mut name = out.as_os_str().to_owned();
     name.push(format!(".{}.part", process::id()));
     let part = PathBuf::from(name);
@@ -151,7 +153,8 @@ fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>)
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(format!("{} already exists; remove it", part.display())),
         Err(e) => return Err(fail(e)),
     };
-    fill_and_sync(file, body).and_then(|()| rename_into_place(&part, out)).map_err(|e| {
+    let set_mode = || keep.map_or(Ok(()), |p| fs::set_permissions(&part, p));
+    set_mode().and_then(|()| fill_and_sync(file, body)).and_then(|()| rename_into_place(&part, out)).map_err(|e| {
         let _ = fs::remove_file(&part);
         fail(e)
     })
@@ -1025,6 +1028,20 @@ mod unscanned_tests {
 #[cfg(test)]
 mod write_atomic_tests {
     use super::*;
+
+    /// A report the user made private stays private after it is written again: the new file
+    /// takes the old file's permissions, not the default ones.
+    #[cfg(unix)]
+    #[test]
+    fn a_rewritten_report_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("keeps-mode");
+        let out = d.old_out();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&out, |w| w.write_all(b"new")).unwrap();
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&out).unwrap(), b"new");
+    }
 
     const OLD: &[u8] = b"the old report\n";
 
