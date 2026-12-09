@@ -17,7 +17,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 3 | Existing bug B2: a non-UTF-8 argument is refused | Done | 2026-12-09. A new `utf8_args()` in main.rs reads `env::args_os` and turns each argument into a `String`; the first one that is not UTF-8 stops the run with one `say!` line and exit 2, before any argument is acted on; A, X and U pass |
 | 4 | Existing bug B3: the right "not scanned" reason and count, from one head read | Done | 2026-12-09. `walk::try_read_head` keeps why a head was not read (`Unread`); `all` reads a named file's head once, then `readers.identify`; `unscanned_why` gives the reason; the summary counts NOT SCANNED notes; usage.md updated; A, X and U pass (U unchanged: the fixture scan has no NOT SCANNED note) |
 | 5 | Existing bug B4: a failed `--output` write keeps the old report and never replaces an input | Done | 2026-12-09. A new `write_atomic` in main.rs writes `OUT.<pid>.part` (`create_new`, 64 KiB buffer, `sync_all`), renames it over `OUT` (retried on Windows), removes it on error and refuses a read-only `OUT`; `all` refuses an `--output` that is one of its paths before the scan; the `write_report` comment corrected; A, X and U pass (U unchanged) |
-| 6 | Existing bug B5: the merge never opens a network place as a path | Not started | |
+| 6 | Existing bug B5: the merge never opens a network place as a path | Done | 2026-12-09. A new `real_place` in main.rs keeps a place holding `://` or starting with `service ` as written and canonicalizes only the rest; the merge's `canonical` closure calls it; three unit tests; A, X and U pass (U unchanged) |
 | 7 | Windows CI lints and unit-tests the CLI | Not started | |
 | 8 | Size gates in CI | Not started | |
 | 9 | Colour and bidi escapes in every report | Not started | |
@@ -44,6 +44,11 @@ The first version of these four documents is committed on the branch as `0925079
 - **Blocked for the real crate**, so step 22 is skipped by the plan's fallback rule. Making proofs possible later needs `serde` and `libc` to be optional in `pqchunter-core` (a design change, not taken here).
 - On a dependency-free copy with the same `Verdict` and `seen`, the setup works. The command is `cargo anneal verify --manifest-path <Cargo.toml> --proof-dir <dir> --select policy::seen --receipt-out <file>`. The correct rule was proven (exit 0, 22.6 s, sandbox `linux_bwrap`, no `sorry`); a wrong rule was caught (exit 1, 3.5 s).
 - Corrections to the LLD's Anneal details, for when proofs come back: `--batch` takes a manifest file (it is not an exit-code switch); the select path has no crate name (`policy::seen`); a function on a fieldless enum is captured as the experimental Profile v2 (`SpecsV2`), not v1; the proof names the enum's internal id, which can change with the compiler. The Lean files are kept outside the repository.
+
+### Step 6: merge places (2026-12-09)
+
+- The check sits in a small pure function, `real_place`, instead of inline in the `canonical` closure, so it can be unit-tested on its own. Same behaviour as planned.
+- The red tests fail to compile (no `real_place` yet), not at run time: before the fix a network place already came back unchanged (its canonicalize failed), so only the file system call it made was wrong, and a unit test cannot see that call.
 
 Changes made while building go here, each with its reason. The hardening pass of 2026-12-09 (row 0d) changed the design before any code:
 

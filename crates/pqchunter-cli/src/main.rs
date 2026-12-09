@@ -428,7 +428,7 @@ fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOu
     let mut real: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut canonical = |p: &str| -> String {
         real.entry(p.to_string())
-            .or_insert_with(|| fs::canonicalize(p).map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned()))
+            .or_insert_with(|| real_place(p))
             .clone()
     };
     let mut seen = std::collections::BTreeSet::new();
@@ -440,6 +440,17 @@ fn merge_collector_outputs(mut outputs: Vec<CollectorOutput>) -> Vec<CollectorOu
         .config_observations
         .retain(|o| seen.insert((canonical(&o.source_file), o.line, o.directive.clone(), o.value.clone(), o.risk.verdict.label())));
     vec![merged]
+}
+
+/// The real path of a file place, so two names for one file compare equal. A network place
+/// (`ssh://host:22`, `service svc-1`) is not a path and is kept as written, so no file system
+/// call is made with it (on Windows, opening one could contact another host). A place that
+/// cannot be resolved is kept as written too.
+fn real_place(p: &str) -> String {
+    if p.contains("://") || p.starts_with("service ") {
+        return p.to_string();
+    }
+    fs::canonicalize(p).map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned())
 }
 
 mod report;
@@ -948,6 +959,28 @@ mod tests {
         assert!(nothing_scanned(&[unreadable.clone()]));
         assert!(!nothing_scanned(&[unreadable, output_with(&[Verdict::Info])]));
         assert!(!nothing_scanned(&[CollectorOutput::default()]));
+    }
+
+    #[test]
+    fn a_network_place_is_never_opened_as_a_path() {
+        assert_eq!(real_place("ssh://x:22"), "ssh://x:22");
+        assert_eq!(real_place("tls://192.0.2.10:443"), "tls://192.0.2.10:443");
+        assert_eq!(real_place("service svc-1"), "service svc-1");
+    }
+
+    #[test]
+    fn a_file_place_is_still_made_absolute() {
+        // Tests run in the crate folder, which holds Cargo.toml.
+        let want = fs::canonicalize("Cargo.toml").unwrap().to_string_lossy().into_owned();
+        assert!(std::path::Path::new(&want).is_absolute());
+        assert_eq!(real_place("Cargo.toml"), want);
+        assert_eq!(real_place("src/../Cargo.toml"), want);
+    }
+
+    #[test]
+    fn a_place_that_cannot_be_resolved_stays_as_written() {
+        assert_eq!(real_place("no-such-file-pqchunter"), "no-such-file-pqchunter");
+        assert_eq!(real_place("services/none"), "services/none");
     }
 
     #[test]
