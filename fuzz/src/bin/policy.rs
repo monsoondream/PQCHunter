@@ -1,9 +1,9 @@
-//! List rating: key exchange groups, TLS 1.2 cipher strings, TLS 1.3 suites, in every dialect,
-//! and the rule for names a network scan saw: never PASS or INTERIM.
+//! List rating: key exchange groups, TLS 1.2 cipher strings and IANA suite names, TLS 1.3 suites, in
+//! every dialect, and the rule for names a network scan saw: never PASS or INTERIM.
 use pqchunter_core::policy::{classify_list, TLS13_SUITES};
 use pqchunter_core::{
     classify_key_exchange_groups, classify_seen, classify_tls12_ciphers, seen_only, ListDialect, RiskAssessment, Topic, Verdict,
-    KEY_EXCHANGE,
+    IANA_TLS12_SUITES, KEY_EXCHANGE,
 };
 use pqchunter_fuzz::check_risk;
 
@@ -36,11 +36,14 @@ fn main() {
         check_risk(&b);
         let c = classify_list(&text, dialect, &TLS13_SUITES);
         check_risk(&c);
-        for r in [a, b, c] {
+        let d = classify_list(&text, dialect, &IANA_TLS12_SUITES);
+        check_risk(&d);
+        for r in [a, b, c, d] {
             check_seen(r);
         }
         let names: Vec<&str> = text.split(',').collect();
         check_seen_list(&names, dialect, &KEY_EXCHANGE);
         check_seen_list(&names, ListDialect::Plain, &TLS13_SUITES);
+        check_seen_list(&names, dialect, &IANA_TLS12_SUITES);
     });
 }

@@ -938,48 +938,210 @@ const fn same_str(a: &str, b: &str) -> bool {
     true
 }
 
-/// A Go name for the suite OpenSSL calls `openssl`: same grade, advisory lines and note. Checked
-/// when compiling: a name missing from `TLS12_TABLE` stops the build.
-const fn go_name(name: &'static str, openssl: &'static str) -> Entry {
+/// The IANA name (Go uses the same names) for the suite OpenSSL calls `openssl`: same grade, advisory
+/// lines and note. The note about older OpenSSL names is left out: it speaks of a configuration, and an
+/// IANA name may come from a network scan. Checked when compiling: a name missing from `TLS12_TABLE`
+/// stops the build.
+const fn iana_name(name: &'static str, openssl: &'static str) -> Entry {
     let mut i = 0;
     while i < TLS12_TABLE.len() {
         let row = &TLS12_TABLE[i];
         if same_str(row.name, openssl) {
-            return Entry { name, grade: row.grade, level: row.level, rules: row.rules, note: row.note };
+            let note = if same_str(row.note, OLD_NAME) { "" } else { row.note };
+            return Entry { name, grade: row.grade, level: row.level, rules: row.rules, note };
         }
         i += 1;
     }
-    panic!("a Go cipher suite maps to a name that is not in TLS12_TABLE");
+    panic!("an IANA cipher suite maps to a name that is not in TLS12_TABLE");
 }
 
-/// Every TLS 1.2 suite name in Go's `crypto/tls` (Go 1.22: `tls.CipherSuites()` and
-/// `tls.InsecureCipherSuites()`), mapped to OpenSSL's name for the same suite (`openssl ciphers
-/// -stdname`). RC4 and 3DES suites, which OpenSSL 3.0 no longer has, are FAIL by the same rule as
-/// `TLS12_TABLE` (AES-256 is required).
-const GO_TLS12_TABLE: &[Entry] = &[
-    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "ECDHE-ECDSA-AES128-SHA"),
-    go_name("TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA", "ECDHE-ECDSA-AES256-SHA"),
-    go_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "ECDHE-RSA-AES128-SHA"),
-    go_name("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", "ECDHE-RSA-AES256-SHA"),
-    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256"),
-    go_name("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384"),
-    go_name("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "ECDHE-RSA-AES128-GCM-SHA256"),
-    go_name("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "ECDHE-RSA-AES256-GCM-SHA384"),
-    go_name("TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-RSA-CHACHA20-POLY1305"),
-    go_name("TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-ECDSA-CHACHA20-POLY1305"),
-    go_name("TLS_RSA_WITH_AES_128_CBC_SHA", "AES128-SHA"),
-    go_name("TLS_RSA_WITH_AES_256_CBC_SHA", "AES256-SHA"),
-    go_name("TLS_RSA_WITH_AES_128_CBC_SHA256", "AES128-SHA256"),
-    go_name("TLS_RSA_WITH_AES_128_GCM_SHA256", "AES128-GCM-SHA256"),
-    go_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384"),
-    go_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "ECDHE-ECDSA-AES128-SHA256"),
-    go_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", "ECDHE-RSA-AES128-SHA256"),
+/// How many rows at the start of `IANA_TLS12_TABLE` are Go's suite names.
+const GO_ROWS: usize = 22;
+
+/// TLS 1.2 (and older) suites by IANA name, each mapped to OpenSSL's name for the same suite
+/// (`openssl ciphers -stdname`). In order:
+/// - every TLS 1.2 suite name in Go's `crypto/tls` (Go 1.22: `tls.CipherSuites()` and
+///   `tls.InsecureCipherSuites()`); its RC4 and 3DES suites, which OpenSSL 3.0 no longer has, are FAIL
+///   by the same rule as `TLS12_TABLE` (AES-256 is required);
+/// - the other suites of OpenSSL 3.0.13 (`ALL:COMPLEMENTOFALL:@SECLEVEL=0`), in its order;
+/// - older suites OpenSSL 3.0 no longer has, with their OpenSSL 1.1.1 names (`ssl3.h`, `tls1.h`).
+const IANA_TLS12_TABLE: &[Entry] = &[
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", "ECDHE-ECDSA-AES128-SHA"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA", "ECDHE-ECDSA-AES256-SHA"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "ECDHE-RSA-AES128-SHA"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", "ECDHE-RSA-AES256-SHA"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "ECDHE-RSA-AES128-GCM-SHA256"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "ECDHE-RSA-AES256-GCM-SHA384"),
+    iana_name("TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-RSA-CHACHA20-POLY1305"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-ECDSA-CHACHA20-POLY1305"),
+    iana_name("TLS_RSA_WITH_AES_128_CBC_SHA", "AES128-SHA"),
+    iana_name("TLS_RSA_WITH_AES_256_CBC_SHA", "AES256-SHA"),
+    iana_name("TLS_RSA_WITH_AES_128_CBC_SHA256", "AES128-SHA256"),
+    iana_name("TLS_RSA_WITH_AES_128_GCM_SHA256", "AES128-GCM-SHA256"),
+    iana_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "ECDHE-ECDSA-AES128-SHA256"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", "ECDHE-RSA-AES128-SHA256"),
     tls12("TLS_RSA_WITH_RC4_128_SHA", Verdict::Fail),
     tls12("TLS_RSA_WITH_3DES_EDE_CBC_SHA", Verdict::Fail),
     tls12("TLS_ECDHE_ECDSA_WITH_RC4_128_SHA", Verdict::Fail),
     tls12("TLS_ECDHE_RSA_WITH_RC4_128_SHA", Verdict::Fail),
     tls12("TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA", Verdict::Fail),
+    // OpenSSL 3.0.13 suites that Go does not have.
+    iana_name("TLS_DHE_DSS_WITH_AES_256_GCM_SHA384", "DHE-DSS-AES256-GCM-SHA384"),
+    iana_name("TLS_DHE_RSA_WITH_AES_256_GCM_SHA384", "DHE-RSA-AES256-GCM-SHA384"),
+    iana_name("TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256", "DHE-RSA-CHACHA20-POLY1305"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8", "ECDHE-ECDSA-AES256-CCM8"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_256_CCM", "ECDHE-ECDSA-AES256-CCM"),
+    iana_name("TLS_DHE_RSA_WITH_AES_256_CCM_8", "DHE-RSA-AES256-CCM8"),
+    iana_name("TLS_DHE_RSA_WITH_AES_256_CCM", "DHE-RSA-AES256-CCM"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384", "ECDHE-ECDSA-ARIA256-GCM-SHA384"),
+    iana_name("TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384", "ECDHE-ARIA256-GCM-SHA384"),
+    iana_name("TLS_DHE_DSS_WITH_ARIA_256_GCM_SHA384", "DHE-DSS-ARIA256-GCM-SHA384"),
+    iana_name("TLS_DHE_RSA_WITH_ARIA_256_GCM_SHA384", "DHE-RSA-ARIA256-GCM-SHA384"),
+    iana_name("TLS_DH_anon_WITH_AES_256_GCM_SHA384", "ADH-AES256-GCM-SHA384"),
+    iana_name("TLS_DHE_DSS_WITH_AES_128_GCM_SHA256", "DHE-DSS-AES128-GCM-SHA256"),
+    iana_name("TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", "DHE-RSA-AES128-GCM-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8", "ECDHE-ECDSA-AES128-CCM8"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_128_CCM", "ECDHE-ECDSA-AES128-CCM"),
+    iana_name("TLS_DHE_RSA_WITH_AES_128_CCM_8", "DHE-RSA-AES128-CCM8"),
+    iana_name("TLS_DHE_RSA_WITH_AES_128_CCM", "DHE-RSA-AES128-CCM"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256", "ECDHE-ECDSA-ARIA128-GCM-SHA256"),
+    iana_name("TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256", "ECDHE-ARIA128-GCM-SHA256"),
+    iana_name("TLS_DHE_DSS_WITH_ARIA_128_GCM_SHA256", "DHE-DSS-ARIA128-GCM-SHA256"),
+    iana_name("TLS_DHE_RSA_WITH_ARIA_128_GCM_SHA256", "DHE-RSA-ARIA128-GCM-SHA256"),
+    iana_name("TLS_DH_anon_WITH_AES_128_GCM_SHA256", "ADH-AES128-GCM-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384", "ECDHE-ECDSA-AES256-SHA384"),
+    iana_name("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384", "ECDHE-RSA-AES256-SHA384"),
+    iana_name("TLS_DHE_RSA_WITH_AES_256_CBC_SHA256", "DHE-RSA-AES256-SHA256"),
+    iana_name("TLS_DHE_DSS_WITH_AES_256_CBC_SHA256", "DHE-DSS-AES256-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384", "ECDHE-ECDSA-CAMELLIA256-SHA384"),
+    iana_name("TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384", "ECDHE-RSA-CAMELLIA256-SHA384"),
+    iana_name("TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256", "DHE-RSA-CAMELLIA256-SHA256"),
+    iana_name("TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA256", "DHE-DSS-CAMELLIA256-SHA256"),
+    iana_name("TLS_DH_anon_WITH_AES_256_CBC_SHA256", "ADH-AES256-SHA256"),
+    iana_name("TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA256", "ADH-CAMELLIA256-SHA256"),
+    iana_name("TLS_DHE_RSA_WITH_AES_128_CBC_SHA256", "DHE-RSA-AES128-SHA256"),
+    iana_name("TLS_DHE_DSS_WITH_AES_128_CBC_SHA256", "DHE-DSS-AES128-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256", "ECDHE-ECDSA-CAMELLIA128-SHA256"),
+    iana_name("TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256", "ECDHE-RSA-CAMELLIA128-SHA256"),
+    iana_name("TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256", "DHE-RSA-CAMELLIA128-SHA256"),
+    iana_name("TLS_DHE_DSS_WITH_CAMELLIA_128_CBC_SHA256", "DHE-DSS-CAMELLIA128-SHA256"),
+    iana_name("TLS_DH_anon_WITH_AES_128_CBC_SHA256", "ADH-AES128-SHA256"),
+    iana_name("TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA256", "ADH-CAMELLIA128-SHA256"),
+    iana_name("TLS_DHE_RSA_WITH_AES_256_CBC_SHA", "DHE-RSA-AES256-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_AES_256_CBC_SHA", "DHE-DSS-AES256-SHA"),
+    iana_name("TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA", "DHE-RSA-CAMELLIA256-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA", "DHE-DSS-CAMELLIA256-SHA"),
+    iana_name("TLS_ECDH_anon_WITH_AES_256_CBC_SHA", "AECDH-AES256-SHA"),
+    iana_name("TLS_DH_anon_WITH_AES_256_CBC_SHA", "ADH-AES256-SHA"),
+    iana_name("TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA", "ADH-CAMELLIA256-SHA"),
+    iana_name("TLS_DHE_RSA_WITH_AES_128_CBC_SHA", "DHE-RSA-AES128-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_AES_128_CBC_SHA", "DHE-DSS-AES128-SHA"),
+    iana_name("TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA", "DHE-RSA-CAMELLIA128-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_CAMELLIA_128_CBC_SHA", "DHE-DSS-CAMELLIA128-SHA"),
+    iana_name("TLS_ECDH_anon_WITH_AES_128_CBC_SHA", "AECDH-AES128-SHA"),
+    iana_name("TLS_DH_anon_WITH_AES_128_CBC_SHA", "ADH-AES128-SHA"),
+    iana_name("TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA", "ADH-CAMELLIA128-SHA"),
+    iana_name("TLS_RSA_PSK_WITH_AES_256_GCM_SHA384", "RSA-PSK-AES256-GCM-SHA384"),
+    iana_name("TLS_DHE_PSK_WITH_AES_256_GCM_SHA384", "DHE-PSK-AES256-GCM-SHA384"),
+    iana_name("TLS_RSA_PSK_WITH_CHACHA20_POLY1305_SHA256", "RSA-PSK-CHACHA20-POLY1305"),
+    iana_name("TLS_DHE_PSK_WITH_CHACHA20_POLY1305_SHA256", "DHE-PSK-CHACHA20-POLY1305"),
+    iana_name("TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-PSK-CHACHA20-POLY1305"),
+    iana_name("TLS_PSK_DHE_WITH_AES_256_CCM_8", "DHE-PSK-AES256-CCM8"),
+    iana_name("TLS_DHE_PSK_WITH_AES_256_CCM", "DHE-PSK-AES256-CCM"),
+    iana_name("TLS_RSA_PSK_WITH_ARIA_256_GCM_SHA384", "RSA-PSK-ARIA256-GCM-SHA384"),
+    iana_name("TLS_DHE_PSK_WITH_ARIA_256_GCM_SHA384", "DHE-PSK-ARIA256-GCM-SHA384"),
+    iana_name("TLS_RSA_WITH_AES_256_CCM_8", "AES256-CCM8"),
+    iana_name("TLS_RSA_WITH_AES_256_CCM", "AES256-CCM"),
+    iana_name("TLS_RSA_WITH_ARIA_256_GCM_SHA384", "ARIA256-GCM-SHA384"),
+    iana_name("TLS_PSK_WITH_AES_256_GCM_SHA384", "PSK-AES256-GCM-SHA384"),
+    iana_name("TLS_PSK_WITH_CHACHA20_POLY1305_SHA256", "PSK-CHACHA20-POLY1305"),
+    iana_name("TLS_PSK_WITH_AES_256_CCM_8", "PSK-AES256-CCM8"),
+    iana_name("TLS_PSK_WITH_AES_256_CCM", "PSK-AES256-CCM"),
+    iana_name("TLS_PSK_WITH_ARIA_256_GCM_SHA384", "PSK-ARIA256-GCM-SHA384"),
+    iana_name("TLS_RSA_PSK_WITH_AES_128_GCM_SHA256", "RSA-PSK-AES128-GCM-SHA256"),
+    iana_name("TLS_DHE_PSK_WITH_AES_128_GCM_SHA256", "DHE-PSK-AES128-GCM-SHA256"),
+    iana_name("TLS_PSK_DHE_WITH_AES_128_CCM_8", "DHE-PSK-AES128-CCM8"),
+    iana_name("TLS_DHE_PSK_WITH_AES_128_CCM", "DHE-PSK-AES128-CCM"),
+    iana_name("TLS_RSA_PSK_WITH_ARIA_128_GCM_SHA256", "RSA-PSK-ARIA128-GCM-SHA256"),
+    iana_name("TLS_DHE_PSK_WITH_ARIA_128_GCM_SHA256", "DHE-PSK-ARIA128-GCM-SHA256"),
+    iana_name("TLS_RSA_WITH_AES_128_CCM_8", "AES128-CCM8"),
+    iana_name("TLS_RSA_WITH_AES_128_CCM", "AES128-CCM"),
+    iana_name("TLS_RSA_WITH_ARIA_128_GCM_SHA256", "ARIA128-GCM-SHA256"),
+    iana_name("TLS_PSK_WITH_AES_128_GCM_SHA256", "PSK-AES128-GCM-SHA256"),
+    iana_name("TLS_PSK_WITH_AES_128_CCM_8", "PSK-AES128-CCM8"),
+    iana_name("TLS_PSK_WITH_AES_128_CCM", "PSK-AES128-CCM"),
+    iana_name("TLS_PSK_WITH_ARIA_128_GCM_SHA256", "PSK-ARIA128-GCM-SHA256"),
+    iana_name("TLS_RSA_WITH_AES_256_CBC_SHA256", "AES256-SHA256"),
+    iana_name("TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256", "CAMELLIA256-SHA256"),
+    iana_name("TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256", "CAMELLIA128-SHA256"),
+    iana_name("TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA384", "ECDHE-PSK-AES256-CBC-SHA384"),
+    iana_name("TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA", "ECDHE-PSK-AES256-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_DSS_WITH_AES_256_CBC_SHA", "SRP-DSS-AES-256-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_RSA_WITH_AES_256_CBC_SHA", "SRP-RSA-AES-256-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_WITH_AES_256_CBC_SHA", "SRP-AES-256-CBC-SHA"),
+    iana_name("TLS_RSA_PSK_WITH_AES_256_CBC_SHA384", "RSA-PSK-AES256-CBC-SHA384"),
+    iana_name("TLS_DHE_PSK_WITH_AES_256_CBC_SHA384", "DHE-PSK-AES256-CBC-SHA384"),
+    iana_name("TLS_RSA_PSK_WITH_AES_256_CBC_SHA", "RSA-PSK-AES256-CBC-SHA"),
+    iana_name("TLS_DHE_PSK_WITH_AES_256_CBC_SHA", "DHE-PSK-AES256-CBC-SHA"),
+    iana_name("TLS_ECDHE_PSK_WITH_CAMELLIA_256_CBC_SHA384", "ECDHE-PSK-CAMELLIA256-SHA384"),
+    iana_name("TLS_RSA_PSK_WITH_CAMELLIA_256_CBC_SHA384", "RSA-PSK-CAMELLIA256-SHA384"),
+    iana_name("TLS_DHE_PSK_WITH_CAMELLIA_256_CBC_SHA384", "DHE-PSK-CAMELLIA256-SHA384"),
+    iana_name("TLS_RSA_WITH_CAMELLIA_256_CBC_SHA", "CAMELLIA256-SHA"),
+    iana_name("TLS_PSK_WITH_AES_256_CBC_SHA384", "PSK-AES256-CBC-SHA384"),
+    iana_name("TLS_PSK_WITH_AES_256_CBC_SHA", "PSK-AES256-CBC-SHA"),
+    iana_name("TLS_PSK_WITH_CAMELLIA_256_CBC_SHA384", "PSK-CAMELLIA256-SHA384"),
+    iana_name("TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256", "ECDHE-PSK-AES128-CBC-SHA256"),
+    iana_name("TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA", "ECDHE-PSK-AES128-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_DSS_WITH_AES_128_CBC_SHA", "SRP-DSS-AES-128-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_RSA_WITH_AES_128_CBC_SHA", "SRP-RSA-AES-128-CBC-SHA"),
+    iana_name("TLS_SRP_SHA_WITH_AES_128_CBC_SHA", "SRP-AES-128-CBC-SHA"),
+    iana_name("TLS_RSA_PSK_WITH_AES_128_CBC_SHA256", "RSA-PSK-AES128-CBC-SHA256"),
+    iana_name("TLS_DHE_PSK_WITH_AES_128_CBC_SHA256", "DHE-PSK-AES128-CBC-SHA256"),
+    iana_name("TLS_RSA_PSK_WITH_AES_128_CBC_SHA", "RSA-PSK-AES128-CBC-SHA"),
+    iana_name("TLS_DHE_PSK_WITH_AES_128_CBC_SHA", "DHE-PSK-AES128-CBC-SHA"),
+    iana_name("TLS_ECDHE_PSK_WITH_CAMELLIA_128_CBC_SHA256", "ECDHE-PSK-CAMELLIA128-SHA256"),
+    iana_name("TLS_RSA_PSK_WITH_CAMELLIA_128_CBC_SHA256", "RSA-PSK-CAMELLIA128-SHA256"),
+    iana_name("TLS_DHE_PSK_WITH_CAMELLIA_128_CBC_SHA256", "DHE-PSK-CAMELLIA128-SHA256"),
+    iana_name("TLS_RSA_WITH_CAMELLIA_128_CBC_SHA", "CAMELLIA128-SHA"),
+    iana_name("TLS_PSK_WITH_AES_128_CBC_SHA256", "PSK-AES128-CBC-SHA256"),
+    iana_name("TLS_PSK_WITH_AES_128_CBC_SHA", "PSK-AES128-CBC-SHA"),
+    iana_name("TLS_PSK_WITH_CAMELLIA_128_CBC_SHA256", "PSK-CAMELLIA128-SHA256"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_NULL_SHA", "ECDHE-ECDSA-NULL-SHA"),
+    iana_name("TLS_ECDHE_RSA_WITH_NULL_SHA", "ECDHE-RSA-NULL-SHA"),
+    iana_name("TLS_ECDH_anon_WITH_NULL_SHA", "AECDH-NULL-SHA"),
+    iana_name("TLS_RSA_WITH_NULL_SHA256", "NULL-SHA256"),
+    iana_name("TLS_ECDHE_PSK_WITH_NULL_SHA384", "ECDHE-PSK-NULL-SHA384"),
+    iana_name("TLS_ECDHE_PSK_WITH_NULL_SHA256", "ECDHE-PSK-NULL-SHA256"),
+    iana_name("TLS_ECDHE_PSK_WITH_NULL_SHA", "ECDHE-PSK-NULL-SHA"),
+    iana_name("TLS_RSA_PSK_WITH_NULL_SHA384", "RSA-PSK-NULL-SHA384"),
+    iana_name("TLS_RSA_PSK_WITH_NULL_SHA256", "RSA-PSK-NULL-SHA256"),
+    iana_name("TLS_DHE_PSK_WITH_NULL_SHA384", "DHE-PSK-NULL-SHA384"),
+    iana_name("TLS_DHE_PSK_WITH_NULL_SHA256", "DHE-PSK-NULL-SHA256"),
+    iana_name("TLS_RSA_PSK_WITH_NULL_SHA", "RSA-PSK-NULL-SHA"),
+    iana_name("TLS_DHE_PSK_WITH_NULL_SHA", "DHE-PSK-NULL-SHA"),
+    iana_name("TLS_RSA_WITH_NULL_SHA", "NULL-SHA"),
+    iana_name("TLS_RSA_WITH_NULL_MD5", "NULL-MD5"),
+    iana_name("TLS_PSK_WITH_NULL_SHA384", "PSK-NULL-SHA384"),
+    iana_name("TLS_PSK_WITH_NULL_SHA256", "PSK-NULL-SHA256"),
+    iana_name("TLS_PSK_WITH_NULL_SHA", "PSK-NULL-SHA"),
+    // Older suites, with the OpenSSL 1.1.1 names.
+    iana_name("TLS_RSA_WITH_RC4_128_MD5", "RC4-MD5"),
+    iana_name("TLS_RSA_WITH_SEED_CBC_SHA", "SEED-SHA"),
+    iana_name("TLS_RSA_WITH_IDEA_CBC_SHA", "IDEA-CBC-SHA"),
+    iana_name("TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA", "DHE-RSA-DES-CBC3-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA", "DHE-DSS-DES-CBC3-SHA"),
+    iana_name("TLS_DHE_RSA_WITH_SEED_CBC_SHA", "DHE-RSA-SEED-SHA"),
+    iana_name("TLS_DHE_DSS_WITH_SEED_CBC_SHA", "DHE-DSS-SEED-SHA"),
+    iana_name("TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA", "ECDHE-ECDSA-DES-CBC3-SHA"),
+    iana_name("TLS_PSK_WITH_3DES_EDE_CBC_SHA", "PSK-3DES-EDE-CBC-SHA"),
+    iana_name("TLS_PSK_WITH_RC4_128_SHA", "PSK-RC4-SHA"),
 ];
+
+/// Go's names: the first rows of the IANA table.
+const GO_TLS12_TABLE: &[Entry] = IANA_TLS12_TABLE.split_at(GO_ROWS).0;
 
 fn describe_go_tls12(v: Verdict) -> (RiskCategory, &'static str) {
     match v {
@@ -997,6 +1159,15 @@ pub const GO_TLS12_SUITES: Topic = Topic {
     table: GO_TLS12_TABLE,
     index: crate::name_index!(GO_TLS12_TABLE),
     describe: describe_go_tls12,
+    advice: adv::FIX_TLS12_CIPHERS,
+    extra: &[&adv::A2_TLS12],
+};
+
+/// TLS 1.2 (and older) cipher suites by IANA name, as network scanners, Java, .NET and Go print them.
+pub const IANA_TLS12_SUITES: Topic = Topic {
+    table: IANA_TLS12_TABLE,
+    index: crate::name_index!(IANA_TLS12_TABLE),
+    describe: describe_tls12,
     advice: adv::FIX_TLS12_CIPHERS,
     extra: &[&adv::A2_TLS12],
 };
@@ -1201,8 +1372,13 @@ mod tests {
     fn compile_time_tables_match_a_build_at_run_time() {
         assert_eq!(index_len(155), 512);
         assert_eq!(&build_index::<512>(TLS12_TABLE)[..], TLS12_CIPHERS.index);
-        let row = go_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384");
+        let row = iana_name("TLS_RSA_WITH_AES_256_GCM_SHA384", "AES256-GCM-SHA384");
         assert_eq!((row.name, row.grade), ("TLS_RSA_WITH_AES_256_GCM_SHA384", Grade::Is(Verdict::Interim)));
+        // An IANA name for an older OpenSSL name keeps the FAIL but not the note about the configuration.
+        let old = iana_name("TLS_RSA_WITH_RC4_128_MD5", "RC4-MD5");
+        assert_eq!((old.grade, old.note), (Grade::Is(Verdict::Fail), ""));
+        assert_eq!(index_len(170), 512);
+        assert_eq!(&build_index::<512>(IANA_TLS12_TABLE)[..], IANA_TLS12_SUITES.index);
         assert!(!same_str("abc", "abd") && !same_str("ab", "abc") && same_str("", ""));
         // Removing a name the table does not hold changes nothing (OpenSSH `-` list).
         assert_eq!(classify_list("-no-such-name", ListDialect::OpenSsh, &KEY_EXCHANGE).verdict, Verdict::NotRated);
@@ -1210,7 +1386,7 @@ mod tests {
 
     #[test]
     fn name_index_answers_like_a_table_scan() {
-        for topic in [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES] {
+        for topic in [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES, &IANA_TLS12_SUITES] {
             index_matches_a_scan(topic);
         }
     }
@@ -1235,8 +1411,8 @@ mod tests {
         assert_eq!(GO_TLS12_TABLE.len(), 22, "Go 1.22 has 10 + 12 TLS 1.2 suite names");
     }
 
-    /// Each Go name must pair with OpenSSL's name for the same suite, as `openssl ciphers -stdname`
-    /// prints them (skipped where OpenSSL is not installed).
+    /// Each IANA name (the Go names among them) must pair with OpenSSL's name for the same suite, as
+    /// `openssl ciphers -stdname` prints them (skipped where OpenSSL is not installed).
     #[test]
     fn go_names_pair_with_openssl_names() {
         let Ok(out) = std::process::Command::new("openssl").args(["ciphers", "-stdname", "ALL:COMPLEMENTOFALL:@SECLEVEL=0"]).output() else {
@@ -1244,16 +1420,26 @@ mod tests {
         };
         let text = String::from_utf8_lossy(&out.stdout);
         let pairs: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_whitespace().collect::<Vec<_>>().get(..3).map(|w| (w[0], w[2]))).collect();
-        let mut checked = 0;
-        for (go, openssl) in pairs {
-            if let Some(e) = GO_TLS12_SUITES.lookup(go) {
-                assert_eq!(e.grade, TLS12_CIPHERS.lookup(openssl).expect("in the OpenSSL table").grade, "{go} = {openssl}");
-                assert!(core::ptr::eq(e.rules, TLS12_CIPHERS.lookup(openssl).unwrap().rules));
-                checked += 1;
+        let mut checked = std::collections::HashSet::new();
+        for (iana, openssl) in pairs {
+            if let Some(e) = IANA_TLS12_SUITES.lookup(iana) {
+                let o = TLS12_CIPHERS.lookup(openssl).expect("in the OpenSSL table");
+                assert_eq!((e.grade, e.level), (o.grade, o.level), "{iana} = {openssl}");
+                assert!(core::ptr::eq(e.rules, o.rules), "{iana} = {openssl}");
+                if let Some(g) = GO_TLS12_SUITES.lookup(iana) {
+                    assert_eq!(g.grade, o.grade, "{iana} = {openssl}");
+                }
+                checked.insert(iana);
             }
         }
-        // RC4 and 3DES (5 names) are not in OpenSSL 3.0; the rest must all be checked.
-        assert!(text.trim().is_empty() || checked == GO_TLS12_TABLE.len() - 5, "checked {checked}");
+        if text.trim().is_empty() {
+            return;
+        }
+        // OpenSSL 3.0 no longer has the RC4, 3DES, SEED and IDEA suites (5 Go and 10 older names);
+        // every other IANA row must be checked.
+        let missing: Vec<&str> = IANA_TLS12_TABLE.iter().map(|e| e.name).filter(|n| !checked.contains(n)).collect();
+        assert!(missing.iter().all(|n| ["RC4", "3DES", "SEED", "IDEA"].iter().any(|c| n.contains(c))), "{missing:?}");
+        assert_eq!(checked.len(), IANA_TLS12_TABLE.len() - 15, "checked {}", checked.len());
     }
 
     #[test]
@@ -1388,7 +1574,7 @@ mod seen_tests {
     /// `seen` must stay usable in constants.
     const SEEN_PASS: Verdict = seen(Verdict::Pass);
 
-    const TOPICS: [&Topic; 4] = [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES];
+    const TOPICS: [&Topic; 5] = [&KEY_EXCHANGE, &TLS12_CIPHERS, &TLS13_SUITES, &GO_TLS12_SUITES, &IANA_TLS12_SUITES];
     const DIALECTS: [ListDialect; 5] =
         [ListDialect::OpenSslGroups, ListDialect::OpenSsh, ListDialect::OpenSslCiphers, ListDialect::Plain, ListDialect::GoSuites];
 
@@ -1710,6 +1896,16 @@ mod seen_tests {
     }
 
     #[test]
+    fn port_8444_iana_suites_fail_by_the_weakest_in_table_order() {
+        // Every name nmap printed has an IANA row, so none is left out.
+        assert!(PORT_8444.iter().all(|n| IANA_TLS12_SUITES.find(n, ListDialect::Plain).is_some()));
+        let r = classify_seen(&PORT_8444, ListDialect::Plain, &IANA_TLS12_SUITES);
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.contains("Decided by: TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA."), "{}", r.rationale);
+        assert_eq!(r, classify_list(&PORT_8444.join(","), ListDialect::Plain, &IANA_TLS12_SUITES));
+    }
+
+    #[test]
     fn a_seen_list_is_never_pass_or_interim() {
         for topic in TOPICS {
             let names: Vec<&str> = topic.table.iter().map(|e| e.name).collect();
@@ -1819,5 +2015,318 @@ mod seen_tests {
         assert_eq!(unrated(Unrated::Empty), RiskAssessment::not_rated(&Unrated::Empty.reason()));
         let e = KEY_EXCHANGE.lookup("ffdhe4096").expect("in table");
         assert_eq!(unrated(Unrated::Unclear(e)), RiskAssessment::not_rated(&Unrated::Unclear(e).reason()).citing(e.rules));
+    }
+}
+
+#[cfg(test)]
+mod iana_tests {
+    use super::*;
+
+    /// `openssl ciphers -stdname 'ALL:COMPLEMENTOFALL:@SECLEVEL=0'` of OpenSSL 3.0.13 without the
+    /// TLS 1.3 suites: IANA name, then OpenSSL name, in OpenSSL's order (155 pairs).
+    const OPENSSL_PAIRS: &str = "
+TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ECDHE-ECDSA-AES256-GCM-SHA384
+TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 ECDHE-RSA-AES256-GCM-SHA384
+TLS_DHE_DSS_WITH_AES_256_GCM_SHA384 DHE-DSS-AES256-GCM-SHA384
+TLS_DHE_RSA_WITH_AES_256_GCM_SHA384 DHE-RSA-AES256-GCM-SHA384
+TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 ECDHE-ECDSA-CHACHA20-POLY1305
+TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 ECDHE-RSA-CHACHA20-POLY1305
+TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256 DHE-RSA-CHACHA20-POLY1305
+TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8 ECDHE-ECDSA-AES256-CCM8
+TLS_ECDHE_ECDSA_WITH_AES_256_CCM ECDHE-ECDSA-AES256-CCM
+TLS_DHE_RSA_WITH_AES_256_CCM_8 DHE-RSA-AES256-CCM8
+TLS_DHE_RSA_WITH_AES_256_CCM DHE-RSA-AES256-CCM
+TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384 ECDHE-ECDSA-ARIA256-GCM-SHA384
+TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384 ECDHE-ARIA256-GCM-SHA384
+TLS_DHE_DSS_WITH_ARIA_256_GCM_SHA384 DHE-DSS-ARIA256-GCM-SHA384
+TLS_DHE_RSA_WITH_ARIA_256_GCM_SHA384 DHE-RSA-ARIA256-GCM-SHA384
+TLS_DH_anon_WITH_AES_256_GCM_SHA384 ADH-AES256-GCM-SHA384
+TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ECDHE-ECDSA-AES128-GCM-SHA256
+TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 ECDHE-RSA-AES128-GCM-SHA256
+TLS_DHE_DSS_WITH_AES_128_GCM_SHA256 DHE-DSS-AES128-GCM-SHA256
+TLS_DHE_RSA_WITH_AES_128_GCM_SHA256 DHE-RSA-AES128-GCM-SHA256
+TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 ECDHE-ECDSA-AES128-CCM8
+TLS_ECDHE_ECDSA_WITH_AES_128_CCM ECDHE-ECDSA-AES128-CCM
+TLS_DHE_RSA_WITH_AES_128_CCM_8 DHE-RSA-AES128-CCM8
+TLS_DHE_RSA_WITH_AES_128_CCM DHE-RSA-AES128-CCM
+TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256 ECDHE-ECDSA-ARIA128-GCM-SHA256
+TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256 ECDHE-ARIA128-GCM-SHA256
+TLS_DHE_DSS_WITH_ARIA_128_GCM_SHA256 DHE-DSS-ARIA128-GCM-SHA256
+TLS_DHE_RSA_WITH_ARIA_128_GCM_SHA256 DHE-RSA-ARIA128-GCM-SHA256
+TLS_DH_anon_WITH_AES_128_GCM_SHA256 ADH-AES128-GCM-SHA256
+TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 ECDHE-ECDSA-AES256-SHA384
+TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384 ECDHE-RSA-AES256-SHA384
+TLS_DHE_RSA_WITH_AES_256_CBC_SHA256 DHE-RSA-AES256-SHA256
+TLS_DHE_DSS_WITH_AES_256_CBC_SHA256 DHE-DSS-AES256-SHA256
+TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384 ECDHE-ECDSA-CAMELLIA256-SHA384
+TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384 ECDHE-RSA-CAMELLIA256-SHA384
+TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256 DHE-RSA-CAMELLIA256-SHA256
+TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA256 DHE-DSS-CAMELLIA256-SHA256
+TLS_DH_anon_WITH_AES_256_CBC_SHA256 ADH-AES256-SHA256
+TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA256 ADH-CAMELLIA256-SHA256
+TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 ECDHE-ECDSA-AES128-SHA256
+TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 ECDHE-RSA-AES128-SHA256
+TLS_DHE_RSA_WITH_AES_128_CBC_SHA256 DHE-RSA-AES128-SHA256
+TLS_DHE_DSS_WITH_AES_128_CBC_SHA256 DHE-DSS-AES128-SHA256
+TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256 ECDHE-ECDSA-CAMELLIA128-SHA256
+TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256 ECDHE-RSA-CAMELLIA128-SHA256
+TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA256 DHE-RSA-CAMELLIA128-SHA256
+TLS_DHE_DSS_WITH_CAMELLIA_128_CBC_SHA256 DHE-DSS-CAMELLIA128-SHA256
+TLS_DH_anon_WITH_AES_128_CBC_SHA256 ADH-AES128-SHA256
+TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA256 ADH-CAMELLIA128-SHA256
+TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA ECDHE-ECDSA-AES256-SHA
+TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA ECDHE-RSA-AES256-SHA
+TLS_DHE_RSA_WITH_AES_256_CBC_SHA DHE-RSA-AES256-SHA
+TLS_DHE_DSS_WITH_AES_256_CBC_SHA DHE-DSS-AES256-SHA
+TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA DHE-RSA-CAMELLIA256-SHA
+TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA DHE-DSS-CAMELLIA256-SHA
+TLS_ECDH_anon_WITH_AES_256_CBC_SHA AECDH-AES256-SHA
+TLS_DH_anon_WITH_AES_256_CBC_SHA ADH-AES256-SHA
+TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA ADH-CAMELLIA256-SHA
+TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA ECDHE-ECDSA-AES128-SHA
+TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA ECDHE-RSA-AES128-SHA
+TLS_DHE_RSA_WITH_AES_128_CBC_SHA DHE-RSA-AES128-SHA
+TLS_DHE_DSS_WITH_AES_128_CBC_SHA DHE-DSS-AES128-SHA
+TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA DHE-RSA-CAMELLIA128-SHA
+TLS_DHE_DSS_WITH_CAMELLIA_128_CBC_SHA DHE-DSS-CAMELLIA128-SHA
+TLS_ECDH_anon_WITH_AES_128_CBC_SHA AECDH-AES128-SHA
+TLS_DH_anon_WITH_AES_128_CBC_SHA ADH-AES128-SHA
+TLS_DH_anon_WITH_CAMELLIA_128_CBC_SHA ADH-CAMELLIA128-SHA
+TLS_RSA_PSK_WITH_AES_256_GCM_SHA384 RSA-PSK-AES256-GCM-SHA384
+TLS_DHE_PSK_WITH_AES_256_GCM_SHA384 DHE-PSK-AES256-GCM-SHA384
+TLS_RSA_PSK_WITH_CHACHA20_POLY1305_SHA256 RSA-PSK-CHACHA20-POLY1305
+TLS_DHE_PSK_WITH_CHACHA20_POLY1305_SHA256 DHE-PSK-CHACHA20-POLY1305
+TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256 ECDHE-PSK-CHACHA20-POLY1305
+TLS_PSK_DHE_WITH_AES_256_CCM_8 DHE-PSK-AES256-CCM8
+TLS_DHE_PSK_WITH_AES_256_CCM DHE-PSK-AES256-CCM
+TLS_RSA_PSK_WITH_ARIA_256_GCM_SHA384 RSA-PSK-ARIA256-GCM-SHA384
+TLS_DHE_PSK_WITH_ARIA_256_GCM_SHA384 DHE-PSK-ARIA256-GCM-SHA384
+TLS_RSA_WITH_AES_256_GCM_SHA384 AES256-GCM-SHA384
+TLS_RSA_WITH_AES_256_CCM_8 AES256-CCM8
+TLS_RSA_WITH_AES_256_CCM AES256-CCM
+TLS_RSA_WITH_ARIA_256_GCM_SHA384 ARIA256-GCM-SHA384
+TLS_PSK_WITH_AES_256_GCM_SHA384 PSK-AES256-GCM-SHA384
+TLS_PSK_WITH_CHACHA20_POLY1305_SHA256 PSK-CHACHA20-POLY1305
+TLS_PSK_WITH_AES_256_CCM_8 PSK-AES256-CCM8
+TLS_PSK_WITH_AES_256_CCM PSK-AES256-CCM
+TLS_PSK_WITH_ARIA_256_GCM_SHA384 PSK-ARIA256-GCM-SHA384
+TLS_RSA_PSK_WITH_AES_128_GCM_SHA256 RSA-PSK-AES128-GCM-SHA256
+TLS_DHE_PSK_WITH_AES_128_GCM_SHA256 DHE-PSK-AES128-GCM-SHA256
+TLS_PSK_DHE_WITH_AES_128_CCM_8 DHE-PSK-AES128-CCM8
+TLS_DHE_PSK_WITH_AES_128_CCM DHE-PSK-AES128-CCM
+TLS_RSA_PSK_WITH_ARIA_128_GCM_SHA256 RSA-PSK-ARIA128-GCM-SHA256
+TLS_DHE_PSK_WITH_ARIA_128_GCM_SHA256 DHE-PSK-ARIA128-GCM-SHA256
+TLS_RSA_WITH_AES_128_GCM_SHA256 AES128-GCM-SHA256
+TLS_RSA_WITH_AES_128_CCM_8 AES128-CCM8
+TLS_RSA_WITH_AES_128_CCM AES128-CCM
+TLS_RSA_WITH_ARIA_128_GCM_SHA256 ARIA128-GCM-SHA256
+TLS_PSK_WITH_AES_128_GCM_SHA256 PSK-AES128-GCM-SHA256
+TLS_PSK_WITH_AES_128_CCM_8 PSK-AES128-CCM8
+TLS_PSK_WITH_AES_128_CCM PSK-AES128-CCM
+TLS_PSK_WITH_ARIA_128_GCM_SHA256 PSK-ARIA128-GCM-SHA256
+TLS_RSA_WITH_AES_256_CBC_SHA256 AES256-SHA256
+TLS_RSA_WITH_CAMELLIA_256_CBC_SHA256 CAMELLIA256-SHA256
+TLS_RSA_WITH_AES_128_CBC_SHA256 AES128-SHA256
+TLS_RSA_WITH_CAMELLIA_128_CBC_SHA256 CAMELLIA128-SHA256
+TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA384 ECDHE-PSK-AES256-CBC-SHA384
+TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA ECDHE-PSK-AES256-CBC-SHA
+TLS_SRP_SHA_DSS_WITH_AES_256_CBC_SHA SRP-DSS-AES-256-CBC-SHA
+TLS_SRP_SHA_RSA_WITH_AES_256_CBC_SHA SRP-RSA-AES-256-CBC-SHA
+TLS_SRP_SHA_WITH_AES_256_CBC_SHA SRP-AES-256-CBC-SHA
+TLS_RSA_PSK_WITH_AES_256_CBC_SHA384 RSA-PSK-AES256-CBC-SHA384
+TLS_DHE_PSK_WITH_AES_256_CBC_SHA384 DHE-PSK-AES256-CBC-SHA384
+TLS_RSA_PSK_WITH_AES_256_CBC_SHA RSA-PSK-AES256-CBC-SHA
+TLS_DHE_PSK_WITH_AES_256_CBC_SHA DHE-PSK-AES256-CBC-SHA
+TLS_ECDHE_PSK_WITH_CAMELLIA_256_CBC_SHA384 ECDHE-PSK-CAMELLIA256-SHA384
+TLS_RSA_PSK_WITH_CAMELLIA_256_CBC_SHA384 RSA-PSK-CAMELLIA256-SHA384
+TLS_DHE_PSK_WITH_CAMELLIA_256_CBC_SHA384 DHE-PSK-CAMELLIA256-SHA384
+TLS_RSA_WITH_AES_256_CBC_SHA AES256-SHA
+TLS_RSA_WITH_CAMELLIA_256_CBC_SHA CAMELLIA256-SHA
+TLS_PSK_WITH_AES_256_CBC_SHA384 PSK-AES256-CBC-SHA384
+TLS_PSK_WITH_AES_256_CBC_SHA PSK-AES256-CBC-SHA
+TLS_PSK_WITH_CAMELLIA_256_CBC_SHA384 PSK-CAMELLIA256-SHA384
+TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256 ECDHE-PSK-AES128-CBC-SHA256
+TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA ECDHE-PSK-AES128-CBC-SHA
+TLS_SRP_SHA_DSS_WITH_AES_128_CBC_SHA SRP-DSS-AES-128-CBC-SHA
+TLS_SRP_SHA_RSA_WITH_AES_128_CBC_SHA SRP-RSA-AES-128-CBC-SHA
+TLS_SRP_SHA_WITH_AES_128_CBC_SHA SRP-AES-128-CBC-SHA
+TLS_RSA_PSK_WITH_AES_128_CBC_SHA256 RSA-PSK-AES128-CBC-SHA256
+TLS_DHE_PSK_WITH_AES_128_CBC_SHA256 DHE-PSK-AES128-CBC-SHA256
+TLS_RSA_PSK_WITH_AES_128_CBC_SHA RSA-PSK-AES128-CBC-SHA
+TLS_DHE_PSK_WITH_AES_128_CBC_SHA DHE-PSK-AES128-CBC-SHA
+TLS_ECDHE_PSK_WITH_CAMELLIA_128_CBC_SHA256 ECDHE-PSK-CAMELLIA128-SHA256
+TLS_RSA_PSK_WITH_CAMELLIA_128_CBC_SHA256 RSA-PSK-CAMELLIA128-SHA256
+TLS_DHE_PSK_WITH_CAMELLIA_128_CBC_SHA256 DHE-PSK-CAMELLIA128-SHA256
+TLS_RSA_WITH_AES_128_CBC_SHA AES128-SHA
+TLS_RSA_WITH_CAMELLIA_128_CBC_SHA CAMELLIA128-SHA
+TLS_PSK_WITH_AES_128_CBC_SHA256 PSK-AES128-CBC-SHA256
+TLS_PSK_WITH_AES_128_CBC_SHA PSK-AES128-CBC-SHA
+TLS_PSK_WITH_CAMELLIA_128_CBC_SHA256 PSK-CAMELLIA128-SHA256
+TLS_ECDHE_ECDSA_WITH_NULL_SHA ECDHE-ECDSA-NULL-SHA
+TLS_ECDHE_RSA_WITH_NULL_SHA ECDHE-RSA-NULL-SHA
+TLS_ECDH_anon_WITH_NULL_SHA AECDH-NULL-SHA
+TLS_RSA_WITH_NULL_SHA256 NULL-SHA256
+TLS_ECDHE_PSK_WITH_NULL_SHA384 ECDHE-PSK-NULL-SHA384
+TLS_ECDHE_PSK_WITH_NULL_SHA256 ECDHE-PSK-NULL-SHA256
+TLS_ECDHE_PSK_WITH_NULL_SHA ECDHE-PSK-NULL-SHA
+TLS_RSA_PSK_WITH_NULL_SHA384 RSA-PSK-NULL-SHA384
+TLS_RSA_PSK_WITH_NULL_SHA256 RSA-PSK-NULL-SHA256
+TLS_DHE_PSK_WITH_NULL_SHA384 DHE-PSK-NULL-SHA384
+TLS_DHE_PSK_WITH_NULL_SHA256 DHE-PSK-NULL-SHA256
+TLS_RSA_PSK_WITH_NULL_SHA RSA-PSK-NULL-SHA
+TLS_DHE_PSK_WITH_NULL_SHA DHE-PSK-NULL-SHA
+TLS_RSA_WITH_NULL_SHA NULL-SHA
+TLS_RSA_WITH_NULL_MD5 NULL-MD5
+TLS_PSK_WITH_NULL_SHA384 PSK-NULL-SHA384
+TLS_PSK_WITH_NULL_SHA256 PSK-NULL-SHA256
+TLS_PSK_WITH_NULL_SHA PSK-NULL-SHA
+";
+
+    /// IANA names of suites OpenSSL 3.0 no longer has, with the older OpenSSL name (OpenSSL 1.1.1 `ssl3.h`, `tls1.h`).
+    const LEGACY_PAIRS: [(&str, &str); 10] = [
+        ("TLS_RSA_WITH_RC4_128_MD5", "RC4-MD5"),
+        ("TLS_RSA_WITH_SEED_CBC_SHA", "SEED-SHA"),
+        ("TLS_RSA_WITH_IDEA_CBC_SHA", "IDEA-CBC-SHA"),
+        ("TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA", "DHE-RSA-DES-CBC3-SHA"),
+        ("TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA", "DHE-DSS-DES-CBC3-SHA"),
+        ("TLS_DHE_RSA_WITH_SEED_CBC_SHA", "DHE-RSA-SEED-SHA"),
+        ("TLS_DHE_DSS_WITH_SEED_CBC_SHA", "DHE-DSS-SEED-SHA"),
+        ("TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA", "ECDHE-ECDSA-DES-CBC3-SHA"),
+        ("TLS_PSK_WITH_3DES_EDE_CBC_SHA", "PSK-3DES-EDE-CBC-SHA"),
+        ("TLS_PSK_WITH_RC4_128_SHA", "PSK-RC4-SHA"),
+    ];
+
+    /// Go 1.22's TLS 1.2 suite names, in the order of the Go table.
+    const GO_NAMES: [&str; 22] = [
+        "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+        "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_RSA_WITH_AES_128_CBC_SHA",
+        "TLS_RSA_WITH_AES_256_CBC_SHA",
+        "TLS_RSA_WITH_AES_128_CBC_SHA256",
+        "TLS_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+        "TLS_RSA_WITH_RC4_128_SHA",
+        "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+        "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
+        "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
+        "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+    ];
+
+    fn openssl_pairs() -> Vec<(&'static str, &'static str)> {
+        OPENSSL_PAIRS.lines().filter_map(|l| l.split_once(' ')).collect()
+    }
+
+    fn names(table: &[Entry]) -> Vec<&'static str> {
+        table.iter().map(|e| e.name).collect()
+    }
+
+    #[test]
+    fn the_pair_list_is_the_one_checked() {
+        let pairs = openssl_pairs();
+        assert_eq!(pairs.len(), 155);
+        // The Go names OpenSSL has (all but the 5 RC4 and 3DES ones) are among the pairs.
+        let go_in_pairs = pairs.iter().filter(|(i, _)| GO_NAMES.contains(i)).count();
+        assert_eq!(go_in_pairs, 17);
+    }
+
+    #[test]
+    fn iana_table_has_170_unique_names() {
+        assert_eq!(IANA_TLS12_TABLE.len(), 170);
+        assert!(core::ptr::eq(IANA_TLS12_SUITES.table, IANA_TLS12_TABLE));
+        let unique: std::collections::HashSet<&str> = names(IANA_TLS12_TABLE).into_iter().collect();
+        assert_eq!(unique.len(), 170, "a name is listed twice");
+    }
+
+    #[test]
+    fn iana_table_starts_with_the_go_rows() {
+        assert_eq!(GO_ROWS, 22);
+        let (go, _) = IANA_TLS12_TABLE.split_at(GO_ROWS);
+        assert_eq!(GO_TLS12_TABLE.len(), GO_ROWS);
+        assert!(core::ptr::eq(GO_TLS12_TABLE.as_ptr(), IANA_TLS12_TABLE.as_ptr()), "the Go rows are the start of the IANA table");
+        assert!(core::ptr::eq(GO_TLS12_SUITES.table, GO_TLS12_TABLE));
+        assert_eq!(names(go), GO_NAMES);
+        assert_eq!(names(GO_TLS12_SUITES.table), GO_NAMES);
+    }
+
+    #[test]
+    fn iana_rows_follow_openssl_order_then_the_older_names() {
+        let new: Vec<&str> = openssl_pairs().into_iter().map(|(i, _)| i).filter(|i| !GO_NAMES.contains(i)).collect();
+        assert_eq!(new.len(), 138);
+        assert_eq!(names(&IANA_TLS12_TABLE[22..160]), new);
+        let legacy: Vec<&str> = LEGACY_PAIRS.iter().map(|(i, _)| *i).collect();
+        assert_eq!(names(&IANA_TLS12_TABLE[160..]), legacy);
+    }
+
+    #[test]
+    fn iana_rows_copy_the_grades_of_the_openssl_rows() {
+        let pairs = openssl_pairs().into_iter().chain(LEGACY_PAIRS);
+        let mut checked = 0;
+        for (iana, openssl) in pairs {
+            let e = IANA_TLS12_SUITES.find(iana, ListDialect::Plain).unwrap_or_else(|| panic!("{iana} has no row"));
+            let o = TLS12_CIPHERS.find(openssl, ListDialect::Plain).unwrap_or_else(|| panic!("{openssl} is not in TLS12_TABLE"));
+            assert_eq!((e.grade, e.level), (o.grade, o.level), "{iana} = {openssl}");
+            assert!(core::ptr::eq(e.rules, o.rules), "{iana} = {openssl}");
+            let note = if o.note == OLD_NAME { "" } else { o.note };
+            assert_eq!(e.note, note, "{iana} = {openssl}");
+            checked += 1;
+        }
+        // The 5 Go RC4 and 3DES rows have no OpenSSL 3.0 name: FAIL by the AES-256 rule.
+        for e in &IANA_TLS12_TABLE[17..22] {
+            assert_eq!((e.grade, e.level, e.note), (Grade::Is(Verdict::Fail), 0, ""), "{}", e.name);
+            assert!(core::ptr::eq(e.rules, R_TLS12), "{}", e.name);
+            checked += 1;
+        }
+        assert_eq!(checked, IANA_TLS12_TABLE.len());
+    }
+
+    #[test]
+    fn no_iana_row_says_the_configuration_asks_for_it() {
+        for e in IANA_TLS12_TABLE {
+            assert_ne!(e.note, OLD_NAME, "{}", e.name);
+        }
+        let r = classify_list("TLS_RSA_WITH_RC4_128_MD5", ListDialect::Plain, &IANA_TLS12_SUITES);
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(!r.rationale.contains("older OpenSSL name"), "{}", r.rationale);
+    }
+
+    #[test]
+    fn an_iana_name_rates_like_its_openssl_name() {
+        let pairs = [
+            ("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "ECDHE-RSA-AES256-GCM-SHA384"),
+            ("TLS_DHE_RSA_WITH_AES_256_GCM_SHA384", "DHE-RSA-AES256-GCM-SHA384"),
+            ("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", "ECDHE-RSA-AES128-SHA"),
+            ("TLS_RSA_WITH_CAMELLIA_128_CBC_SHA", "CAMELLIA128-SHA"),
+            ("TLS_RSA_WITH_AES_256_CCM", "AES256-CCM"),
+        ];
+        for (iana, openssl) in pairs {
+            let i = classify_list(iana, ListDialect::Plain, &IANA_TLS12_SUITES);
+            let o = classify_tls12_ciphers(openssl);
+            assert_eq!(i.verdict, o.verdict, "{iana}");
+            assert_eq!(i.rationale.replace(iana, openssl), o.rationale, "{iana}");
+            assert_eq!((&i.advisory, &i.fix), (&o.advisory, &o.fix), "{iana}");
+        }
+        // The text is the OpenSSL one, not the Go one about Go's built-in group choice.
+        let r = classify_list("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", ListDialect::Plain, &IANA_TLS12_SUITES);
+        assert_eq!(r.verdict, Verdict::Interim);
+        assert!(!r.rationale.contains("Go's built-in choice"), "{}", r.rationale);
+        // A Go name keeps the Go text in the Go topic.
+        let g = classify_list("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", ListDialect::GoSuites, &GO_TLS12_SUITES);
+        assert!(g.rationale.contains("Go's built-in choice"), "{}", g.rationale);
+    }
+
+    #[test]
+    fn library_exports_the_iana_topic() {
+        let t: &Topic = &crate::IANA_TLS12_SUITES;
+        assert_eq!(t.table.len(), 170);
     }
 }

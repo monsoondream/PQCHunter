@@ -21,6 +21,7 @@ pub use model::{
 };
 pub use policy::{
     classify_key_exchange_groups, classify_list, classify_oldest_tls, classify_seen, classify_tls12_ciphers, rate_list,
-    seen, seen_only, Entry, Grade, ListDialect, ListRange, Topic, TlsVersion, Unrated, GO_TLS12_SUITES, KEY_EXCHANGE,
+    seen, seen_only, Entry, Grade, ListDialect, ListRange, Topic, TlsVersion, Unrated, GO_TLS12_SUITES, IANA_TLS12_SUITES,
+    KEY_EXCHANGE,
 };
 pub use redact::{redact_text, redact_value, REDACTED};
