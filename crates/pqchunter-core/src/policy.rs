@@ -1461,10 +1461,10 @@ mod tests {
             return;
         }
         // OpenSSL 3.0 no longer has the RC4, 3DES, SEED and IDEA suites (5 Go and 10 older names);
-        // every other IANA row must be checked.
+        // older builds and LibreSSL (macOS) still do. Every other IANA row must be checked.
         let missing: Vec<&str> = IANA_TLS12_TABLE.iter().map(|e| e.name).filter(|n| !checked.contains(n)).collect();
         assert!(missing.iter().all(|n| ["RC4", "3DES", "SEED", "IDEA"].iter().any(|c| n.contains(c))), "{missing:?}");
-        assert_eq!(checked.len(), IANA_TLS12_TABLE.len() - 15, "checked {}", checked.len());
+        assert!(checked.len() >= IANA_TLS12_TABLE.len() - 15, "checked {}", checked.len());
     }
 
     #[test]
