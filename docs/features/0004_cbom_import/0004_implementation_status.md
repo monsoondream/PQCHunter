@@ -39,6 +39,16 @@ The first version of these four documents is committed on the branch as `0925079
 
 ## Changes from the plan
 
+### Final review fixes (converter) (2026-12-10)
+
+- A port where both the SSH and a TLS script ran now gets the SSH item and the TLS items; before, the TLS facts were dropped.
+- An element name over 256 bytes is refused (a 20-name repro went from 324 MB to 32 MB peak). More than 10,000 open ports stops with exit 2, the same cap as the reader; the fuzz crate checks the two constants match.
+- Refused certificates are warned as a count and up to 3 examples. Read errors name the file. The size warning says "OUT is N MiB" in tenths, rounded up.
+- Output file: side file made with mode 600, old permissions copied on the open file; `-o -` writes to stdout; only `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and `/proc/self/fd/N` are written straight (opened to append, never created), so `/dev/shm` and other names take the side file; a long name is cut to fit; a folder you cannot write to gets its own message.
+- Tests: the cut-file test accepts exit 0 only when the rest is whitespace; the memory test allows 512 bytes per service (was 1 KiB) and builds its XML once.
+- Signing: build provenance is made only when publishing; the guides' `gh attestation verify` lines name the workflow and the tag.
+- musl size 516,824 bytes (budget 524,288).
+
 ### Final review fixes (CLI and libraries) (2026-12-10)
 
 Fixes from the correctness, security, chaos and performance reviews. Tests were written first and seen failing (cdx 2 + 7 build errors, certs 4, CLI unit 9, cbom_import 2, e2e 1), then fixed.
