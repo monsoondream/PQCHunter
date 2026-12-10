@@ -1,8 +1,8 @@
 # 0004 CBOM import: implementation status
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
-Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branch `backup/0004-before-cbom-import` at `e0643f3` (to be made in step 1). Draft pull request into `develop`: to be opened in step 1, with the user's OK.
+Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branch `backup/0004-before-cbom-import` at `e0643f3`. Draft pull request into `develop`: to be opened by the user (the branch is not pushed yet; this machine cannot push).
 
 | # | Step | Status | Notes |
 |---|------|--------|-------|
@@ -22,7 +22,7 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 8 | Size gates in CI | Done locally; runner sizes pending the user's push | 2026-12-09. New `scripts/size-check.sh FILE MAX_BYTES` (POSIX sh, `wc -c`; exit 0 within budget, 1 over, 2 for bad arguments or no such file; one line with size and budget, also added to `$GITHUB_STEP_SUMMARY` when set). ci.yml Linux job builds micro and slim and checks both; the release-build job adds each target's full size to its step summary (not gated). release.yml unchanged. Budgets are local step-8 sizes plus LLD 10.4 growth (see "Binary sizes"). Checked here: a hand test of the script (under, equal, over, missing file, missing or bad budget, extra argument, step summary), shellcheck, the two CI size steps run as written, the summary line on a test archive, YAML parse, A and X. **Still to do on the first push:** read the micro and slim sizes from the Linux job log; if they differ from the local ones, set each budget in ci.yml to runner size + growth and push again |
 | 9 | Colour and bidi escapes in every report | Done; hand check pending the user | 2026-12-09. `sgr`, `Paint`, `use_colour`, `colour_wanted`, `console_takes_colour` (kernel32 block, the crate's only `unsafe`, under `#![deny(unsafe_code)]`) in report.rs; verdict heads, Programs status and the `Result:` word painted; `clean` escapes the 12 Bidi_Control characters; usage.md has a Colour paragraph; A, X and U pass; micro 808,272 and slim 2,568,256 bytes, within budget. A pseudo terminal (`script`) shows the codes; the check by hand "a Linux terminal shows colours; `NO_COLOR=1` plain" is pending the user |
 | 10 | Seen rule in core | Done | 2026-12-09. `token` out of `tokens`; `classify_list` is `rate_list` + `describe` / `unrated`; `SEEN_ONLY`, `seen` (`const fn`), `seen_only`, `classify_seen`, `reads_as_name`, `is_plain_name`; re-exports and the `fix` doc comment; A, X and U pass; micro 806,392 bytes (budget 810,352) |
-| 11 | IANA TLS 1.2 names in core | Not started | |
+| 11 | IANA TLS 1.2 names in core | Done | 2026-12-09, commit `58296c0`. `IANA_TLS12_TABLE` (170 rows: 22 Go, 138 OpenSSL, 10 legacy), `GO_TLS12_TABLE`, `IANA_TLS12_SUITES`, `iana_name`; `classify_list_unchanged` holds the fingerprints of 152,000 calls. |
 | 12 | SSH KEXINIT facts in configs | Done | 2026-12-09. `rate_kexinit` rates a whole server list through `rate` with the same keyword, so rule-pack notes and the key-exchange path are shared; markers dropped; `mac_used`; host certificates NOT RATED; `tests/kexinit_notes.rs` (own binary: the rule pack is set once per process). Crate now `#![forbid(unsafe_code)]`. `rate` matches on `&setting.value`. |
 | 13 | Certificates from bytes | Done | 2026-12-09. `certs_in` shared by file and byte input; `collect_bytes` rates in-memory items with one signer pool; private-key blocks dropped; fuzz `certs` also feeds `collect_bytes` and asserts no "PRIVATE KEY" in the output. Crate now `#![forbid(unsafe_code)]`. A single raw DER certificate is copied once. |
 | 14 | CBOM checker reads 1.7; CBOM reader in pqchunter-cdx, contract examples, `cbom` bench | Done | 2026-12-09. `read.rs` with borrowed strings, the entry budget and the service cap; 90 tests; 100,000-service link test 0.19 s in debug. `validate-cbom.py` picks the schema by `specVersion` (cache folder per version, `PQCHUNTER_SCHEMA_DIR` is now the parent). Root `clippy.toml` (limit 5); a scratch function at 6 fails clippy. The `sshd` group in the same bench file panics in setup (old, not from this step), so the `cbom` numbers were taken with that group left out for one run. |
@@ -31,8 +31,8 @@ Branch: `feature/0004-cbom-import` (from `develop` e0643f3). Backup: local branc
 | 17 | Importer glue and the hook in `all` | Done | 2026-12-09. `import.rs`, the hook in `unidentified_file`, the shared `tests/common`; `cbom_import` (23) and `nmap_contract` (9) tests; the real 7.94 report equals LLD 7.2 line by line. LLD 6.1 BAD_FILE text and the 12.7 mldsa row corrected. Slim grew 138 KB (budget raised, see below); micro unchanged (806,744; the hook is not in micro). |
 | 18 | Fuzz targets, dictionaries, `corpus_rates_safely` | Done | 2026-12-09. New `cbom` target with 27 seeds and a dictionary; converter fuzz crate in `converters/nmap/fuzz/` reads its output back with `pqchunter_cdx::read::parse` (unread 0, service count equals the converter's). 60 s each: cbom 2.19M execs, policy 2.33M, configs 345k, certs 139k, nmap 1.46M; 0 crashes, 0 hangs. Replay of 1,657 cbom queue files with `timeout 10`: exits 2, 4 and 1 only. One bug found and fixed (a fallback place copied a free-text bom-ref with backslashes or control characters; now turned into `_`; test and seed kept). |
 | 19 | Converter release workflow and the shared signing action | Done locally; dry run pending the user's push and OK | 2026-12-09. `.github/actions/sign-release` (inputs `pattern`, `title`, `publish`, and `notes` whose default is the old release text); release.yml's publish job calls it with the same pattern, title and notes, so it signs and publishes the same files with the same identity on a `v*` tag; `converters.yml` (tag check, six targets, size check on musl x86_64, byte-for-byte smoke conversion on every target, archives, publish only on tag pushes); dependabot covers both converter crates and the action's pins. Steps run on Linux by hand for gnu and musl. Dry runs also make provenance and public cosign log entries for the test archives. |
-| 20 | Docs | Not started | |
-| 21 | Final checks, long fuzz, sizes, performance, checks by hand | Not started | |
+| 20 | Docs | Done (package names for Alpine and winget not checked) | 2026-12-10, commit `aad448f`. New `docs/guides/network-scan.md`; usage, development, install, classification method (rule 13), README, AGENTS, CONTRIBUTING, SECURITY and both crate READMEs updated; LLD 5.1-5.4 and 6.3 link to the guide. Every command in the guide run once on Linux against local files; 45 relative links, 0 broken. Debian/Ubuntu `nmap` checked (the scripts come from `nmap-common`); dnf, brew, apk and winget names not checked, so the guide says `apk search nmap` and `winget search nmap`. The converter `--help` now says to scan only networks you are allowed to scan. |
+| 21 | Final checks, long fuzz, sizes, performance, checks by hand | Done on Linux; Windows and CI checks pending the user | 2026-12-10. A, X, S, C and U pass. 600 s fuzz on all five targets: 0 crashes, 0 hangs (see "Fuzzing"). Sizes and performance below. Coverage measured with cargo-llvm-cov: every reachable line of the new code has a test (workspace 96.6 % lines, converter 98.2 %; the rest is Windows-only, terminal-only or defensive). Four final reviews (correctness, security, chaos, performance) and an automatic security check; every confirmed finding fixed test-first (see "Final review fixes"). |
 | 22 | Formal proof of the seen rule with Anneal (optional; not a required check) | Skipped | 2026-12-09: cargo-anneal 0.2.0-alpha.16 can only capture a crate with no dependencies; `pqchunter-core` uses `serde` and `libc`, so the cargo form stops ("Cargo shortcut requires a dependency-free crate") and `verify rustc` has no way to pass them. `seen` and its full unit test still come in step 10. |
 
 The first version of these four documents is committed on the branch as `0925079` (design only, no code). Step 1's commit adds the step 1 numbers and the Anneal check.
@@ -217,10 +217,10 @@ Local builds on `x86_64-unknown-linux-gnu` (micro, slim, full) and `x86_64-unkno
 
 | Build | Before (step 1) | CI runner (step 8) | CI budget | After (step 21) |
 |---|---|---|---|---|
-| micro (`release-micro`) | 800,048 | pending (local step 8: 806,256) | 810,352 (local step 8 + 4,096) | |
-| slim | 2,549,560 | pending (local step 8: 2,566,712) | 2,729,224 (was 2,669,112 = local step 8 + 102,400; raised in step 17) | |
-| full | 4,176,088 | (ci.yml release-build step summary only) | not gated | |
-| `nmap-to-cbom` (musl, size profile) | new (step 15: 479,960; step 16: 512,728) | | 524,288 (was 491,520) | |
+| micro (`release-micro`) | 800,048 | pending (local step 8: 806,256) | 810,352 (local step 8 + 4,096) | 808,680 |
+| slim | 2,549,560 | pending (local step 8: 2,566,712) | 2,729,224 (was 2,669,112 = local step 8 + 102,400; raised in step 17) | 2,712,816 |
+| full | 4,176,088 | (ci.yml release-build step summary only) | not gated | 4,315,416 |
+| `nmap-to-cbom` (musl, size profile) | new (step 15: 479,960; step 16: 512,728) | | 524,288 (was 491,520) | 516,824 |
 
 Design probes for the converter (2026-12-09, Rust 1.100.1, `x86_64-unknown-linux-musl`, size profile, bytes): standard library only 381,624; + quick-xml 0.37 with JSON written by hand 402,136; + serde_json only 430,776; + quick-xml and serde_json 451,288; + roxmltree 0.20 and serde_json 467,640. The quick-xml version locked in `converters/nmap/Cargo.lock`: to be written in step 15 (`=0.42.0` planned, the newest on 2026-12-09).
 
@@ -228,12 +228,12 @@ Design probes for the converter (2026-12-09, Rust 1.100.1, `x86_64-unknown-linux
 
 | Case (time / peak memory) | Design probe | Step 14 / 16 | Step 21 |
 |---|---|---|---|
-| Reader alone: 16 MiB CBOM at the entry budget | 0.04 s / 43 MiB | 0.04 s / 65 MiB | |
-| Reader alone: worst 16 MiB file | 0.08 s / 150 MiB | 0.10 s / 148 MiB | |
-| Whole `pqchunter-cli` run on a 16 MiB CBOM at the entry budget | 0.29 s / 97 MiB | | |
-| Converter: large nmap XML, peak memory | 416 KiB (477 MB XML) | 17 MB (96 MB XML, 50,000 services), 0.76 s | |
-| Converter: kept data per service | about 250 bytes (about 13 MB for 50,000 services) | 304 bytes (198 service + 106 links) | |
-| `cargo bench -p pqchunter-bench -- cbom` | | read 16 MiB 23.5 ms (675 MiB/s); one example 0.8-1.0 µs; 25 seen names 3.3 µs | |
+| Reader alone: 16 MiB CBOM at the entry budget | 0.04 s / 43 MiB | 0.04 s / 65 MiB | 24.9 ms (bench) |
+| Reader alone: worst 16 MiB file | 0.08 s / 150 MiB | 0.10 s / 148 MiB | whole run on 1,000,000 empty components: 0.08 s / 150 MiB |
+| Whole `pqchunter-cli` run on a 16 MiB CBOM at the entry budget | 0.29 s / 97 MiB | | 0.17 s / 91 MiB; 10,000 minimal services 0.20 s / 93 MiB; worst valid file (10,000 services of 8 SSH items, 80,000 rated rows) 0.58 s / about 440 MiB |
+| Converter: large nmap XML, peak memory | 416 KiB (477 MB XML) | 17 MB (96 MB XML, 50,000 services), 0.76 s | 4.5 MiB (90 MB XML, 9,400 services), 1.10 s; more than 10,000 open ports is now refused |
+| Converter: kept data per service | about 250 bytes (about 13 MB for 50,000 services) | 304 bytes (198 service + 106 links) | 264 bytes (final review) |
+| `cargo bench -p pqchunter-bench -- cbom` | | read 16 MiB 23.5 ms (675 MiB/s); one example 0.8-1.0 µs; 25 seen names 3.3 µs | read 16 MiB 24.9 ms; read SSH 0.97 µs; read certificate 1.14 µs |
 
 Baseline folder for check U: `$HOME/pqchunter-0004/base`, outside the repository and not under `/tmp`; filled in step 1.
 
@@ -252,34 +252,36 @@ No other `--bin pqchunter-cli` test was found that cannot pass on Windows; the W
 
 | Check | Step | Result |
 |---|---|---|
-| The four saved nmap scans are in `$HOME/pqchunter-0004/nmap-raw/`, hashes match | 1 | |
-| Anneal check: `cargo-anneal` 0.2.0-alpha.16 captures a scratch `seen` from a copy of `pqchunter-core`; the exact `--select` form; the sandbox tier that works on `ubuntu-24.04` | 1 | |
-| Draft pull request into `develop` opened; CI ran on it (written with step 2's commit) | 1 | |
-| Colours of LLD 7.3 on a Linux terminal; `NO_COLOR=1` gives plain text | 9 | |
-| `validate-cbom.py` on a PQCHunter 1.6 report and on the three contract examples (1.7) | 14 | |
-| A scratch function over the complexity limit makes clippy fail (root `clippy.toml` applies) | 14 | |
-| The `no-hosts` CBOM passes the CycloneDX 1.7 schema | 15 | |
-| The golden CBOMs pass the CycloneDX 1.7 schema | 16 | |
-| `--resolve-all` output shape for a name with two addresses | 16 | |
-| The CNSA 1.0 test server: nmap saw only `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` and `secp384r1` (`cnsa1-scan-nmap7.94` sample) | 16 | |
-| nmap XML from Windows and macOS compared with Linux | 16 | |
-| nmap on Windows: nmap.org install (Npcap) and winget install (no Npcap), each as a normal user and as Administrator, with the documented command; whether `-sT -Pn` is needed; each result converted with the Windows `nmap-to-cbom` | 16 | |
-| Converter workflow dry run: six archives, size check, smoke conversion, signing with `publish: false` | 19 | |
-| The first `pqchunter-cli` release after step 19 verifies with `cosign verify-blob` against the release.yml identity | after merge | |
-| Alpine package names for nmap and its scripts; the winget ID for nmap | 20 | |
-| Every command in `network-scan.md` run once on Linux as written | 20 | |
-| Every relative link in the new docs opens | 20 | |
-| Colour in Windows Terminal, conhost (Windows 10), PowerShell 5.1 and 7, Git Bash | 21 | |
-| The three documented commands in PowerShell 5.1, PowerShell 7 and cmd, as written | 21 | |
-| A wrong `seen` (giving `Interim` for `Interim`) on a scratch copy makes T1 fail | 22 | |
+| The four saved nmap scans are in `$HOME/pqchunter-0004/nmap-raw/`, hashes match | 1 | Matched 2026-12-09 |
+| Anneal check: `cargo-anneal` 0.2.0-alpha.16 captures a scratch `seen` from a copy of `pqchunter-core`; the exact `--select` form; the sandbox tier that works on `ubuntu-24.04` | 1 | Works only on a copy with no dependencies (linux_bwrap sandbox, 22.6 s); pqchunter-core uses serde and libc, so step 22 is skipped |
+| Draft pull request into `develop` opened; CI ran on it (written with step 2's commit) | 1 | Pending: the user pushes the branch and opens it |
+| Colours of LLD 7.3 on a Linux terminal; `NO_COLOR=1` gives plain text | 9 | Pending: the user, on a real terminal (the tests check the codes and `NO_COLOR`) |
+| `validate-cbom.py` on a PQCHunter 1.6 report and on the three contract examples (1.7) | 14 | Pass |
+| A scratch function over the complexity limit makes clippy fail (root `clippy.toml` applies) | 14 | Pass: clippy fails on the scratch function |
+| The `no-hosts` CBOM passes the CycloneDX 1.7 schema | 15 | Pass |
+| The golden CBOMs pass the CycloneDX 1.7 schema | 16 | Pass (all 8, again on 2026-12-10) |
+| `--resolve-all` output shape for a name with two addresses | 16 | nmap scanned only one of the two addresses; the guide says so |
+| The CNSA 1.0 test server: nmap saw only `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` and `secp384r1` (`cnsa1-scan-nmap7.94` sample) | 16 | Pass; the service reads NOT RATED for TLS, as the seen rule says |
+| nmap XML from Windows and macOS compared with Linux | 16 | Pending: needs Windows and macOS machines |
+| nmap on Windows: nmap.org install (Npcap) and winget install (no Npcap), each as a normal user and as Administrator, with the documented command; whether `-sT -Pn` is needed; each result converted with the Windows `nmap-to-cbom` | 16 | Pending: needs a Windows machine |
+| Converter workflow dry run: six archives, size check, smoke conversion, signing with `publish: false` | 19 | Pending: the user runs the workflow once by hand after the push (build, size check, smoke run and packing checked locally for musl) |
+| The first `pqchunter-cli` release after step 19 verifies with `cosign verify-blob` against the release.yml identity | after merge | Pending: the next release |
+| Alpine package names for nmap and its scripts; the winget ID for nmap | 20 | Not checked (no Alpine or Windows here); the guide tells the user to search |
+| Every command in `network-scan.md` run once on Linux as written | 20 | Done, against local files and a local test container |
+| Every relative link in the new docs opens | 20 | 45 links, 0 broken |
+| Colour in Windows Terminal, conhost (Windows 10), PowerShell 5.1 and 7, Git Bash | 21 | Pending: needs a Windows machine |
+| The three documented commands in PowerShell 5.1, PowerShell 7 and cmd, as written | 21 | Pending: needs a Windows machine |
+| A wrong `seen` (giving `Interim` for `Interim`) on a scratch copy makes T1 fail | 22 | Done on the scratch copy only (a wrong rule gave exit 1); step 22 skipped |
 
 ## Fuzzing
 
 | When | Targets | Time | Result |
 |---|---|---|---|
-| Step 18 | `cbom`, `policy`, `configs`, `certs`; `nmap` (converter crate); `cbom` queue replay through `pqchunter-cli` with `timeout 10` | 60 s each | |
-| Step 21 | the same | 600 s each | |
+| Step 18 | `cbom`, `policy`, `configs`, `certs`; `nmap` (converter crate); `cbom` queue replay through `pqchunter-cli` with `timeout 10` | 60 s each | 0 crashes, 0 hangs. Runs: cbom 2.19 M, policy 2.33 M, configs 345 k, certs 139 k, nmap 1.46 M. The replay of 1,657 inputs exited only with 1, 2 or 4. One bug found and fixed (a fallback place could hold a path or escape characters). |
+| Step 21 | the same | 600 s each | 0 crashes, 0 hangs. Runs: cbom 63.9 M, policy 14.9 M, configs 1.56 M, certs 8.15 M, nmap 14.7 M. After the final fixes, 60 s each on cbom, certs and nmap: 0 crashes. |
 
 ## Open questions
 
-None. The facts still to check are listed in LLD 16 and in "Checks by hand" above, each with the step that checks it.
+- **Worst-case memory:** a valid 16 MiB CBOM with 10,000 services of 8 SSH items each gives 80,000 rated rows and about 440 MiB peak. Real converter output is far smaller (about 90 MiB for a full 16 MiB file). Making the rows smaller in the report model would bring it under 200 MiB; left for a later change.
+- **New output files are private:** a new `--output` or `-o` file is now made with mode 600 (readable by you only), where before it followed the umask (usually 644). An existing file keeps its permissions. This is the safer default for a security report; say so if the old default is wanted.
+- **Pending the user, CI or another machine:** push and the draft pull request; CI runner sizes (reset the budgets if they differ); the first Windows CI run; colour and command checks on Windows and on a Linux terminal; nmap on Windows; the converter workflow dry run; the first `nmap-to-cbom-v1.0.0` tag only after merge and a `pqchunter-cli` release; `cosign verify-blob` on the next release.
