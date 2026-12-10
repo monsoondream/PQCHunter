@@ -308,6 +308,7 @@ No other `--bin pqchunter-cli` test was found that cannot pass on Windows; the W
 | Colour in Windows Terminal, conhost (Windows 10), PowerShell 5.1 and 7, Git Bash | 21 | Pending: needs a Windows machine |
 | The three documented commands in PowerShell 5.1, PowerShell 7 and cmd, as written | 21 | Pending: needs a Windows machine |
 | A wrong `seen` (giving `Interim` for `Interim`) on a scratch copy makes T1 fail | 22 | Done on the scratch copy only (a wrong rule gave exit 1); step 22 skipped |
+| `scripts/distro-check.sh` on 18 Linux images (Ubuntu 22.04 to 26.10, Debian 11 to 13, Kali, CentOS Stream 8 to 10, Rocky 8 to 10, UBI 8 to 10, Arch), with the gnu and the musl release builds of the branch, compared with the runs of 2026-12-05 (gnu) and 2026-12-06 (musl) | after 24 | 2026-12-11: 119 of 119 host keys match `ssh-keygen` in both builds; the fixture verdicts are the same on every image; exit codes are the same; the gnu live check gives the same result on every image. System-scan differences come from the images only: per-container self-signed certificates, Kali's CA bundle, nginx now installed on Debian 11, PostgreSQL not installed on Arch this time. The script now makes the containers' results readable, as reports are written readable by their owner only. |
 
 ## Fuzzing
 
