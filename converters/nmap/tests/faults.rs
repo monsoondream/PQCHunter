@@ -269,8 +269,8 @@ fn many_ports(n: u32) -> String {
 fn more_than_100000_services_are_refused() {
     refuses_text(
         "many-services",
-        many_ports(100_001).as_bytes(),
-        "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file",
+        many_ports(10_001).as_bytes(),
+        "the scan has more than 10,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file",
     );
 }
 

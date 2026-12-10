@@ -39,6 +39,39 @@ The first version of these four documents is committed on the branch as `0925079
 
 ## Changes from the plan
 
+### Final review fixes (CLI and libraries) (2026-12-10)
+
+Fixes from the correctness, security, chaos and performance reviews. Tests were written first and seen failing (cdx 2 + 7 build errors, certs 4, CLI unit 9, cbom_import 2, e2e 1), then fixed.
+
+- **Items a service lists but that are not rated** (an item two services list, every copy of a repeated bom-ref, an item of a kind not read, a bom-ref that names nothing) now make the service NOT RATED with the row `items not rated` N. Before, such a service could read INTERIM (exit 3); the four review files now give exit 4. `read::link` returns a `Listed` per service with the count.
+- **Items per service:** at most 16 own items (`read::MAX_ITEMS`); more gives one NOT RATED row `items` `more than 16` and rates none. `read::MAX_SERVICES` lowered from 100,000 to 10,000.
+- **Certificates:** each copy counted once, at most 16 per item and 32 per service, then one NOT RATED row `certificates` `(over the limit)`. The issuer is found by an index (subject name, subject key ID), not by trying every certificate with that name.
+- **Place rule:** a place is only `scheme://host:port` (IP literal or host-name characters, port 1 to 65535, nothing after it); else `service <bom-ref>`.
+- **CBOM escaping:** the writer also escapes U+0080 to U+009F, U+2028, U+2029 and the 12 Bidi_Control characters as `\uXXXX`. The CBOM structs borrow their text (`Cow`) instead of copying it.
+- **TLS 1.3 text:** "The scan saw the server accept TLS 1.3 and saw no older version" (never "only").
+- **Output file:** names on the command line are compared by their real path, so `--output "service x.json" all --path "service x.json"` is refused (it overwrote the input). The side file is made with mode 0600 and gets the old permissions on the open handle; a non-plain `OUT` is opened with `create` too; a folder that cannot be written is named as the reason; a very long name is cut to fit 255 bytes; on Unix names under `/dev/` and `/proc/` are written straight (append).
+- **Code:** `import.rs` has `#![forbid(unsafe_code)]`; `main()` split into small functions (global flags, the `all` run, subcommands); `rate_certs` and `risk_properties` split so every function is at complexity 5 or less. The 200-cut test runs against the reader; the CLI test keeps 3 cuts. `*.profraw` and `*.profdata` are ignored.
+- **Not done here:** the nmap contract test (the converter team adds its own check).
+
+Time and peak memory, release CLI, `--output /dev/null all --path FILE` (before, then after):
+
+| Input | Before | After |
+|---|---|---|
+| chaos 50,000 services (16 MiB) | 1.50 s, 584 MiB | 0.05 s, 54 MiB (refused: over 10,000 services) |
+| chaos 10,000 services (3 MiB) | 0.29 s, 123 MiB | 0.27 s, 97 MiB |
+| 10,000 services x 8 SSH items (16 MiB, the most accepted) | 0.60 s, 444 MiB | 0.58 s, 439 MiB |
+| 1 service, 82,000 items (security `ssh.cbom.json`) | 2.06 s, 723 MiB | 0.06 s, 53 MiB |
+| 44,000 certificates (`c44k`) | 20.5 s, 210 MiB | 0.05 s, 52 MiB |
+| 2,000 PEM blocks (`p2k`) | 3.67 s, 13 MiB | 0.01 s, 8 MiB |
+| certificate flood, many items | 9.59 s, 162 MiB | 0.03 s, 43 MiB |
+| certificate flood, one issuer name | 45.3 s, 108 MiB | 0.03 s, 41 MiB |
+| performance review: budget / empty components / escaped groups | 0.23 s 96 MiB / 0.09 s 151 MiB / 0.12 s 115 MiB | about the same |
+| 63,277 services | 1.19 s, 500 MiB | 0.06 s, 64 MiB (refused) |
+
+Every file now runs well under 1 s. A 16 MiB file of 10,000 services with 8 items each still needs about 440 MiB: that is the rows themselves (80,000 rated rows of five SSH lists); it stays at about 430 MiB even without writing the CBOM, so it is not a copy. It is over the 200 MiB aim; making rows smaller is a change to the report model and is left for later.
+
+Sizes: micro 806,744 at the start of this round, 808,312 now (budget 810,352; the writer fills its dependency map one entry at a time, which saves a sort in the binary); slim 2,718,576 (budget 2,729,224). Fuzzing 60 s: cbom 6.4 M runs, certs 0.97 M runs, 0 crashes.
+
 ### Simplify pass after step 19 (2026-12-09)
 
 A code-quality pass over steps 10 to 19. Behaviour and every output are the same (converter golden files byte-identical, check U unchanged).

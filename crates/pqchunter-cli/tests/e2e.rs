@@ -1094,6 +1094,21 @@ fn assert_refused_before_the_scan(o: &Output, input: &Path, body: &[u8], how: &s
     assert_eq!(std::fs::read(input).unwrap(), body, "{how}: the scanned file is unchanged");
 }
 
+/// A name the user typed is a path, even when it looks like a network place.
+#[test]
+fn an_output_named_like_a_place_is_still_refused() {
+    let t = Temp::new("out-place-name");
+    let body = std::fs::read(fixture("nginx/pass.conf")).unwrap();
+    for name in ["service x.json", "a://b.json"] {
+        let input = t.path(name);
+        if std::fs::create_dir_all(input.parent().unwrap()).and_then(|()| std::fs::write(&input, &body)).is_err() {
+            continue; // a name this system cannot hold
+        }
+        let o = run_in(&t.0, &["--no-live-openssl", "--output", name, "all", "--path", name]);
+        assert_refused_before_the_scan(&o, &input, &body, name);
+    }
+}
+
 #[test]
 fn an_output_that_names_a_scanned_file_is_refused_before_the_scan() {
     let t = Temp::new("out-is-input");

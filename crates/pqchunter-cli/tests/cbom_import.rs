@@ -300,6 +300,46 @@ fn items_no_single_service_lists_are_counted() {
 }
 
 #[test]
+fn items_a_service_lists_but_are_not_rated_make_it_not_rated() {
+    let t = Temp::new("cbom-not-rated-items");
+    let (svc, item) = interim_ssh();
+    let mut other_kind = item.clone();
+    other_kind["bom-ref"] = json!("other-kind");
+    other_kind["cryptoProperties"]["protocolProperties"]["type"] = json!("SSH");
+    let mut copy = item.clone();
+    copy["bom-ref"] = json!("copy");
+    let cases: [(&str, String); 4] = [
+        ("shared", doc(vec![svc.clone(), service("t", "ssh", "", "ssh://192.0.2.41:22")], vec![item.clone(), copy.clone()], &[("s", &["s-ssh", "copy"]), ("t", &["copy"])], &[])),
+        ("repeated bom-ref", doc(vec![svc.clone()], vec![copy.clone(), copy], &[("s", &["copy"])], &[])),
+        ("kind not read", doc(vec![svc.clone()], vec![item.clone(), other_kind], &[("s", &["s-ssh", "other-kind"])], &[])),
+        ("missing", doc(vec![svc], vec![item], &[("s", &["s-ssh", "svc-1-ssh-second-pass"])], &[])),
+    ];
+    for (name, body) in cases {
+        let f = t.file(&format!("{}.cbom.json", name.replace(' ', "-")), &body);
+        let o = import(&[&f]);
+        let err = stderr(&o);
+        assert_eq!(code(&o), 4, "{name}: {err}");
+        let row = block(&err, "[CHECK] NOT RATED items not rated 1");
+        assert!(row.contains("1 item(s) this service lists were not rated"), "{name}: {row}");
+    }
+}
+
+#[test]
+fn a_service_listing_too_many_items_is_not_rated() {
+    let t = Temp::new("cbom-too-many");
+    let (svc, item) = interim_ssh();
+    let items: Vec<Value> = (0..40).map(|i| { let mut c = item.clone(); c["bom-ref"] = json!(format!("i{i}")); c }).collect();
+    let refs: Vec<String> = (0..40).map(|i| format!("i{i}")).collect();
+    let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+    let f = t.file("many.cbom.json", &doc(vec![svc], items, &[("s", &refs)], &[]));
+    let o = import(&[&f]);
+    let err = stderr(&o);
+    assert_eq!(code(&o), 4, "{err}");
+    block(&err, "[CHECK] NOT RATED items more than 16");
+    assert!(!err.contains("kex_algorithms"), "no item of the service is rated: {err}");
+}
+
+#[test]
 fn refused_cbom_files_say_why() {
     let t = Temp::new("cbom-refused");
     let cases = [
@@ -334,7 +374,8 @@ fn a_cbom_cut_anywhere_gives_one_not_scanned_line() {
     let after_marker = whole.windows(marker.len()).position(|w| w == marker).unwrap() + marker.len();
     let p = t.path("cut.cbom.json");
     let path = p.to_string_lossy().into_owned();
-    for i in 0..200 {
+    // Every cut is checked against the reader in the cdx tests; here three go through the program.
+    for i in [1, 100, 199] {
         let cut = whole.len() * i / 200;
         std::fs::write(&p, &whole[..cut]).unwrap();
         let o = import(&[&path]);

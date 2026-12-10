@@ -76,7 +76,9 @@ pub fn cbom(data: &[u8]) {
     let Ok(bom) = read::parse(data) else { return };
     let linked = read::link(&bom);
     bom.coverage().for_each(drop);
-    for (service, _) in &linked.services {
+    for listed in &linked.services {
+        let service = listed.service;
+        assert!(listed.items.len() <= read::MAX_ITEMS, "more items than a service may have");
         let place = service.place();
         check_place(&place);
         assert!(service.label(&place).starts_with(&place), "label does not start with the place: {place:?}");

@@ -23,13 +23,18 @@ pub const PEM: &str = "pqchunter:pem";
 const MAX_TEXT: usize = 300;
 const SPEC_VERSIONS: [&str; 2] = ["1.6", "1.7"];
 /// List entries in the whole file, all lists together.
-const MAX_ENTRIES: usize = 1_000_000;
-const MAX_SERVICES: usize = 100_000;
+pub const MAX_ENTRIES: usize = 1_000_000;
+/// Services in one file. Each service rated costs memory for its rows, so a file of more is
+/// refused rather than read.
+pub const MAX_SERVICES: usize = 10_000;
+/// Own items rated per service. A real service has at most 8 (one SSH item, or TLS versions
+/// and certificates); a service with more is not rated.
+pub const MAX_ITEMS: usize = 16;
 /// Prefix of the scan coverage counts in `metadata.properties`.
 pub const COVERAGE: &str = "pqchunter:scan:";
 
 const BUDGET_TEXT: &str = "more than 1,000,000 list entries; split the scan";
-const SERVICES_TEXT: &str = "more than 100,000 services; split the scan";
+const SERVICES_TEXT: &str = "more than 10,000 services; split the scan";
 const NOT_CYCLONEDX: &str = "not a CycloneDX document: bomFormat must be \"CycloneDX\"";
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 const BOM_FORMAT: &[u8] = b"\"bomFormat\"";
@@ -123,13 +128,26 @@ struct Dependency<'a> {
 
 /// The services of a file with the items each one alone lists, and what was left out.
 pub struct Linked<'b, 'a> {
-    /// Each service that alone lists at least one readable item in dependsOn, with those items
-    /// (file order). A service with none is not here; it is only counted in `bare`.
-    pub services: Vec<(&'b Service<'a>, Vec<&'b Component<'a>>)>,
-    /// Cryptographic items not rated: not linked, linked by more than one service, or of a kind not read.
+    /// Each service that lists at least one item in dependsOn, in file order. A service that
+    /// lists none is not here; it is only counted in `bare`.
+    pub services: Vec<Listed<'b, 'a>>,
+    /// Cryptographic items not rated: not linked, linked by more than one service, of a kind not
+    /// read, or sharing their bom-ref with another item.
     pub unread: usize,
-    /// Services with no readable item of their own (left out of `services`).
+    /// Services that list no item (left out of `services`).
     pub bare: usize,
+}
+
+/// One service and what its dependsOn names.
+pub struct Listed<'b, 'a> {
+    pub service: &'b Service<'a>,
+    /// The readable items only this service lists, in dependsOn order; empty when `too_many`.
+    pub items: Vec<&'b Component<'a>>,
+    /// dependsOn entries that name no item of its own: an item another service also lists, a
+    /// bom-ref two items share, a cryptographic item of a kind not read, or a bom-ref nothing has.
+    pub not_rated: usize,
+    /// It lists more than `MAX_ITEMS` items of its own, so none of them is rated.
+    pub too_many: bool,
 }
 
 // ---------- the entry budget ----------
@@ -464,44 +482,90 @@ const NO_OWNER: u32 = u32::MAX;
 const SHARED: u32 = u32::MAX - 1;
 /// The item is already in its service's list.
 const TAKEN: u32 = u32::MAX - 2;
+/// In the item index: two or more items have this bom-ref, so none of them is read.
+const REPEATED: u32 = u32::MAX;
+
+/// What one dependsOn entry of a service names.
+#[derive(Clone, Copy)]
+enum Named {
+    /// A readable item with its own bom-ref: its index.
+    Item(u32),
+    /// Not a cryptographic item (another service, or a component without cryptoProperties such
+    /// as a library), so not counted.
+    Other,
+    /// A cryptographic item that cannot be rated, or a bom-ref no component or service has.
+    Unrated,
+}
+
+/// The bom-refs of a file: items (index, or `REPEATED`) and services.
+struct Refs<'s> {
+    items: HashMap<&'s str, u32>,
+    services: HashMap<&'s str, u32>,
+}
+
+impl Refs<'_> {
+    fn named(&self, bom: &Bom<'_>, r: &str) -> Named {
+        match self.items.get(r) {
+            Some(&REPEATED) => Named::Unrated,
+            Some(&i) => named_item(&bom.components.0[i as usize], i),
+            None if self.services.contains_key(r) => Named::Other,
+            None => Named::Unrated,
+        }
+    }
+}
+
+fn named_item(c: &Component<'_>, i: u32) -> Named {
+    match (c.readable(), c.crypto.is_some()) {
+        (true, _) => Named::Item(i),
+        (false, true) => Named::Unrated,
+        (false, false) => Named::Other,
+    }
+}
 
 /// Links each service to its items; an item listed by two or more services goes to none.
 pub fn link<'b, 'a>(bom: &'b Bom<'a>) -> Linked<'b, 'a> {
-    let items = index(bom.components.0.iter().map(|c| c.readable().then_some(&*c.bom_ref)));
-    let services = index(bom.services.0.iter().map(|s| Some(&*s.bom_ref)));
-    let mut owner = owners(bom, &items, &services);
-    let lists = collect(bom, &items, &services, &mut owner);
-    finish(bom, lists)
+    let refs = Refs {
+        items: item_index(bom.components.0.iter().map(|c| &*c.bom_ref)),
+        services: service_index(bom.services.0.iter().map(|s| &*s.bom_ref)),
+    };
+    let mut owner = owners(bom, &refs);
+    let lists = collect(bom, &refs, &mut owner);
+    let taken = owner.iter().filter(|o| **o == TAKEN).count();
+    finish(bom, lists, taken)
 }
 
-/// A map from each non-empty bom-ref to its index in the list; the first copy wins.
-fn index<'b, I: ExactSizeIterator<Item = Option<&'b str>>>(refs: I) -> HashMap<&'b str, u32> {
+/// A map from each non-empty bom-ref to its index in the list; `REPEATED` for a bom-ref given
+/// to two or more items, so no copy is ever taken for another.
+fn item_index<'b, I: ExactSizeIterator<Item = &'b str>>(refs: I) -> HashMap<&'b str, u32> {
     let mut map = HashMap::with_capacity(refs.len());
-    for (i, r) in (0u32..).zip(refs) {
-        if let Some(r) = r.filter(|r| !r.is_empty()) {
-            map.entry(r).or_insert(i);
-        }
+    for (i, r) in (0u32..).zip(refs).filter(|(_, r)| !r.is_empty()) {
+        map.entry(r).and_modify(|at| *at = REPEATED).or_insert(i);
     }
     map
 }
 
-/// The dependencies of services: (service index, item indexes), in file order.
-fn service_deps<'s>(
-    bom: &'s Bom<'_>,
-    items: &'s HashMap<&str, u32>,
-    services: &'s HashMap<&str, u32>,
-) -> impl Iterator<Item = (u32, impl Iterator<Item = u32> + 's)> + 's {
+/// A map from each non-empty service bom-ref to its index; the first copy wins.
+fn service_index<'b, I: ExactSizeIterator<Item = &'b str>>(refs: I) -> HashMap<&'b str, u32> {
+    let mut map = HashMap::with_capacity(refs.len());
+    for (i, r) in (0u32..).zip(refs).filter(|(_, r)| !r.is_empty()) {
+        map.entry(r).or_insert(i);
+    }
+    map
+}
+
+/// The dependencies of services: (service index, what each dependsOn entry names), in file order.
+fn service_deps<'s>(bom: &'s Bom<'_>, refs: &'s Refs<'_>) -> impl Iterator<Item = (u32, impl Iterator<Item = Named> + 's)> + 's {
     bom.dependencies.0.iter().filter_map(move |dep| {
-        let svc = *services.get(&*dep.of)?;
-        Some((svc, dep.depends_on.0.iter().filter_map(move |d| items.get(&**d).copied())))
+        let svc = *refs.services.get(&*dep.of)?;
+        Some((svc, dep.depends_on.0.iter().map(move |d| refs.named(bom, d))))
     })
 }
 
 /// The one service that lists each item, `NO_OWNER` or `SHARED`.
-fn owners(bom: &Bom<'_>, items: &HashMap<&str, u32>, services: &HashMap<&str, u32>) -> Vec<u32> {
+fn owners(bom: &Bom<'_>, refs: &Refs<'_>) -> Vec<u32> {
     let mut owner = vec![NO_OWNER; bom.components.0.len()];
-    for (svc, list) in service_deps(bom, items, services) {
-        for item in list {
+    for (svc, list) in service_deps(bom, refs) {
+        for item in list.filter_map(|n| if let Named::Item(i) = n { Some(i) } else { None }) {
             let slot = &mut owner[item as usize];
             *slot = if *slot == NO_OWNER || *slot == svc { svc } else { SHARED };
         }
@@ -509,36 +573,71 @@ fn owners(bom: &Bom<'_>, items: &HashMap<&str, u32>, services: &HashMap<&str, u3
     owner
 }
 
-/// Each service's own items, in dependsOn order; each item once.
-fn collect<'b, 'a>(
-    bom: &'b Bom<'a>,
-    items: &HashMap<&str, u32>,
-    services: &HashMap<&str, u32>,
-    owner: &mut [u32],
-) -> Vec<Vec<&'b Component<'a>>> {
-    let mut lists: Vec<Vec<&Component<'a>>> = Vec::new();
-    lists.resize_with(bom.services.0.len(), Vec::new);
-    for (svc, list) in service_deps(bom, items, services) {
-        for item in list {
-            if owner[item as usize] == svc {
-                owner[item as usize] = TAKEN;
-                lists[svc as usize].push(&bom.components.0[item as usize]);
+/// What one service lists, while the dependencies are read.
+struct Own<'b, 'a> {
+    items: Vec<&'b Component<'a>>,
+    not_rated: usize,
+    too_many: bool,
+}
+
+impl<'b, 'a> Own<'b, 'a> {
+    /// Adds one item of its own; past `MAX_ITEMS` the list is dropped and the service marked.
+    fn take(&mut self, item: &'b Component<'a>) {
+        if self.too_many {
+            return;
+        }
+        if self.items.len() == MAX_ITEMS {
+            self.too_many = true;
+            self.items = Vec::new();
+            return;
+        }
+        self.items.push(item);
+    }
+
+    fn lists_something(&self) -> bool {
+        !self.items.is_empty() || self.not_rated > 0 || self.too_many
+    }
+}
+
+/// Each service's own items, in dependsOn order, each item once, and the count of entries that
+/// name no item of its own.
+fn collect<'b, 'a>(bom: &'b Bom<'a>, refs: &Refs<'_>, owner: &mut [u32]) -> Vec<Own<'b, 'a>> {
+    let mut lists: Vec<Own<'b, 'a>> = Vec::new();
+    lists.resize_with(bom.services.0.len(), || Own { items: Vec::new(), not_rated: 0, too_many: false });
+    for (svc, list) in service_deps(bom, refs) {
+        let own = &mut lists[svc as usize];
+        for named in list {
+            match named {
+                Named::Item(i) => take_item(bom, own, &mut owner[i as usize], svc, i),
+                Named::Other => {}
+                Named::Unrated => own.not_rated += 1,
             }
         }
     }
     lists
 }
 
-/// Keeps the services with items, in file order, and counts what was left out.
-fn finish<'b, 'a>(bom: &'b Bom<'a>, lists: Vec<Vec<&'b Component<'a>>>) -> Linked<'b, 'a> {
-    let mut services = Vec::new();
-    let mut taken = 0;
-    for (svc, list) in bom.services.0.iter().zip(lists) {
-        taken += list.len();
-        if !list.is_empty() {
-            services.push((svc, list));
-        }
+/// One item a service lists: its own (taken once), or shared with another service.
+fn take_item<'b, 'a>(bom: &'b Bom<'a>, own: &mut Own<'b, 'a>, slot: &mut u32, svc: u32, item: u32) {
+    if *slot == svc {
+        *slot = TAKEN;
+        own.take(&bom.components.0[item as usize]);
+    } else if *slot == SHARED {
+        own.not_rated += 1;
     }
+}
+
+/// Keeps the services that list something, in file order, and counts what was left out.
+/// `taken`: items that went to their one service (an item can be taken only once).
+fn finish<'b, 'a>(bom: &'b Bom<'a>, lists: Vec<Own<'b, 'a>>, taken: usize) -> Linked<'b, 'a> {
+    let services: Vec<Listed<'b, 'a>> = bom
+        .services
+        .0
+        .iter()
+        .zip(lists)
+        .filter(|(_, own)| own.lists_something())
+        .map(|(service, own)| Listed { service, items: own.items, not_rated: own.not_rated, too_many: own.too_many })
+        .collect();
     let crypto = bom.components.0.iter().filter(|c| c.crypto.is_some()).count();
     let bare = bom.services.0.len() - services.len();
     Linked { services, unread: crypto - taken, bare }
@@ -618,9 +717,9 @@ impl Suite<'_> {
 }
 
 impl Service<'_> {
-    /// The first two endpoints of the form `<scheme>://` (scheme of 2 or more characters, no
-    /// backslash, no control character), as written and joined by ", "; else "service <bom-ref>"
-    /// with each backslash and control character of the bom-ref replaced by `_`.
+    /// The first two endpoints of the form `scheme://host:port` (see `is_place`), as written and
+    /// joined by ", "; else "service <bom-ref>" with each backslash and control character of the
+    /// bom-ref replaced by `_`.
     pub fn place(&self) -> String {
         let mut kept = self.endpoints.0.iter().map(|e| &**e).filter(|e| is_place(e)).take(2);
         match (kept.next(), kept.next()) {
@@ -649,13 +748,31 @@ impl Service<'_> {
     }
 }
 
-/// `[a-z][a-z0-9+.-]+://` at the start, no backslash and no control character anywhere.
+/// `scheme://host:port` and nothing more: a scheme of `[a-z][a-z0-9+.-]+`, a host that is a
+/// name or IPv4 address (`[A-Za-z0-9._-]`) or a bracketed IPv6 address, and a port from 1 to
+/// 65535. Anything else (a path, a space, a control character) is not shown as a place.
 fn is_place(endpoint: &str) -> bool {
-    let Some((scheme, _)) = endpoint.split_once("://") else { return false };
+    let Some((scheme, rest)) = endpoint.split_once("://") else { return false };
+    let Some((host, port)) = rest.rsplit_once(':') else { return false };
+    is_scheme(scheme) && is_host(host) && is_port(port)
+}
+
+fn is_scheme(scheme: &str) -> bool {
     let mut chars = scheme.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
-    let rest_ok = !chars.as_str().is_empty() && chars.all(is_scheme_char);
-    first_ok && rest_ok && !endpoint.chars().any(|c| c == '\\' || c.is_control())
+    first_ok && !chars.as_str().is_empty() && chars.all(is_scheme_char)
+}
+
+fn is_host(host: &str) -> bool {
+    match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')),
+    }
+}
+
+/// 1 to 65535, digits only.
+fn is_port(port: &str) -> bool {
+    port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p))
 }
 
 /// `_` for a backslash or a control character, so a fallback place never looks like a path or

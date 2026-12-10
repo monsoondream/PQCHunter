@@ -43,7 +43,7 @@ fn kinds(items: &[&Component<'_>]) -> Vec<&'static str> {
 }
 
 fn labels(linked: &Linked<'_, '_>) -> Vec<String> {
-    linked.services.iter().map(|(s, _)| s.label(&s.place())).collect()
+    linked.services.iter().map(|l| l.service.label(&l.service.place())).collect()
 }
 
 /// A protocol or certificate item with the given bom-ref.
@@ -80,7 +80,7 @@ fn ssh_example_reads() {
     let linked = read::link(&bom);
     assert_eq!((linked.unread, linked.bare), (0, 0));
     assert_eq!(linked.services.len(), 1);
-    let (svc, items) = &linked.services[0];
+    let read::Listed { service: svc, items, .. } = &linked.services[0];
     assert_eq!(svc.place(), "ssh://192.0.2.10:22, ssh://host.example.test:22");
     assert_eq!(svc.label(&svc.place()), "ssh://192.0.2.10:22, ssh://host.example.test:22 (ssh, OpenSSH 10.2p1)");
     assert_eq!(kinds(items), ["ssh"]);
@@ -109,7 +109,7 @@ fn tls_example_reads() {
     let linked = read::link(&bom);
     assert_eq!((linked.unread, linked.bare), (0, 0));
     assert_eq!(labels(&linked), ["tls://192.0.2.20:443 (https, nginx 1.28.3)"]);
-    let items = &linked.services[0].1;
+    let items = &linked.services[0].items;
     assert_eq!(kinds(items), ["tls", "tls"]);
     assert_eq!((items[0].version(), items[1].version()), ("1.2", "1.3"));
     let suites: Vec<(&str, Vec<&str>)> = items
@@ -133,7 +133,7 @@ fn cert_example_reads_the_public_fixture() {
     let linked = read::link(&bom);
     assert_eq!((linked.unread, linked.bare), (0, 0));
     assert_eq!(labels(&linked), ["tls://192.0.2.30:8443 (https)"]);
-    let items = &linked.services[0].1;
+    let items = &linked.services[0].items;
     assert_eq!(kinds(items), ["tls", "cert"]);
     assert_eq!(items[0].version(), "");
     assert!(items[0].suites().is_empty());
@@ -219,22 +219,22 @@ fn unknown_fields_are_skipped() {
     let bom = parse(text);
     let linked = read::link(&bom);
     assert_eq!(labels(&linked), ["tls://a:1 (n)"]);
-    assert_eq!(linked.services[0].1[0].suites()[0].name(), "TLS_AES_256_GCM_SHA384");
+    assert_eq!(linked.services[0].items[0].suites()[0].name(), "TLS_AES_256_GCM_SHA384");
 }
 
 #[test]
 fn escaped_strings_are_read() {
     let text = doc(
-        r#""services":[{"bom-ref":"s\u0031","name":"a\"b","endpoints":["tls://h\u002ftest:1"]}],
+        r#""services":[{"bom-ref":"s\u0031","name":"a\"b","endpoints":["tls://h\u002etest:1"]}],
            "components":[{"bom-ref":"c\n","cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"tl\u0073","version":"1.\u0033"}}}],
            "dependencies":[{"ref":"s1","dependsOn":["c\n"]}]"#,
     );
     let bom = parse(&text);
     let linked = read::link(&bom);
     assert_eq!(linked.services.len(), 1);
-    let (svc, items) = &linked.services[0];
-    assert_eq!(svc.place(), "tls://h/test:1");
-    assert_eq!(svc.label(&svc.place()), "tls://h/test:1 (a\"b)");
+    let read::Listed { service: svc, items, .. } = &linked.services[0];
+    assert_eq!(svc.place(), "tls://h.test:1");
+    assert_eq!(svc.label(&svc.place()), "tls://h.test:1 (a\"b)");
     assert!(matches!(items[0].kind(), Kind::Tls));
     assert_eq!(items[0].version(), "1.3");
 }
@@ -295,8 +295,10 @@ fn null_for_an_optional_object_reads_as_absent() {
     let bom = parse(&text);
     assert_eq!(bom.coverage().count(), 0);
     let linked = read::link(&bom);
-    assert!(linked.services.is_empty());
-    assert_eq!((linked.unread, linked.bare), (1, 1));
+    // c has no cryptoProperties, so it is not an item; d is one of a kind not read.
+    assert_eq!(linked.services.len(), 1);
+    assert_eq!((linked.services[0].items.len(), linked.services[0].not_rated), (0, 1));
+    assert_eq!((linked.unread, linked.bare), (1, 0));
     // null is still refused where text is wanted.
     assert!(read::parse(doc(r#""services":[{"bom-ref":null}]"#).as_bytes()).is_err());
 }
@@ -430,17 +432,24 @@ fn kind_comes_from_asset_type_and_protocol_type_only() {
     let bom = parse(&text);
     let linked = read::link(&bom);
     let got: Vec<(String, Vec<&str>)> =
-        linked.services.iter().map(|(s, items)| (s.label(&s.place()), kinds(items))).collect();
+        linked.services.iter().map(|l| (l.service.label(&l.service.place()), kinds(&l.items))).collect();
     assert_eq!(
         got,
         [
             ("service s-a (a)".to_string(), vec!["ssh"]),
             ("service s-b (b)".to_string(), vec!["tls"]),
             ("service s-c (c)".to_string(), vec!["cert"]),
+            ("service s-d (d)".to_string(), vec![]),
+            ("service s-e (e)".to_string(), vec![]),
+            ("service s-f (f)".to_string(), vec![]),
+            ("service s-g (g)".to_string(), vec![]),
+            ("service s-h (h)".to_string(), vec![]),
+            ("service s-i (i)".to_string(), vec![]),
         ]
     );
-    // d to i have cryptoProperties but a kind that is not read.
-    assert_eq!((linked.unread, linked.bare), (6, 6));
+    // d to i have cryptoProperties but a kind that is not read: each service has one item not rated.
+    assert!(linked.services[3..].iter().all(|l| l.not_rated == 1));
+    assert_eq!((linked.unread, linked.bare), (6, 0));
 }
 
 #[test]
@@ -458,7 +467,7 @@ fn version_is_empty_when_absent() {
     let text = bom_of(&[service("s", "x")], &[item("c", "protocol", Some("tls"))], &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    let comp = linked.services[0].1[0];
+    let comp = linked.services[0].items[0];
     assert_eq!(comp.version(), "");
     assert!(comp.suites().is_empty());
     assert_eq!(comp.properties_with("").count(), 0);
@@ -471,7 +480,7 @@ fn suites_without_groups_or_name() {
     let text = bom_of(&[service("s", "x")], &[comp.into()], &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    let suites = linked.services[0].1[0].suites();
+    let suites = linked.services[0].items[0].suites();
     assert_eq!(suites.len(), 3);
     assert_eq!((suites[0].name(), suites[0].groups().count()), ("TLS_A", 0));
     assert_eq!(suites[1].name(), "");
@@ -487,7 +496,7 @@ fn properties_with_keeps_file_order_and_strips_the_prefix() {
     let text = bom_of(&[service("s", "x")], &[comp.into()], &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    let comp = linked.services[0].1[0];
+    let comp = linked.services[0].items[0];
     let got: Vec<(&str, &str)> = comp.properties_with(SSH_LIST).collect();
     assert_eq!(
         got,
@@ -503,36 +512,6 @@ fn prefix_constants() {
 }
 
 // ---------- link ----------
-
-#[test]
-fn one_item_listed_by_100000_services_goes_to_none_in_linear_time() {
-    let n = 100_000;
-    let mut text = String::with_capacity(n * 64);
-    text.push_str(r#"{"bomFormat":"CycloneDX","specVersion":"1.7","components":["#);
-    text.push_str(&item("c", "protocol", Some("ssh")));
-    text.push_str(r#"],"services":["#);
-    for i in 0..n {
-        if i > 0 {
-            text.push(',');
-        }
-        text.push_str(&format!(r#"{{"bom-ref":"s{i}"}}"#));
-    }
-    text.push_str(r#"],"dependencies":["#);
-    for i in 0..n {
-        if i > 0 {
-            text.push(',');
-        }
-        text.push_str(&format!(r#"{{"ref":"s{i}","dependsOn":["c"]}}"#));
-    }
-    text.push_str("]}");
-    let bom = parse(&text);
-    let start = Instant::now();
-    let linked = read::link(&bom);
-    let took = start.elapsed();
-    assert!(linked.services.is_empty());
-    assert_eq!((linked.unread, linked.bare), (1, n));
-    assert!(took < Duration::from_secs(1), "link took {took:?}");
-}
 
 #[test]
 fn services_and_no_crypto_items() {
@@ -556,25 +535,16 @@ fn one_ssh_service_and_two_bare_ones() {
 }
 
 #[test]
-fn a_shared_item_leaves_both_services_bare() {
-    let svcs = [service("a", "x"), service("b", "y")];
-    let text = bom_of(&svcs, &[item("t", "protocol", Some("tls"))], &[dep("a", &["t"]), dep("b", &["t"])]);
-    let bom = parse(&text);
-    let linked = read::link(&bom);
-    assert!(linked.services.is_empty());
-    assert_eq!((linked.unread, linked.bare), (1, 2));
-}
-
-#[test]
 fn a_shared_item_does_not_take_the_other_items() {
     let svcs = [service("a", "x"), service("b", "y")];
     let comps = [item("t", "protocol", Some("tls")), item("own", "certificate", None)];
     let text = bom_of(&svcs, &comps, &[dep("a", &["t", "own"]), dep("b", &["t"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    assert_eq!(labels(&linked), ["service a (x)"]);
-    assert_eq!(kinds(&linked.services[0].1), ["cert"]);
-    assert_eq!((linked.unread, linked.bare), (1, 1));
+    assert_eq!(labels(&linked), ["service a (x)", "service b (y)"]);
+    assert_eq!(kinds(&linked.services[0].items), ["cert"]);
+    assert!(linked.services[1].items.is_empty());
+    assert_eq!((linked.unread, linked.bare), (1, 0));
     assert_eq!(bom.service_count(), 2);
 }
 
@@ -588,7 +558,7 @@ fn an_item_listed_twice_by_one_service_is_linked_once() {
     let bom = parse(&text);
     let linked = read::link(&bom);
     assert_eq!(linked.services.len(), 1);
-    assert_eq!(linked.services[0].1.len(), 1);
+    assert_eq!(linked.services[0].items.len(), 1);
     assert_eq!((linked.unread, linked.bare), (0, 0));
 }
 
@@ -598,7 +568,7 @@ fn two_dependency_entries_of_one_service_add_up() {
     let text = bom_of(&[service("a", "x")], &comps, &[dep("a", &["t"]), dep("a", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    assert_eq!(kinds(&linked.services[0].1), ["tls", "cert"]);
+    assert_eq!(kinds(&linked.services[0].items), ["tls", "cert"]);
 }
 
 #[test]
@@ -646,14 +616,14 @@ fn missing_and_unknown_refs_do_not_panic() {
 }
 
 #[test]
-fn the_first_copy_of_a_repeated_bom_ref_wins() {
-    let comps = [item("c", "protocol", Some("ssh")), item("c", "protocol", Some("tls"))];
+fn the_first_copy_of_a_repeated_service_bom_ref_wins() {
+    let comps = [item("c", "protocol", Some("ssh"))];
     let svcs = [service("s", "first"), service("s", "second")];
     let text = bom_of(&svcs, &comps, &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
     assert_eq!(labels(&linked), ["service s (first)"]);
-    assert_eq!(kinds(&linked.services[0].1), ["ssh"]);
+    assert_eq!(kinds(&linked.services[0].items), ["ssh"]);
     assert_eq!(linked.bare, 1);
 }
 
@@ -674,14 +644,14 @@ fn place_of(endpoints: &[&str]) -> String {
     let text = bom_of(&[svc], &[item("c", "certificate", None)], &[dep("svc-9", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    linked.services[0].0.place()
+    linked.services[0].service.place()
 }
 
 #[test]
 fn place_joins_the_first_two_endpoints() {
     assert_eq!(place_of(&["tls://a:1"]), "tls://a:1");
     assert_eq!(place_of(&["tls://a:1", "ssh://b:2", "tls://c:3"]), "tls://a:1, ssh://b:2");
-    assert_eq!(place_of(&["svn+ssh://a", "x-y.z://b"]), "svn+ssh://a, x-y.z://b");
+    assert_eq!(place_of(&["svn+ssh://a:1", "x-y.z://[2001:db8::1]:2"]), "svn+ssh://a:1, x-y.z://[2001:db8::1]:2");
 }
 
 #[test]
@@ -699,6 +669,8 @@ fn place_skips_paths_and_bad_endpoints() {
         "1x://digit",
         "-x://dash",
         "tls:/one-slash",
+        "tls://a:1/path",
+        "ssh://h:22 (x): PASS (9 PASS); /etc/ssh/sshd_config",
         "tls",
         "",
         " tls://space",
@@ -723,12 +695,12 @@ fn a_fallback_place_holds_no_backslash_or_control_character() {
     let text = bom_of(&[svc], &[item("c", "certificate", None)], &[dep(r, &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    assert_eq!(linked.services[0].0.place(), "service C:_x_[31m___host");
+    assert_eq!(linked.services[0].service.place(), "service C:_x_[31m___host");
 }
 
 #[test]
 fn place_cuts_long_endpoints() {
-    let long = format!("ssh://{}", "a".repeat(400));
+    let long = format!("ssh://{}:22", "a".repeat(400));
     let place = place_of(&[&long, &long]);
     let cut = format!("ssh://{}", "a".repeat(294));
     assert!(place.starts_with(&cut), "{place}");
@@ -743,7 +715,7 @@ fn place_cuts_a_long_bom_ref() {
     let text = bom_of(&[format!(r#"{{"bom-ref":"{r}"}}"#)], &[item("c", "certificate", None)], &[dep(&r, &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    let place = linked.services[0].0.place();
+    let place = linked.services[0].service.place();
     assert!(place.starts_with(&format!("service {}", "r".repeat(300))), "{place}");
     assert!(!place.contains(&"r".repeat(301)));
 }
@@ -760,7 +732,7 @@ fn label_of(name: Option<&str>, version: Option<&str>) -> String {
     let text = bom_of(&[svc], &[item("c", "certificate", None)], &[dep("s", &["c"])]);
     let bom = parse(&text);
     let linked = read::link(&bom);
-    linked.services[0].0.label(&linked.services[0].0.place())
+    linked.services[0].service.label(&linked.services[0].service.place())
 }
 
 #[test]
@@ -849,7 +821,7 @@ fn coverage_is_read_from_metadata_only() {
 // ---------- budgets ----------
 
 const BUDGET_TEXT: &str = "more than 1,000,000 list entries; split the scan";
-const SERVICES_TEXT: &str = "more than 100,000 services; split the scan";
+const SERVICES_TEXT: &str = "more than 10,000 services; split the scan";
 
 fn repeat_joined(entry: &str, n: usize) -> String {
     let mut s = String::with_capacity(n * (entry.len() + 1));
@@ -892,14 +864,14 @@ fn spread(total: usize, extra_in: &str) -> String {
 
 #[test]
 fn one_million_entries_over_several_lists_are_read() {
-    let text = spread(1_000_000, "tlsGroups");
+    let text = spread(read::MAX_ENTRIES, "tlsGroups");
     parse(&text);
 }
 
 #[test]
 fn one_entry_over_the_budget_is_refused_in_any_list() {
     for list in ["endpoints", "dependsOn", "metadata", "tlsGroups", "properties"] {
-        let text = spread(1_000_001, list);
+        let text = spread(read::MAX_ENTRIES + 1, list);
         assert_eq!(refused(&text), BUDGET_TEXT, "{list}");
     }
 }
@@ -907,19 +879,19 @@ fn one_entry_over_the_budget_is_refused_in_any_list() {
 #[test]
 fn the_budget_counts_top_level_lists_too() {
     // 1,000,001 components, no other list.
-    let text = doc(&format!(r#""components":[{}]"#, repeat_joined("{}", 1_000_001)));
+    let text = doc(&format!(r#""components":[{}]"#, repeat_joined("{}", read::MAX_ENTRIES + 1)));
     assert_eq!(refused(&text), BUDGET_TEXT);
     let text = doc(&format!(
         r#""dependencies":[{}],"components":[{}]"#,
-        repeat_joined("{}", 500_000),
-        repeat_joined("{}", 500_001)
+        repeat_joined("{}", read::MAX_ENTRIES / 2),
+        repeat_joined("{}", read::MAX_ENTRIES / 2 + 1)
     ));
     assert_eq!(refused(&text), BUDGET_TEXT);
 }
 
 #[test]
 fn the_budget_starts_again_for_each_file() {
-    let text = spread(900_000, "endpoints");
+    let text = spread(read::MAX_ENTRIES * 9 / 10, "endpoints");
     parse(&text);
     parse(&text);
     parse(&text);
@@ -927,14 +899,14 @@ fn the_budget_starts_again_for_each_file() {
 
 #[test]
 fn the_budget_is_reset_after_a_refused_file() {
-    let over = spread(1_000_001, "dependsOn");
+    let over = spread(read::MAX_ENTRIES + 1, "dependsOn");
     assert_eq!(refused(&over), BUDGET_TEXT);
-    parse(&spread(1_000_000, "dependsOn"));
+    parse(&spread(read::MAX_ENTRIES, "dependsOn"));
 }
 
 #[test]
 fn files_on_other_threads_have_their_own_budget() {
-    let text = spread(800_000, "metadata");
+    let text = spread(read::MAX_ENTRIES * 8 / 10, "metadata");
     std::thread::scope(|s| {
         let a = s.spawn(|| read::parse(text.as_bytes()).is_ok());
         let b = s.spawn(|| read::parse(text.as_bytes()).is_ok());
@@ -947,13 +919,100 @@ fn services(n: usize) -> String {
 }
 
 #[test]
-fn one_hundred_thousand_services_are_read() {
-    let text = services(100_000);
-    let bom = parse(&text);
-    assert_eq!(read::link(&bom).bare, 100_000);
+fn the_most_services_are_read_and_one_more_is_refused() {
+    let bom_text = services(read::MAX_SERVICES);
+    assert_eq!(read::link(&parse(&bom_text)).bare, read::MAX_SERVICES);
+    assert_eq!(refused(&services(read::MAX_SERVICES + 1)), SERVICES_TEXT);
+}
+
+// ---------- items a service lists that are not rated ----------
+
+/// One linked service: (label, kinds of its own items, items it lists that are not rated,
+/// whether it lists more own items than are read).
+type Seen = (String, Vec<&'static str>, usize, bool);
+
+/// Each linked service, then the unread items and the bare services of the file.
+fn listed(text: &str) -> (Vec<Seen>, usize, usize) {
+    let bom = parse(text);
+    let linked = read::link(&bom);
+    let services = linked
+        .services
+        .iter()
+        .map(|l| (l.service.label(&l.service.place()), kinds(&l.items), l.not_rated, l.too_many))
+        .collect();
+    (services, linked.unread, linked.bare)
+}
+
+fn row(label: &str, kinds: &[&'static str], not_rated: usize) -> Seen {
+    (label.to_string(), kinds.to_vec(), not_rated, false)
 }
 
 #[test]
-fn more_than_100000_services_are_refused() {
-    assert_eq!(refused(&services(100_001)), SERVICES_TEXT);
+fn an_item_another_service_also_lists_is_not_rated_for_either() {
+    let svcs = [service("a", "x"), service("b", "y")];
+    let comps = [item("t", "protocol", Some("tls")), item("own", "certificate", None)];
+    let text = bom_of(&svcs, &comps, &[dep("a", &["t", "own"]), dep("b", &["t"])]);
+    let want = vec![row("service a (x)", &["cert"], 1), row("service b (y)", &[], 1)];
+    assert_eq!(listed(&text), (want, 1, 0));
+}
+
+#[test]
+fn every_copy_of_a_repeated_bom_ref_is_unread() {
+    let comps = [item("c", "protocol", Some("ssh")), item("c", "protocol", Some("tls"))];
+    let text = bom_of(&[service("s", "x")], &comps, &[dep("s", &["c"])]);
+    assert_eq!(listed(&text), (vec![row("service s (x)", &[], 1)], 2, 0));
+}
+
+#[test]
+fn an_item_of_a_kind_not_read_counts_as_not_rated() {
+    let comps = [item("a", "protocol", Some("ssh")), item("b", "protocol", Some("SSH")), item("c", "algorithm", None)];
+    let text = bom_of(&[service("s", "x")], &comps, &[dep("s", &["a", "b", "c"])]);
+    assert_eq!(listed(&text), (vec![row("service s (x)", &["ssh"], 2)], 2, 0));
+}
+
+#[test]
+fn a_bom_ref_that_names_nothing_counts_as_not_rated() {
+    let text = bom_of(&[service("s", "x")], &[item("a", "protocol", Some("ssh"))], &[dep("s", &["a", "second-pass", ""])]);
+    assert_eq!(listed(&text), (vec![row("service s (x)", &["ssh"], 2)], 0, 0));
+}
+
+#[test]
+fn listing_an_own_item_twice_or_another_service_is_not_counted() {
+    let svcs = [service("a", "x"), service("b", "y")];
+    let text = bom_of(&svcs, &[item("t", "protocol", Some("tls"))], &[dep("a", &["t", "t", "b"]), dep("a", &["t"])]);
+    assert_eq!(listed(&text), (vec![row("service a (x)", &["tls"], 0)], 0, 1));
+}
+
+#[test]
+fn a_service_with_more_than_16_own_items_rates_none() {
+    let refs: Vec<String> = (0..17).map(|i| format!("c{i}")).collect();
+    let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+    let comps: Vec<String> = refs.iter().map(|r| item(r, "certificate", None)).collect();
+    let text = bom_of(&[service("s", "x")], &comps, &[dep("s", &refs)]);
+    let (services, unread, bare) = listed(&text);
+    assert_eq!(services, [("service s (x)".to_string(), vec![], 0, true)]);
+    assert_eq!((unread, bare), (0, 0), "its items are told in its own row");
+    let text = bom_of(&[service("s", "x")], &comps[..16], &[dep("s", &refs[..16])]);
+    let (services, _, _) = listed(&text);
+    assert_eq!((services[0].1.len(), services[0].3), (16, false));
+}
+
+#[test]
+fn the_most_services_listing_one_item_link_in_linear_time() {
+    let n = read::MAX_SERVICES;
+    let mut text = String::from(r#"{"bomFormat":"CycloneDX","specVersion":"1.7","components":["#);
+    text.push_str(&item("c", "protocol", Some("ssh")));
+    text.push_str(r#"],"services":["#);
+    text.push_str(&(0..n).map(|i| format!(r#"{{"bom-ref":"s{i}"}}"#)).collect::<Vec<_>>().join(","));
+    text.push_str(r#"],"dependencies":["#);
+    text.push_str(&(0..n).map(|i| format!(r#"{{"ref":"s{i}","dependsOn":["c"]}}"#)).collect::<Vec<_>>().join(","));
+    text.push_str("]}");
+    let bom = parse(&text);
+    let start = Instant::now();
+    let linked = read::link(&bom);
+    let took = start.elapsed();
+    assert_eq!(linked.services.len(), n);
+    assert!(linked.services.iter().all(|l| l.items.is_empty() && l.not_rated == 1));
+    assert_eq!((linked.unread, linked.bare), (1, 0));
+    assert!(took < Duration::from_secs(1), "link took {took:?}");
 }

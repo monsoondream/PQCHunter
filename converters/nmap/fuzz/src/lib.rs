@@ -4,7 +4,7 @@ use nmap_to_cbom::{Facts, Limits, convert};
 use pqchunter_cdx::read;
 
 /// Small limits, so the fuzzer reaches each of them with small inputs.
-pub const SMALL: Limits = Limits { event: 64 << 10, depth: 64, attributes: 32, warn_output: 16 << 20, services: 100_000 };
+pub const SMALL: Limits = Limits { event: 64 << 10, depth: 64, attributes: 32, warn_output: 16 << 20, services: 10_000 };
 
 /// Converts `data`. A refusal is fine; a CBOM that is written must be ASCII, start with
 /// `bomFormat`, hold no private key, and read back in PQCHunter with every item linked to
@@ -26,6 +26,7 @@ pub fn check_names() {
     assert_eq!(nmap_to_cbom::SSH_LIST, read::SSH_LIST, "SSH list prefix");
     assert_eq!(nmap_to_cbom::PEM, read::PEM, "PEM property");
     assert_eq!(nmap_to_cbom::COVERAGE, read::COVERAGE, "scan coverage prefix");
+    assert_eq!(nmap_to_cbom::MAX_SERVICES as usize, read::MAX_SERVICES, "service cap");
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {

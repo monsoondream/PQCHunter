@@ -3,8 +3,8 @@
 use pqchunter_core::advisory::{self as adv, Rule};
 use pqchunter_core::walk;
 use pqchunter_core::{
-    Capability, CertRecord, Collector, CollectorOutput, RiskAssessment, RiskCategory, ScanContext, ScanError,
-    Verdict,
+    Capability, CertRecord, Collector, CollectorOutput, ConfigObservation, RiskAssessment, RiskCategory, ScanContext,
+    ScanError, Verdict,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -279,6 +279,68 @@ fn not_read(out: &mut CollectorOutput, source: &str, why: &str) {
     out.errors.push(ScanError { path: String::from(source), message: String::from(why) });
 }
 
+/// Where read certificates (DER, with the place each came from) go.
+trait Sink {
+    fn keep(&mut self, source: &str, der: Vec<u8>);
+    /// True when it takes no more from the bytes being read, so reading them can stop.
+    fn full(&self) -> bool {
+        false
+    }
+}
+
+/// Every certificate of the files a user names: all are kept.
+impl Sink for Vec<(String, Vec<u8>)> {
+    fn keep(&mut self, source: &str, der: Vec<u8>) {
+        self.push((String::from(source), der));
+    }
+}
+
+/// Most certificates read from one item handed over in memory.
+pub const MAX_CERTS_PER_ITEM: usize = 16;
+/// Most certificates read from all items of one `collect_bytes` call (one network service).
+pub const MAX_CERTS_PER_CALL: usize = 32;
+
+/// Certificates handed over in memory (from a file anyone can write): each one kept once, at
+/// most `MAX_CERTS_PER_ITEM` from one item and `MAX_CERTS_PER_CALL` in all, so a flood of
+/// certificates costs little time and memory.
+#[derive(Default)]
+struct Capped {
+    certs: Vec<(String, Vec<u8>)>,
+    /// Certificate blocks met, copies included, so an item of copies is not "no certificate".
+    met: usize,
+    /// How many more the current item may add.
+    room: usize,
+    /// The current item has a certificate past its room.
+    item_full: bool,
+}
+
+impl Capped {
+    fn start_item(&mut self) {
+        self.room = MAX_CERTS_PER_ITEM.min(MAX_CERTS_PER_CALL - self.certs.len());
+        self.item_full = false;
+    }
+}
+
+impl Sink for Capped {
+    fn keep(&mut self, source: &str, der: Vec<u8>) {
+        self.met += 1;
+        // At most MAX_CERTS_PER_CALL kept, so this look-up is short.
+        if self.certs.iter().any(|(_, d)| *d == der) {
+            return;
+        }
+        if self.room == 0 {
+            self.item_full = true;
+            return;
+        }
+        self.room -= 1;
+        self.certs.push((String::from(source), der));
+    }
+
+    fn full(&self) -> bool {
+        self.item_full
+    }
+}
+
 /// Reads the certificates (DER) in one file into `found`; records files that cannot be read.
 /// `named`: the user named this file, or its content says it is a certificate, so a file with
 /// nothing readable is an error.
@@ -293,11 +355,11 @@ fn read_cert_file(source: &str, path: &Path, out: &mut CollectorOutput, named: b
 /// blocks are kept; any other block (such as a private key) is never parsed, stored or written.
 /// `named`: bytes with nothing readable are an error. A whole DER file given as owned bytes is
 /// kept as it is, not copied.
-fn certs_in(source: &str, bytes: Cow<'_, [u8]>, out: &mut CollectorOutput, named: bool, found: &mut Vec<(String, Vec<u8>)>) {
+fn certs_in(source: &str, bytes: Cow<'_, [u8]>, out: &mut CollectorOutput, named: bool, found: &mut dyn Sink) {
     if has_pem_header(&bytes) {
         pem_certs(source, &bytes, out, found);
     } else if X509Certificate::from_der(&bytes).is_ok() {
-        found.push((String::from(source), bytes.into_owned()));
+        found.keep(source, bytes.into_owned());
     } else if starts_like_pkcs7(&bytes) {
         bundle_certificates(&bytes, source, out, found);
     } else if named {
@@ -305,9 +367,10 @@ fn certs_in(source: &str, bytes: Cow<'_, [u8]>, out: &mut CollectorOutput, named
     }
 }
 
-/// Reads the PEM blocks in `text` one by one, up to the first one that cannot be read.
-fn pem_certs(source: &str, mut text: &[u8], out: &mut CollectorOutput, found: &mut Vec<(String, Vec<u8>)>) {
-    while has_pem_header(text) {
+/// Reads the PEM blocks in `text` one by one, up to the first one that cannot be read or until
+/// `found` takes no more.
+fn pem_certs(source: &str, mut text: &[u8], out: &mut CollectorOutput, found: &mut dyn Sink) {
+    while !found.full() && has_pem_header(text) {
         let Ok((rem, pem)) = parse_x509_pem(text) else {
             return not_read(out, source, "a PEM block could not be read");
         };
@@ -320,9 +383,9 @@ fn pem_certs(source: &str, mut text: &[u8], out: &mut CollectorOutput, found: &m
 }
 
 /// Keeps a certificate block, or the certificates of a PKCS#7 block; any other block is dropped.
-fn keep_block(source: &str, pem: x509_parser::pem::Pem, out: &mut CollectorOutput, found: &mut Vec<(String, Vec<u8>)>) {
+fn keep_block(source: &str, pem: x509_parser::pem::Pem, out: &mut CollectorOutput, found: &mut dyn Sink) {
     if pem.label.contains("CERTIFICATE") {
-        found.push((String::from(source), pem.contents));
+        found.keep(source, pem.contents);
     } else if PKCS7_LABELS.contains(&pem.label.as_str()) {
         bundle_certificates(&pem.contents, source, out, found);
     }
@@ -389,9 +452,9 @@ fn pkcs7_certificates(der: &[u8]) -> Option<Vec<Vec<u8>>> {
 }
 
 /// Adds the certificates of a PKCS#7 bundle; a bundle that cannot be read is reported.
-fn bundle_certificates(der: &[u8], source: &str, out: &mut CollectorOutput, found: &mut Vec<(String, Vec<u8>)>) {
+fn bundle_certificates(der: &[u8], source: &str, out: &mut CollectorOutput, found: &mut dyn Sink) {
     match pkcs7_certificates(der) {
-        Some(certs) if !certs.is_empty() => found.extend(certs.into_iter().map(|c| (String::from(source), c))),
+        Some(certs) if !certs.is_empty() => certs.into_iter().for_each(|c| found.keep(source, c)),
         Some(_) => not_read(out, source, "a PKCS#7 bundle holds no certificate"),
         None => not_read(out, source, "a PKCS#7 bundle could not be read"),
     }
@@ -441,30 +504,86 @@ fn empty_output() -> CollectorOutput {
 /// Error for an item handed over in memory that holds no certificate at all.
 const NO_CERT: &str = "holds no certificate (only CERTIFICATE and PKCS #7 blocks are read)";
 
+/// The row for certificates past the limits of `collect_bytes`.
+const LEFT_OUT: &str = "the file gives more certificates for this service than PQCHunter rates (16 per item, 32 per \
+    service, each copy counted once), so the rest are not rated.";
+
 /// Rates certificates handed over in memory (PEM text or DER), each with the place shown for it.
-/// Signers are looked up among all of them, then in the trust pool.
+/// Signers are looked up among all of them, then in the trust pool. The items are those of one
+/// network service: each certificate is rated once, and past `MAX_CERTS_PER_ITEM` from one item
+/// or `MAX_CERTS_PER_CALL` in all the rest are left out, with one NOT RATED row that says so.
 pub fn collect_bytes(ctx: &ScanContext, items: &[(&str, &[u8])]) -> CollectorOutput {
     let mut out = empty_output();
-    let mut found = Vec::new();
+    let mut found = Capped::default();
+    let mut cut_at: Option<&str> = None;
     for &(place, bytes) in items {
-        let before = (found.len(), out.errors.len());
+        found.start_item();
+        let before = (found.met, out.errors.len());
         certs_in(place, Cow::Borrowed(bytes), &mut out, false, &mut found);
-        if before == (found.len(), out.errors.len()) {
+        if before == (found.met, out.errors.len()) {
             not_read(&mut out, place, NO_CERT);
         }
+        cut_at = cut_at.or(found.item_full.then_some(place));
     }
-    rate_certs(&found, ctx, &mut out);
+    rate_certs(&found.certs, ctx, &mut out);
+    out.config_observations.extend(cut_at.map(left_out));
     out
 }
 
-/// Scanned certificates by subject name (DER bytes), to find an issuer in one lookup.
-type BySubject<'a> = HashMap<&'a [u8], Vec<&'a X509Certificate<'a>>>;
+/// The NOT RATED row for certificates left out at `place`.
+fn left_out(place: &str) -> ConfigObservation {
+    ConfigObservation {
+        source_file: String::from(place),
+        line: None,
+        directive: String::from("certificates"),
+        value: String::from("(over the limit)"),
+        risk: RiskAssessment::not_rated(LEFT_OUT),
+    }
+}
 
-/// The issuer of `cert` among the scanned certificates: its subject is `cert`'s issuer and its
-/// key checks `cert`'s signature.
+/// The issuer of a certificate among the scanned certificates: its subject is the certificate's
+/// issuer and its key checks the certificate's signature.
 /// At most this many signature checks per certificate, so many certificates with one name cannot
 /// make a scan slow. If none of them checks out, the certificate stays NOT RATED (never guessed).
 const MAX_ISSUER_TRIES: usize = 4;
+
+type Certs<'a> = Vec<&'a X509Certificate<'a>>;
+
+/// The scanned certificates by subject name, and by subject name and key ID (none for a
+/// certificate without one), so the candidates for an issuer are found in one or two lookups,
+/// never by going through every certificate with that name.
+#[derive(Default)]
+struct Issuers<'a> {
+    by_subject: HashMap<&'a [u8], Certs<'a>>,
+    by_key: HashMap<(&'a [u8], Option<&'a [u8]>), Certs<'a>>,
+}
+
+impl<'a> Issuers<'a> {
+    fn add(&mut self, c: &'a X509Certificate<'a>) {
+        let subject = c.subject().as_raw();
+        self.by_subject.entry(subject).or_default().push(c);
+        self.by_key.entry((subject, subject_key_id(c))).or_default().push(c);
+    }
+
+    fn list(&self, key: (&'a [u8], Option<&'a [u8]>)) -> &[&'a X509Certificate<'a>] {
+        self.by_key.get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The candidates `may_sign` accepts: with a key ID named, those with that key ID and those
+    /// without one; with none named, every certificate with the issuer's name.
+    fn candidates(&self, cert: &'a X509Certificate<'a>) -> impl Iterator<Item = &&'a X509Certificate<'a>> {
+        let name = cert.issuer().as_raw();
+        let (first, then): (&[_], &[_]) = match authority_key_id(cert) {
+            Some(id) => (self.list((name, Some(id))), self.list((name, None))),
+            None => (self.by_subject.get(name).map_or(&[], Vec::as_slice), &[]),
+        };
+        first.iter().chain(then)
+    }
+
+    fn find(&self, cert: &'a X509Certificate<'a>) -> Option<&'a X509Certificate<'a>> {
+        self.candidates(cert).take(MAX_ISSUER_TRIES).find(|c| cert.verify_signature(Some(c.public_key())).is_ok()).copied()
+    }
+}
 
 /// The key ID a certificate names for its signer (authority key identifier), if any.
 fn authority_key_id<'a>(cert: &'a X509Certificate<'_>) -> Option<&'a [u8]> {
@@ -490,17 +609,6 @@ fn may_sign(wanted: Option<&[u8]>, candidate: &X509Certificate<'_>) -> bool {
     }
 }
 
-fn find_issuer<'a>(cert: &X509Certificate<'_>, by_subject: &BySubject<'a>) -> Option<&'a X509Certificate<'a>> {
-    let named = by_subject.get(cert.issuer().as_raw())?;
-    let wanted = authority_key_id(cert);
-    named
-        .iter()
-        .copied()
-        .filter(|c| may_sign(wanted, c))
-        .take(MAX_ISSUER_TRIES)
-        .find(|c| cert.verify_signature(Some(c.public_key())).is_ok())
-}
-
 /// Rates every certificate read in this scan. A signer is looked up among all of them.
 fn rate_certs(found: &[(String, Vec<u8>)], ctx: &ScanContext, out: &mut CollectorOutput) {
     let mut parsed: Vec<(&str, X509Certificate<'_>)> = Vec::new();
@@ -510,42 +618,59 @@ fn rate_certs(found: &[(String, Vec<u8>)], ctx: &ScanContext, out: &mut Collecto
             Err(_) => not_read(out, source, "a certificate in this file could not be read"),
         }
     }
-    let mut by_subject: BySubject<'_> = HashMap::new();
-    for (_, c) in &parsed {
-        by_subject.entry(c.subject().as_raw()).or_default().push(c);
-    }
+    let mut issuers = Issuers::default();
+    parsed.iter().for_each(|(_, c)| issuers.add(c));
     // Read only if some issuer is not in the scan.
     let mut pool: Option<Option<Arc<trust::Pool>>> = None;
     for (source, cert) in &parsed {
-        let own = is_self_issued(cert);
-        let issuer: Option<(KeyInfo, Option<String>)> = if own {
-            None
-        } else {
-            find_issuer(cert, &by_subject).map(|c| (key_info(c), None)).or_else(|| {
-                let p = pool.get_or_insert_with(|| trust::pool(ctx)).as_ref()?;
-                p.issuer_of(cert).map(|(k, file)| (k, Some(String::from(file))))
-            })
-        };
-        let issuer_name = cert.issuer().to_string();
-        let signer = match (own, &issuer) {
-            (true, _) => Signer::Own,
-            (false, Some((k, file))) => Signer::Issuer(k, file.as_deref()),
-            (false, None) => Signer::Unknown(&issuer_name),
-        };
-        let is_ca = cert.basic_constraints().ok().flatten().is_some_and(|bc| bc.value.ca);
-        let sig_oid = cert.signature_algorithm.algorithm.to_id_string();
-        let (public_key, risk) = classify_cert_risk(&key_info(cert), &sig_oid, signer, is_ca);
-        out.certificates.push(CertRecord {
-            source_file: String::from(*source),
-            subject: cert.subject().to_string(),
-            issuer: cert.issuer().to_string(),
-            serial_hex: cert.serial.to_str_radix(16),
-            public_key_oid: cert.public_key().algorithm.oid().to_id_string(),
-            public_key,
-            signature_algorithm: cert.signature_algorithm.algorithm.to_string(),
-            is_ca,
-            risk,
-        });
+        let issuer = if is_self_issued(cert) { Found::Own } else { outside_or_in(cert, &issuers, &mut pool, ctx) };
+        out.certificates.push(record(source, cert, &issuer));
+    }
+}
+
+/// Where the key that checks a certificate's signature was found.
+enum Found {
+    Own,
+    /// The issuer's key, and the file it came from when it is outside the scan.
+    Issuer(KeyInfo, Option<String>),
+    Nowhere,
+}
+
+/// The issuer among the scanned certificates, else in the trust pool (read on first use).
+fn outside_or_in<'a>(
+    cert: &'a X509Certificate<'a>,
+    issuers: &Issuers<'a>,
+    pool: &mut Option<Option<Arc<trust::Pool>>>,
+    ctx: &ScanContext,
+) -> Found {
+    if let Some(c) = issuers.find(cert) {
+        return Found::Issuer(key_info(c), None);
+    }
+    let in_pool = pool.get_or_insert_with(|| trust::pool(ctx)).as_ref().and_then(|p| p.issuer_of(cert));
+    in_pool.map_or(Found::Nowhere, |(k, file)| Found::Issuer(k, Some(String::from(file))))
+}
+
+/// The record of one certificate, rated with the signer found for it.
+fn record(source: &str, cert: &X509Certificate<'_>, issuer: &Found) -> CertRecord {
+    let issuer_name = cert.issuer().to_string();
+    let signer = match issuer {
+        Found::Own => Signer::Own,
+        Found::Issuer(k, file) => Signer::Issuer(k, file.as_deref()),
+        Found::Nowhere => Signer::Unknown(&issuer_name),
+    };
+    let is_ca = cert.basic_constraints().ok().flatten().is_some_and(|bc| bc.value.ca);
+    let sig_oid = cert.signature_algorithm.algorithm.to_id_string();
+    let (public_key, risk) = classify_cert_risk(&key_info(cert), &sig_oid, signer, is_ca);
+    CertRecord {
+        source_file: String::from(source),
+        subject: cert.subject().to_string(),
+        issuer: issuer_name,
+        serial_hex: cert.serial.to_str_radix(16),
+        public_key_oid: cert.public_key().algorithm.oid().to_id_string(),
+        public_key,
+        signature_algorithm: cert.signature_algorithm.algorithm.to_string(),
+        is_ca,
+        risk,
     }
 }
 
@@ -1128,6 +1253,103 @@ mod tests {
         assert_eq!(alone.certificates[0].risk.verdict, Verdict::NotRated);
     }
 
+    // ---------- many certificates ----------
+
+    /// The DER of a test certificate.
+    fn der_of(name: &str) -> Vec<u8> {
+        let text = fixture_text(name);
+        parse_x509_pem(text.as_bytes()).expect("a PEM block").1.contents
+    }
+
+    fn pem_of(der: &[u8]) -> String {
+        format!("-----BEGIN CERTIFICATE-----\n{}-----END CERTIFICATE-----\n", base64_lines(der))
+    }
+
+    /// `n` different certificates that all name the same issuer, each with an authority key ID
+    /// no certificate has: the Ed25519 fixture with the last byte of its authority key ID
+    /// changed and its serial number counted up. Their signatures no longer check out.
+    fn same_issuer_other_key(n: usize) -> Vec<Vec<u8>> {
+        let der = der_of("ed25519.pem");
+        let key_id = &der[der.windows(3).position(|w| w == [0x55, 0x1d, 0x0e]).expect("a subject key ID") + 7..][..20];
+        let aki = der.windows(3).position(|w| w == [0x55, 0x1d, 0x23]).expect("an authority key ID");
+        let in_aki = aki + der[aki..].windows(20).position(|w| w == key_id).expect("the key ID in the authority key ID");
+        let serial = der.windows(4).position(|w| w == [0x6B, 0xFB, 0xF0, 0xAD]).expect("the serial number");
+        (0..n)
+            .map(|i| {
+                let mut d = der.clone();
+                d[in_aki + 19] ^= 0xff;
+                d[serial + 18..serial + 20].copy_from_slice(&u16::try_from(i).unwrap().to_be_bytes());
+                d
+            })
+            .collect()
+    }
+
+    #[test]
+    fn many_certificates_with_one_issuer_name_are_rated_in_linear_time() {
+        let n = 3000;
+        let found: Vec<(String, Vec<u8>)> = same_issuer_other_key(n).into_iter().map(|d| (String::from("f"), d)).collect();
+        // None of them names a key ID any of them has, so the lookup gives no candidate at all:
+        // it never goes through the other certificates with the same name.
+        let parsed: Vec<X509Certificate<'_>> = found.iter().map(|(_, d)| X509Certificate::from_der(d).unwrap().1).collect();
+        let mut issuers = Issuers::default();
+        parsed.iter().for_each(|c| issuers.add(c));
+        assert!(parsed.iter().all(|c| issuers.candidates(c).next().is_none()));
+        let mut out = empty_output();
+        let start = std::time::Instant::now();
+        rate_certs(&found, &offline(), &mut out);
+        let took = start.elapsed();
+        assert_eq!(out.certificates.len(), n);
+        assert!(out.certificates.iter().all(|c| c.risk.verdict == Verdict::NotRated || c.risk.verdict == Verdict::Fail));
+        assert!(took < std::time::Duration::from_secs(2), "rating took {took:?}");
+    }
+
+    /// The rows of an output that say certificates were left out.
+    fn left_out(out: &CollectorOutput) -> Vec<&pqchunter_core::ConfigObservation> {
+        out.config_observations.iter().filter(|r| r.directive == "certificates").collect()
+    }
+
+    #[test]
+    fn the_same_certificate_given_many_times_is_rated_once() {
+        let pem = fixture_text("p384_sha384_root.pem").repeat(1000);
+        let out = from_bytes(&[("svc", pem.as_bytes()), ("svc", pem.as_bytes())]);
+        assert_eq!(out.certificates.len(), 1);
+        assert!(out.errors.is_empty() && left_out(&out).is_empty(), "{:?}", out);
+    }
+
+    #[test]
+    fn more_than_16_certificates_in_one_item_give_a_not_rated_row() {
+        let pems: String = same_issuer_other_key(17).iter().map(|d| pem_of(d)).collect();
+        let out = from_bytes(&[("svc", pems.as_bytes())]);
+        assert_eq!(out.certificates.len(), 16);
+        let rows = left_out(&out);
+        assert_eq!(rows.len(), 1, "{:?}", out.config_observations);
+        assert_eq!((rows[0].source_file.as_str(), rows[0].risk.verdict), ("svc", Verdict::NotRated));
+        assert!(rows[0].risk.rationale.contains("16 per item, 32 per service"), "{}", rows[0].risk.rationale);
+        let pems: String = same_issuer_other_key(16).iter().map(|d| pem_of(d)).collect();
+        let out = from_bytes(&[("svc", pems.as_bytes())]);
+        assert_eq!((out.certificates.len(), left_out(&out).len()), (16, 0));
+    }
+
+    #[test]
+    fn more_than_32_certificates_in_one_service_give_a_not_rated_row() {
+        let all = same_issuer_other_key(33);
+        let (a, b): (String, String) = (all[..16].iter().map(|d| pem_of(d)).collect(), all[16..32].iter().map(|d| pem_of(d)).collect());
+        let out = from_bytes(&[("svc", a.as_bytes()), ("svc", b.as_bytes()), ("svc", &all[32])]);
+        assert_eq!((out.certificates.len(), left_out(&out).len()), (32, 1));
+        let out = from_bytes(&[("svc", a.as_bytes()), ("svc", b.as_bytes())]);
+        assert_eq!((out.certificates.len(), left_out(&out).len()), (32, 0));
+    }
+
+    #[test]
+    fn a_flood_of_certificates_in_one_item_stays_fast() {
+        let pems: String = same_issuer_other_key(5000).iter().map(|d| pem_of(d)).collect();
+        let start = std::time::Instant::now();
+        let out = from_bytes(&[("svc", pems.as_bytes())]);
+        let took = start.elapsed();
+        assert_eq!((out.certificates.len(), left_out(&out).len()), (16, 1));
+        assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
+    }
+
     #[test]
     fn a_signer_in_the_trust_pool_is_used_for_bytes() {
         let certs = format!("{}/../../tests/fixtures/certs", env!("CARGO_MANIFEST_DIR"));
@@ -1225,7 +1447,8 @@ mod tests {
         let two = bundle(&[der.clone(), der.clone()].concat());
         let pem = format!("-----BEGIN PKCS7-----\n{}-----END PKCS7-----\n", base64_lines(&two));
         let out = from_bytes(&[("p7", &two), ("p7 pem", pem.as_bytes())]);
-        assert_eq!(out.certificates.len(), 4);
+        assert_eq!(out.certificates.len(), 1, "the four copies of one certificate are rated once");
+        assert_eq!(out.certificates[0].source_file, "p7");
         assert!(out.errors.is_empty(), "{:?}", out.errors);
 
         let empty = bundle(&[]);

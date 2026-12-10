@@ -1,6 +1,7 @@
 //! Rates a CycloneDX file of network services (for example from the nmap-to-cbom converter): one
 //! output per service, with the raters the file readers use, plus what the file left out.
 //! The file is only read: no verdict, advisory or fix text is taken from it.
+#![forbid(unsafe_code)]
 #![warn(clippy::cognitive_complexity)]
 
 use crate::route;
@@ -12,6 +13,7 @@ use pqchunter_core::{
     classify_oldest_tls, classify_seen, seen_only, CollectorOutput, ConfigObservation, ListDialect, RiskAssessment,
     ScanContext, TlsVersion, Topic, IANA_TLS12_SUITES, KEY_EXCHANGE,
 };
+use read::MAX_ITEMS;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
@@ -38,6 +40,11 @@ const SCAN_BAD_COUNT: &str =
     "the file gives a scan coverage count that is not a whole number, so the scan may be incomplete.";
 const UTF16_WHY: &str = "this file is UTF-16 (PowerShell 5.1 `>` and Out-File write UTF-16); save it as UTF-8 or let \
     the tool write the file itself";
+/// How a TLS versions row starts: a scan sees only what the server accepted.
+const SAW: &str = "The scan saw the server accept";
+const ITEMS_NOT_RATED: &str = "item(s) this service lists were not rated: an item is rated only when its bom-ref \
+    names exactly one SSH or TLS protocol item or certificate that no other service lists, so this service may offer \
+    more than its other rows show.";
 const NO_SERVICE: &str = "this CycloneDX file lists no network service, so nothing was rated (a scan that found no \
     open port, a PQCHunter report or an SBOM looks like this)";
 
@@ -112,7 +119,7 @@ fn rate_bom(ctx: &ScanContext, path: &str, bom: &read::Bom<'_>) -> Vec<Collector
 /// The rated services (the first counts the file as read), then the count lines.
 fn rate_linked(ctx: &ScanContext, path: &str, linked: &read::Linked<'_, '_>) -> Vec<CollectorOutput> {
     let mut outs: Vec<CollectorOutput> =
-        linked.services.iter().map(|(service, parts)| rate_service(ctx, path, service, parts)).collect();
+        linked.services.iter().map(|listed| rate_service(ctx, path, listed)).collect();
     if let Some(first) = outs.first_mut() {
         first.files_read = 1;
     }
@@ -120,16 +127,11 @@ fn rate_linked(ctx: &ScanContext, path: &str, linked: &read::Linked<'_, '_>) -> 
     outs
 }
 
-fn rate_service(
-    ctx: &ScanContext,
-    path: &str,
-    service: &read::Service<'_>,
-    parts: &[&read::Component<'_>],
-) -> CollectorOutput {
-    let place = service.place();
+fn rate_service(ctx: &ScanContext, path: &str, listed: &read::Listed<'_, '_>) -> CollectorOutput {
+    let place = listed.service.place();
     let mut rows = Vec::new();
     let mut tls = TlsSeen::default();
-    for c in parts {
+    for c in &listed.items {
         match c.kind() {
             Kind::Ssh => ssh_rows(&place, c, &mut rows),
             Kind::Tls => tls.add(&mut seen(&place, &mut rows), c),
@@ -138,9 +140,25 @@ fn rate_service(
         }
     }
     let pems = tls.finish(&mut seen(&place, &mut rows));
-    let mut out = output(path, service.label(&place), rows);
+    rows.extend(left_out_rows(&place, listed));
+    let mut out = output(path, listed.service.label(&place), rows);
     certificates(ctx, &pems, &mut out);
     out
+}
+
+/// One NOT RATED row when the service lists more items of its own than are read, one when it
+/// lists items that cannot be rated: either way it may offer more than its other rows show.
+fn left_out_rows(place: &str, listed: &read::Listed<'_, '_>) -> impl Iterator<Item = ConfigObservation> {
+    let too_many = listed.too_many.then(|| {
+        let why = format!(
+            "this service lists more than {MAX_ITEMS} items of its own (a real service has at most 8), so none of them \
+             is rated; the file may be damaged or made to slow the scan down."
+        );
+        row(place, "items", format!("more than {MAX_ITEMS}"), RiskAssessment::not_rated(&why))
+    });
+    let n = listed.not_rated;
+    let unrated = (n > 0).then(|| row(place, "items not rated", n.to_string(), RiskAssessment::not_rated(&format!("{n} {ITEMS_NOT_RATED}"))));
+    too_many.into_iter().chain(unrated)
 }
 
 // ---------- SSH ----------
@@ -177,8 +195,10 @@ fn ssh_rows(place: &str, c: &read::Component<'_>, rows: &mut Vec<ConfigObservati
 }
 
 /// One slot per list and direction. Key exchange and host key fields fill both directions.
-fn fill_slots<'a>(c: &'a read::Component<'_>) -> [[Slot<'a>; 2]; 4] {
-    let mut slots = [[Slot::Missing; 2]; 4];
+type Slots<'a> = [[Slot<'a>; ssh::DIRECTIONS.len()]; ssh::KEXINIT_LISTS.len()];
+
+fn fill_slots<'a>(c: &'a read::Component<'_>) -> Slots<'a> {
+    let mut slots: Slots<'a> = [[Slot::Missing; ssh::DIRECTIONS.len()]; ssh::KEXINIT_LISTS.len()];
     for (field, value) in c.properties_with(read::SSH_LIST) {
         let Some((list, dirs)) = ssh::kexinit_field(field) else { continue };
         for (d, slot) in slots[list].iter_mut().enumerate() {
@@ -278,7 +298,7 @@ impl Seen<'_> {
 #[derive(Default)]
 struct TlsSeen<'a> {
     any: bool,
-    versions: [bool; 6],
+    versions: [bool; TLS_VERSIONS.len()],
     groups: Vec<&'a str>,
     // Each group seen, with its place in `groups`. Same map type as the reader's index, so
     // the binary holds one copy of its code.
@@ -359,8 +379,18 @@ impl<'a> TlsSeen<'a> {
             all.push_str(v.2);
             all
         });
-        out.push("TLS versions", value, classify_oldest_tls(oldest.1, "The scan saw the server accept"));
+        out.push("TLS versions", value, oldest_seen(oldest.1));
     }
+}
+
+/// The rating of the oldest TLS version seen. A scan cannot tell that a server takes TLS 1.3
+/// only, just that it saw no older version, so that is what the text says.
+fn oldest_seen(oldest: TlsVersion) -> RiskAssessment {
+    let mut risk = classify_oldest_tls(oldest, SAW);
+    if oldest == TlsVersion::Tls13 {
+        risk.rationale = format!("{}: {SAW} TLS 1.3 and saw no older version.", risk.verdict.label());
+    }
+    risk
 }
 
 /// A TLS item whose version is not one of `TLS_VERSIONS`: missing (a row only when it still
@@ -383,13 +413,14 @@ fn odd_version_row(out: &mut Seen<'_>, version: &str, suites: &[read::Suite<'_>]
 // ---------- certificates ----------
 
 /// All PEMs of one service's certificate items in one call, so a signer among them is found;
-/// records and errors stay in this service's output.
+/// records, errors and the row for certificates past the limits stay in this service's output.
 fn certificates(ctx: &ScanContext, pems: &[(&str, &[u8])], out: &mut CollectorOutput) {
     if pems.is_empty() {
         return;
     }
     let rated = pqchunter_certs::collect_bytes(ctx, pems);
     out.certificates.extend(rated.certificates);
+    out.config_observations.extend(rated.config_observations);
     out.errors.extend(rated.errors);
 }
 
@@ -408,7 +439,7 @@ fn notes(path: &str, linked: &read::Linked<'_, '_>) -> Vec<CollectorOutput> {
     if linked.bare > 0 {
         outs.push(skipped(path, format!(
             "{} service(s) in this file have no SSH or TLS item of their own (none listed, for example an open port \
-             the scanner did not identify, or only items that other services also list), so they were not rated",
+             the scanner did not identify), so they were not rated",
             linked.bare
         )));
     }
@@ -503,16 +534,20 @@ mod tests {
         one_service(SSH_PLACE, vec![ssh_item("i", version, lists)])
     }
 
-    /// Runs `f` on the first linked service of `json` and its items.
-    fn with_parts<R>(json: &str, f: impl FnOnce(&read::Service<'_>, &[&read::Component<'_>]) -> R) -> R {
+    /// Runs `f` on the first linked service of `json`.
+    fn with_listed<R>(json: &str, f: impl FnOnce(&read::Listed<'_, '_>) -> R) -> R {
         let bom = read::parse(json.as_bytes()).expect("the test CBOM parses");
         let linked = read::link(&bom);
-        let (svc, parts) = linked.services.first().expect("one linked service");
-        f(svc, parts)
+        f(linked.services.first().expect("one linked service"))
+    }
+
+    /// Runs `f` on the items of the first linked service of `json`.
+    fn with_parts<R>(json: &str, f: impl FnOnce(&[&read::Component<'_>]) -> R) -> R {
+        with_listed(json, |l| f(&l.items))
     }
 
     fn rate_one(json: &str) -> CollectorOutput {
-        with_parts(json, |svc, parts| rate_service(&ctx(), PATH, svc, parts))
+        with_listed(json, |l| rate_service(&ctx(), PATH, l))
     }
 
     fn rate_all(json: &str) -> Vec<CollectorOutput> {
@@ -565,14 +600,14 @@ mod tests {
             ("compression_algorithms", "none"),
             ("kex_algorithms_client_to_server", "not a list"),
         ]);
-        with_parts(&json, |_, parts| {
+        with_parts(&json, |parts| {
             let s = fill_slots(parts[0]);
             assert!(s[0] == [Slot::One("k"), Slot::One("k")], "a key exchange field fills both directions");
             assert!(s[1] == [Slot::Repeated, Slot::Repeated], "a field given twice");
             assert!(s[2] == [Slot::One("c"), Slot::Missing], "one direction only");
             assert!(s[3] == [Slot::One("m"), Slot::Repeated], "a plain field plus a direction field");
         });
-        with_parts(&ssh_doc(None, &[]), |_, parts| {
+        with_parts(&ssh_doc(None, &[]), |parts| {
             assert!(fill_slots(parts[0]).iter().flatten().all(|s| *s == Slot::Missing));
         });
     }
@@ -746,7 +781,7 @@ mod tests {
             tls_item("a", Some("1.2"), &[("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", &["secp384r1", "x25519"]), ("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", &["x25519"])]),
             tls_item("b", Some("1.3"), &[("TLS_AES_256_GCM_SHA384", &["x25519", "secp521r1"])]),
         ]);
-        with_parts(&json, |_, parts| {
+        with_parts(&json, |parts| {
             let mut seen = TlsSeen::default();
             for c in parts {
                 seen.add_groups(c);
@@ -761,7 +796,7 @@ mod tests {
         let json = one_service(PLACE, vec![tls_item("a", Some("1.3"), &[])]);
         let out = rate_one(&json);
         assert_eq!(names(&out), ["TLS versions"], "no suites row and no groups row");
-        with_parts(&json, |_, parts| {
+        with_parts(&json, |parts| {
             let mut seen = TlsSeen::default();
             let mut rows = Vec::new();
             seen.version_row(&mut super::seen(PLACE, &mut rows), parts[0]);
@@ -946,6 +981,79 @@ mod tests {
         assert!(message(&outs[0]).starts_with("57 cryptographic item(s) in this file were not rated"));
         assert!(message(&outs[1]).starts_with("3 service(s) in this file have no SSH or TLS item of their own"));
         assert!(outs.iter().all(|o| o.collector_id == "pqchunter-cli"), "made by route::not_scanned");
+    }
+
+    // ---------- items a service lists that are not rated ----------
+
+    /// The output of the service with this label.
+    fn service_out<'o>(outs: &'o [CollectorOutput], program: &str) -> &'o CollectorOutput {
+        outs.iter().find(|o| o.program == program).unwrap_or_else(|| panic!("no {program} in {:?}", outs.iter().map(|o| &o.program).collect::<Vec<_>>()))
+    }
+
+    fn assert_not_rated_items(out: &CollectorOutput, n: usize) {
+        let r = find(out, "items not rated");
+        let why = format!("{n} item(s) this service lists were not rated");
+        assert!(is_not_rated(r, &n.to_string(), &why), "{r:?}");
+        assert_eq!(r.source_file, out.program.split(" (").next().unwrap());
+    }
+
+    #[test]
+    fn an_item_two_services_list_makes_both_not_rated() {
+        let json = doc(
+            vec![service("a", "ssh", "", SSH_PLACE), service("b", "ssh", "", "ssh://192.0.2.2:22")],
+            vec![ssh_item("own", Some("2.0"), &LISTS), ssh_item("shared", Some("2.0"), &LISTS)],
+            &[("a", &["own", "shared"]), ("b", &["shared"])],
+            &[],
+        );
+        let outs = rate_all(&json);
+        let a = service_out(&outs, &format!("{SSH_PLACE} (ssh)"));
+        assert_not_rated_items(a, 1);
+        assert_eq!(find(a, "kex_algorithms").risk.verdict, Verdict::Interim, "its own item is still rated");
+        let b = service_out(&outs, "ssh://192.0.2.2:22 (ssh)");
+        assert_not_rated_items(b, 1);
+        assert_eq!(names(b), ["items not rated"]);
+    }
+
+    #[test]
+    fn repeated_unreadable_and_missing_items_make_the_service_not_rated() {
+        let mut odd = ssh_item("odd", Some("2.0"), &LISTS);
+        odd["cryptoProperties"]["protocolProperties"]["type"] = Value::from("SSH");
+        let json = doc(
+            vec![service("s", "ssh", "", SSH_PLACE)],
+            vec![ssh_item("own", Some("2.0"), &LISTS), ssh_item("twice", Some("2.0"), &LISTS), ssh_item("twice", Some("2.0"), &LISTS), odd],
+            &[("s", &["own", "twice", "odd", "second-pass"])],
+            &[],
+        );
+        let outs = rate_all(&json);
+        assert_not_rated_items(service_out(&outs, &format!("{SSH_PLACE} (ssh)")), 3);
+    }
+
+    #[test]
+    fn a_service_with_too_many_items_has_one_not_rated_row() {
+        let items: Vec<Value> = (0..17).map(|i| tls_item(&format!("t{i}"), Some("1.3"), &[STRONG13])).collect();
+        let out = rate_one(&one_service(PLACE, items));
+        assert_eq!(names(&out), ["items"]);
+        let r = &out.config_observations[0];
+        assert!(is_not_rated(r, "more than 16", "this service lists more than 16 items of its own"), "{r:?}");
+        let items: Vec<Value> = (0..16).map(|i| tls_item(&format!("t{i}"), Some("1.3"), &[STRONG13])).collect();
+        assert!(!has(&rate_one(&one_service(PLACE, items)), "items"));
+    }
+
+    #[test]
+    fn a_tls_1_3_scan_never_says_only() {
+        let out = rate_one(&one_service(PLACE, vec![tls_item("a", Some("1.3"), &[STRONG13])]));
+        let r = find(&out, "TLS versions");
+        assert_eq!((r.value.as_str(), r.risk.verdict), ("TLS 1.3", Verdict::NotRated));
+        assert!(!r.risk.rationale.contains("only."), "{}", r.risk.rationale);
+        assert!(r.risk.rationale.contains("The scan saw the server accept TLS 1.3 and saw no older version."), "{}", r.risk.rationale);
+    }
+
+    #[test]
+    fn certificates_over_the_limit_give_a_row_in_the_service() {
+        let flood: String = (0..40).map(|_| P384_ROOT).collect();
+        let out = rate_one(&one_service(PLACE, vec![cert_item("c", Some(&flood))]));
+        assert_eq!(out.certificates.len(), 1, "the same certificate is rated once");
+        assert!(!has(&out, "certificates"));
     }
 
     // ---------- scan coverage ----------

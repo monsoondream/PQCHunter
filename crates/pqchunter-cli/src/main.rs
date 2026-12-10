@@ -140,23 +140,25 @@ fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], 
 }
 
 /// Writes a file so that a failed write never destroys the old one. The text goes to a side file
-/// `OUT.<process id>.part`, which is synced and then renamed over `OUT`. On any error the side
-/// file is removed and `OUT` is left exactly as it was.
+/// `OUT.<process id>.part`, made for its owner only, which is synced and then renamed over `OUT`.
+/// On any error the side file is removed and `OUT` is left exactly as it was.
 ///
 /// An `OUT` that exists and is not a plain file (a device such as /dev/null, or a pipe) cannot
-/// be replaced by a rename, so it is written straight.
+/// be replaced by a rename, so it is written straight; so is a name under /dev or /proc
+/// (`--output /dev/stdout > file`), where no side file can be made.
 /// The nmap converter has its own copy (`write_atomic` in converters/nmap/src/out.rs).
 fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
     let fail = |e: io::Error| cannot_write(out, &e);
+    if is_system_name(out) {
+        return write_system(out, body).map_err(fail);
+    }
     let keep = match old_permissions(out).map_err(fail)? {
         Old::NotPlain => return write_straight(out, body).map_err(fail),
         Old::Keep(keep) => keep,
     };
-    let mut name = out.as_os_str().to_owned();
-    name.push(format!(".{}.part", process::id()));
-    let part = PathBuf::from(name);
+    let part = side_file(out);
     let file = create_side_file(&part, out)?;
-    let set_mode = || keep.map_or(Ok(()), |p| fs::set_permissions(&part, p));
+    let set_mode = || keep.map_or(Ok(()), |p| file.set_permissions(p));
     set_mode().and_then(|()| fill_and_sync(file, body)).and_then(|()| rename_into_place(&part, out)).map_err(|e| {
         let _ = fs::remove_file(&part);
         fail(e)
@@ -188,15 +190,42 @@ fn old_permissions(out: &Path) -> io::Result<Old> {
     }
 }
 
-/// Makes the side file. `create_new` fails when the name exists, even as a link, so a link planted
-/// there is never followed. A side file left by a stopped run has another process id and never blocks.
+/// Longest file name most file systems take, in bytes.
+const NAME_MAX: usize = 255;
+
+/// `OUT.<process id>.part`, next to `OUT`. A long name is cut (at a character boundary) so the
+/// side file's name still fits in `NAME_MAX` bytes.
+fn side_file(out: &Path) -> PathBuf {
+    let suffix = format!(".{}.part", process::id());
+    let Some(name) = out.file_name() else {
+        let mut whole = out.as_os_str().to_owned();
+        whole.push(&suffix);
+        return PathBuf::from(whole);
+    };
+    let name = name.to_string_lossy();
+    let mut end = name.len().min(NAME_MAX - suffix.len());
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.with_file_name(format!("{}{suffix}", &name[..end]))
+}
+
+/// Makes the side file, readable and writable by its owner only until the old file's
+/// permissions are copied onto it. `create_new` fails when the name exists, even as a link, so a
+/// link planted there is never followed. A side file left by a stopped run has another process
+/// id and never blocks.
 fn create_side_file(part: &Path, out: &Path) -> Result<fs::File, String> {
-    fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            format!("{} already exists; remove it", part.display())
-        } else {
-            cannot_write(out, &e)
-        }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(part).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => format!("{} already exists; remove it", part.display()),
+        io::ErrorKind::PermissionDenied => format!(
+            "cannot write {}: its folder must be writable (the new file is made next to it, then renamed)",
+            out.display()
+        ),
+        _ => cannot_write(out, &e),
     })
 }
 
@@ -206,13 +235,26 @@ fn write_straight(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()
 }
 
 /// Opens `OUT` for writing and checks the opened file, not the name: if the name was swapped for a
-/// plain file (or a link to one) after it was first checked, nothing is written into it.
+/// plain file (or a link to one) after it was first checked, nothing is written into it. The open
+/// may create (but never empties a file), so the system's rules for files in shared folders such
+/// as /tmp (Linux `protected_fifos`) apply to it.
 fn open_not_plain(out: &Path) -> io::Result<fs::File> {
-    let file = fs::OpenOptions::new().write(true).open(out)?;
+    let file = fs::OpenOptions::new().write(true).create(true).truncate(false).open(out)?;
     if file.metadata()?.is_file() {
         return Err(io::Error::other("it changed while being written; run again"));
     }
     Ok(file)
+}
+
+/// A name under /dev or /proc (Unix): a device, or a link to an open file such as /dev/stdout.
+fn is_system_name(out: &Path) -> bool {
+    cfg!(unix) && (out.starts_with("/dev") || out.starts_with("/proc"))
+}
+
+/// Writes straight to a name under /dev or /proc. A plain file there is one the shell opened
+/// (`> file` or `>> file`), so the text is added at its end and nothing in it is replaced.
+fn write_system(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    body(&mut fs::OpenOptions::new().append(true).create(true).open(out)?)
 }
 
 /// Writes the text, then syncs it to disk, so a crash after the rename cannot leave an empty file.
@@ -243,12 +285,13 @@ fn rename_into_place(part: &Path, out: &Path) -> io::Result<()> {
 }
 
 /// True when the output file already exists and is one of the named files (after links and
-/// `..` are resolved), so writing the report would replace a file that is scanned.
+/// `..` are resolved), so writing the report would replace a file that is scanned. Every name
+/// here was typed by the user, so each is a path, even one that looks like a network place.
 fn output_is_scanned<'a>(out: &Path, named: impl IntoIterator<Item = &'a Path>) -> bool {
-    let Some(out) = real_path(out) else {
+    let Ok(out) = fs::canonicalize(out) else {
         return false;
     };
-    named.into_iter().any(|p| real_path(p).is_some_and(|c| c == out))
+    named.into_iter().any(|p| fs::canonicalize(p).is_ok_and(|c| c == out))
 }
 
 /// True when nothing could be read: no target was found, or every target failed to open.
@@ -510,7 +553,8 @@ fn real_place(p: &str) -> String {
 /// The real path (links and `..` resolved) of a file or folder; None when it cannot be resolved.
 /// A network place (`ssh://host:22`, `service svc-1`) is not a path: it gives None without any
 /// file system call, because on Windows opening one could contact another host. Every real path
-/// the program works out goes through here.
+/// worked out from a place read from a file goes through here; names on the command line are
+/// the user's own and are resolved directly.
 pub(crate) fn real_path(p: &Path) -> Option<PathBuf> {
     let text = p.to_string_lossy();
     if text.contains("://") || text.starts_with("service ") {
@@ -579,196 +623,311 @@ fn utf8_args() -> Vec<String> {
     })
 }
 
-fn main() {
-    let args = utf8_args();
-    #[cfg(feature = "live-openssl")]
-    if args.first().map(String::as_str) == Some(pqchunter_libssl::PROBE_ARG) {
-        process::exit(pqchunter_libssl::probe_main(args.get(1).map(String::as_str)));
-    }
-    if args.is_empty() {
-        print_usage();
-        process::exit(EXIT_ERROR);
-    }
+/// The options given before the subcommand.
+struct Globals {
+    ctx: ScanContext,
+    output_file: Option<PathBuf>,
+    brief: bool,
+    live: bool,
+}
 
-    let mut ctx = ScanContext::default();
-    let mut output_file: Option<PathBuf> = None;
-    let mut brief = false;
-    let mut live = true;
-    let mut idx = 0usize;
+/// What one option before the subcommand did.
+enum Step {
+    /// It was read, with this many arguments.
+    Took(usize),
+    /// This argument is the subcommand.
+    Subcommand,
+    /// `--help` or `--version`, already answered.
+    Done,
+}
 
-    while idx < args.len() {
-        match args[idx].as_str() {
-            "-h" | "--help" => {
-                print_usage();
-                return;
-            }
-            "-V" | "--version" => {
-                let _ = writeln!(io::stdout().lock(), "{BANNER}");
-                return;
-            }
-            "--target" if idx + 1 < args.len() => {
-                ctx.target_name = args[idx + 1].clone();
-                idx += 2;
-            }
-            "--brief" => {
-                brief = true;
-                idx += 1;
-            }
-            "--relaxed-policy" => {
-                ctx.strict_policy = false;
-                idx += 1;
-            }
-            "--ca-path" if idx + 1 < args.len() => {
-                let p = PathBuf::from(&args[idx + 1]);
-                if !p.exists() {
-                    say!("Error: --ca-path {} does not exist.", p.display());
-                    process::exit(EXIT_ERROR);
-                }
-                ctx.trust_paths.push(p);
-                idx += 2;
-            }
-            "--no-system-ca" => {
-                ctx.system_trust = false;
-                idx += 1;
-            }
-            "--no-live-openssl" => {
-                live = false;
-                idx += 1;
-            }
-            "--root" if idx + 1 < args.len() => {
-                // The real path, without links, so every path found inside it can be matched
-                // against it and none is read from outside it.
-                let p = PathBuf::from(&args[idx + 1]);
-                let Some(p) = std::fs::canonicalize(&p).ok().filter(|c| c.is_dir()) else {
-                    say!("Error: --root {} is not a folder.", p.display());
-                    process::exit(EXIT_ERROR);
-                };
-                ctx.root = Some(p);
-                idx += 2;
-            }
-            "--one-file-system" => {
-                ctx.one_file_system = true;
-                idx += 1;
-            }
-            "--jobs" if idx + 1 < args.len() => {
-                ctx.jobs = parse_jobs(&args[idx + 1]);
-                idx += 2;
-            }
-            "--output" if idx + 1 < args.len() => {
-                output_file = Some(PathBuf::from(&args[idx + 1]));
-                idx += 2;
-            }
-            flag if flag.starts_with("--") => {
-                say!("Unknown global flag: {flag}");
-                print_usage();
-                process::exit(EXIT_ERROR);
-            }
-            _ => break,
+/// Reads the options before the subcommand; gives them and where the subcommand is, or None
+/// when `--help` or `--version` was answered. An unknown option or a missing subcommand ends
+/// the run with the usage.
+fn parse_globals(args: &[String]) -> Option<(Globals, usize)> {
+    let mut g = Globals { ctx: ScanContext::default(), output_file: None, brief: false, live: true };
+    let mut idx = 0;
+    while let Some(flag) = args.get(idx) {
+        match global_flag(&mut g, flag, args.get(idx + 1)) {
+            Step::Took(n) => idx += n,
+            Step::Subcommand => break,
+            Step::Done => return None,
         }
     }
-
     if idx >= args.len() {
         print_usage();
         process::exit(EXIT_ERROR);
     }
+    Some((g, idx))
+}
 
-    // An image's files are not this system's: the installed library says nothing about them.
-    if live && ctx.root.is_none() {
-        ctx.live_openssl = live_source();
+/// Applies one option before the subcommand.
+fn global_flag(g: &mut Globals, flag: &str, value: Option<&String>) -> Step {
+    if answer(flag) {
+        return Step::Done;
     }
-    let subcmd = args[idx].as_str();
-    let rest = &args[idx + 1..];
-    // The report must never replace a file the run reads: a path, a rules folder or a trust file.
-    let named = rest.iter().map(Path::new).chain(ctx.trust_paths.iter().map(PathBuf::as_path));
-    if output_file.as_deref().is_some_and(|o| output_is_scanned(o, named)) {
-        say!("Error: --output names a file that is scanned; choose another name");
+    if switch(g, flag) {
+        return Step::Took(1);
+    }
+    if value.is_some_and(|v| set_value(g, flag, v)) {
+        return Step::Took(2);
+    }
+    if flag.starts_with("--") {
+        say!("Unknown global flag: {flag}");
+        print_usage();
         process::exit(EXIT_ERROR);
     }
-    // Certificate files named together are one pool: an issuer in one file rates a certificate in another.
-    #[cfg(feature = "certs")]
-    ctx.trust_paths.extend(rest.iter().map(PathBuf::from).filter(|p| p.is_file() && pqchunter_certs::trust::is_cert_file_name(p)));
+    Step::Subcommand
+}
+
+/// `--help` and `--version`: prints the answer.
+fn answer(flag: &str) -> bool {
+    match flag {
+        "-h" | "--help" => print_usage(),
+        "-V" | "--version" => {
+            let _ = writeln!(io::stdout().lock(), "{BANNER}");
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// An option without a value.
+fn switch(g: &mut Globals, flag: &str) -> bool {
+    match flag {
+        "--brief" => g.brief = true,
+        "--relaxed-policy" => g.ctx.strict_policy = false,
+        "--no-system-ca" => g.ctx.system_trust = false,
+        "--no-live-openssl" => g.live = false,
+        "--one-file-system" => g.ctx.one_file_system = true,
+        _ => return false,
+    }
+    true
+}
+
+/// An option with a value.
+fn set_value(g: &mut Globals, flag: &str, value: &str) -> bool {
+    match flag {
+        "--target" => g.ctx.target_name = value.to_string(),
+        "--ca-path" => g.ctx.trust_paths.push(ca_path(value)),
+        "--root" => g.ctx.root = Some(root_folder(value)),
+        "--jobs" => g.ctx.jobs = parse_jobs(value),
+        "--output" => g.output_file = Some(PathBuf::from(value)),
+        _ => return false,
+    }
+    true
+}
+
+/// A `--ca-path` that exists; the run ends when it does not.
+fn ca_path(value: &str) -> PathBuf {
+    let p = PathBuf::from(value);
+    if !p.exists() {
+        say!("Error: --ca-path {} does not exist.", p.display());
+        process::exit(EXIT_ERROR);
+    }
+    p
+}
+
+/// The real path of `--root`, without links, so every path found inside it can be matched
+/// against it and none is read from outside it. The run ends when it is not a folder.
+fn root_folder(value: &str) -> PathBuf {
+    let p = PathBuf::from(value);
+    let Some(real) = fs::canonicalize(&p).ok().filter(|c| c.is_dir()) else {
+        say!("Error: --root {} is not a folder.", p.display());
+        process::exit(EXIT_ERROR);
+    };
+    real
+}
+
+/// What `all` gives: the merged output, the per-program summary (taken before the merge) and
+/// the standard files no reader checked.
+type AllRun = (Vec<CollectorOutput>, Vec<programs::Program>, Vec<(&'static str, String)>);
+
+/// `all`: reads its options, scans the paths (or the whole system), and merges the outputs.
+fn run_all(ctx: &mut ScanContext, rest: &[String]) -> AllRun {
+    let (rules_dir, paths) = all_args(ctx, rest);
+    let ctx = &*ctx;
+    let packs = load_rule_packs(rules_dir.as_deref());
+    let whole_system = ctx.root.is_none() && scans_running_system(&paths);
+    use_openssh_facts(packs.as_ref(), rules_dir.is_some());
+    // On a whole system it runs now; otherwise when a scanned OpenSSL configuration file first asks for it.
+    if let Some(source) = ctx.live_openssl.as_ref().filter(|_| whole_system) {
+        source.get();
+    }
+    let mut outputs = if paths.is_empty() {
+        run_every_collector(ctx, packs.as_ref(), &[])
+    } else {
+        scan_paths(ctx, packs.as_ref(), &paths)
+    };
+    // Standard file places say something only about a whole system or a disk image.
+    let standard = whole_system || ctx.root.is_some();
+    if standard {
+        add_standard_files(ctx, packs.as_ref(), &mut outputs);
+    }
+    push_live_rows(ctx, whole_system, &mut outputs);
+    let list = programs::summarize(&outputs);
+    let unchecked = if standard { programs::not_checked(ctx.root.as_deref(), &list) } else { Vec::new() };
+    (merge_collector_outputs(outputs), list, unchecked)
+}
+
+/// The options of `all`: the rules folder and the paths (the `--root` folder when none is
+/// named); `--max-depth` goes into `ctx`.
+fn all_args(ctx: &mut ScanContext, rest: &[String]) -> (Option<PathBuf>, Vec<String>) {
+    let mut rules_dir: Option<PathBuf> = None;
+    let mut paths: Vec<String> = Vec::new();
+    let mut i = 0;
+    while let Some(arg) = rest.get(i) {
+        i += match (arg.as_str(), rest.get(i + 1)) {
+            ("--rules-dir", Some(v)) => {
+                rules_dir = Some(PathBuf::from(v));
+                2
+            }
+            ("--path", Some(v)) => {
+                paths.push(v.clone());
+                2
+            }
+            ("--max-depth", Some(v)) => {
+                ctx.max_depth = parse_depth(v);
+                2
+            }
+            _ => {
+                paths.push(arg.clone());
+                1
+            }
+        };
+    }
+    if paths.is_empty() {
+        paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
+    }
+    (rules_dir, paths)
+}
+
+/// An openssh.toml in the rules folder gives the OpenSSH facts in place of the shipped one.
+#[cfg(all(feature = "rulepack", feature = "configs"))]
+fn use_openssh_facts(packs: Option<&RulePacks>, own_folder: bool) {
+    if let Some(facts) = packs.filter(|_| own_folder).and_then(RulePackEvaluator::openssh) {
+        pqchunter_rulepack::openssh::use_facts(facts);
+    }
+}
+
+#[cfg(not(all(feature = "rulepack", feature = "configs")))]
+fn use_openssh_facts(_packs: Option<&RulePacks>, _own_folder: bool) {}
+
+/// Reads each named path: a folder is walked, a file goes to the reader its content names.
+fn scan_paths(ctx: &ScanContext, packs: Option<&RulePacks>, paths: &[String]) -> Vec<CollectorOutput> {
+    let readers = route::Readers::compiled();
+    let mut outputs = Vec::new();
+    let mut files: Vec<(PathBuf, route::Ident)> = Vec::new();
+    for path in paths {
+        let p = Path::new(path);
+        if p.is_dir() {
+            outputs.extend(route::walk_folder(ctx, &readers, p));
+            continue;
+        }
+        // The head is read once: it tells what the file is, or why it was not read.
+        let head = walk::try_read_head(p);
+        match head.as_ref().ok().and_then(|h| readers.identify(h)) {
+            Some(ident) => files.push((p.to_path_buf(), ident)),
+            None => outputs.extend(unidentified_file(ctx, packs, path, &head)),
+        }
+    }
+    outputs.extend(route::scan_files(ctx, &readers, files));
+    outputs
+}
+
+/// Adds the standard files of the system or image, except those already read because they
+/// were named (compared by real path), so none is read twice.
+fn add_standard_files(ctx: &ScanContext, packs: Option<&RulePacks>, outputs: &mut Vec<CollectorOutput>) {
+    let real = |p: &PathBuf| real_path(p);
+    let done: std::collections::BTreeSet<PathBuf> = outputs.iter().flat_map(|o| &o.read_files).filter_map(real).collect();
+    let fresh = |o: &CollectorOutput| !o.read_files.first().and_then(real).is_some_and(|p| done.contains(&p));
+    let more: Vec<CollectorOutput> = standard_program_files(ctx, packs).into_iter().filter(fresh).collect();
+    outputs.extend(more);
+}
+
+/// `openssl-live`: the rows of this system's own OpenSSL; the run ends when it cannot be read.
+#[cfg(feature = "live-openssl")]
+fn live_rows(ctx: &ScanContext) -> CollectorOutput {
+    let Some(source) = ctx.live_openssl.clone().or_else(live_source) else { process::exit(EXIT_ERROR) };
+    source.get().rows.clone()
+}
+
+/// `rulepack`: the rule packs (built in, or from `--rules-dir`) on the named files, or on the
+/// standard files and the candidates they find when none is named.
+#[cfg(feature = "rulepack")]
+fn run_rulepack(ctx: &ScanContext, rest: &[String]) -> Vec<CollectorOutput> {
+    let mut rules_dir: Option<PathBuf> = None;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while let Some(arg) = rest.get(i) {
+        match rest.get(i + 1).filter(|_| arg == "--rules-dir") {
+            Some(dir) => {
+                rules_dir = Some(PathBuf::from(dir));
+                i += 2;
+            }
+            None => {
+                files.push(PathBuf::from(arg));
+                i += 1;
+            }
+        }
+    }
+    let ev = rules_dir.as_deref().map_or_else(|| Ok(RulePackEvaluator::built_in()), RulePackEvaluator::from_directory).unwrap_or_else(|e| {
+        say!("Rulepack error: {e}");
+        process::exit(EXIT_ERROR);
+    });
+    let mut outputs = Vec::new();
+    let targets = if files.is_empty() {
+        outputs.extend(ev.scan_standard_files(ctx));
+        ev.discover_candidates(ctx)
+    } else {
+        files
+    };
+    for t in targets {
+        outputs.push(ev.evaluate_config_file(ctx, &t));
+        outputs.extend(ev.named_file(&t));
+    }
+    outputs
+}
+
+/// `certs`: the named certificate files and folders (`--max-depth` goes into `ctx`), or the
+/// standard places when none is named.
+#[cfg(feature = "certs")]
+fn run_certs(ctx: &mut ScanContext, rest: &[String]) -> Vec<CollectorOutput> {
+    let mut paths: Vec<String> = Vec::new();
+    let mut i = 0;
+    while let Some(arg) = rest.get(i) {
+        match rest.get(i + 1).filter(|_| arg == "--max-depth") {
+            Some(depth) => {
+                ctx.max_depth = parse_depth(depth);
+                i += 2;
+            }
+            None => {
+                paths.push(arg.clone());
+                i += 1;
+            }
+        }
+    }
+    run_collector_target(&CertsCollector, ctx, &paths)
+}
+
+/// What a subcommand gives: its outputs, the per-program summary when it took one before
+/// merging (`all`), and the standard files no reader checked.
+type Ran = (Vec<CollectorOutput>, Option<Vec<programs::Program>>, Vec<(&'static str, String)>);
+
+/// Runs the subcommand; gives its outputs, the per-program summary when `all` took it before
+/// merging, and the standard files no reader checked.
+fn run_subcommand(subcmd: &str, ctx: &mut ScanContext, rest: &[String]) -> Ran {
     let mut outputs: Vec<CollectorOutput> = Vec::new();
     // `all` merges its outputs into one, so it takes the per-program summary before that.
     let mut found: Option<Vec<programs::Program>> = None;
-    let mut unchecked: Vec<(&str, String)> = Vec::new();
+    let mut unchecked: Vec<(&'static str, String)> = Vec::new();
 
     match subcmd {
         "all" => {
-            let mut rules_dir: Option<PathBuf> = None;
-            let mut paths: Vec<String> = Vec::new();
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "--rules-dir" if i + 1 < rest.len() => {
-                        rules_dir = Some(PathBuf::from(&rest[i + 1]));
-                        i += 2;
-                    }
-                    "--path" if i + 1 < rest.len() => {
-                        paths.push(rest[i + 1].clone());
-                        i += 2;
-                    }
-                    "--max-depth" if i + 1 < rest.len() => {
-                        ctx.max_depth = parse_depth(&rest[i + 1]);
-                        i += 2;
-                    }
-                    other => {
-                        paths.push(other.to_string());
-                        i += 1;
-                    }
-                }
-            }
-
-            if paths.is_empty() {
-                paths.extend(ctx.root.iter().map(|r| r.to_string_lossy().into_owned()));
-            }
-            let packs = load_rule_packs(rules_dir.as_deref());
-            let whole_system = ctx.root.is_none() && scans_running_system(&paths);
-            // An openssh.toml in the rules folder gives the OpenSSH facts in place of the shipped one.
-            #[cfg(all(feature = "rulepack", feature = "configs"))]
-            if let Some(facts) = packs.as_ref().filter(|_| rules_dir.is_some()).and_then(RulePackEvaluator::openssh) {
-                pqchunter_rulepack::openssh::use_facts(facts);
-            }
-            if whole_system {
-                // Otherwise it runs when a scanned OpenSSL configuration file first asks for it.
-                if let Some(source) = &ctx.live_openssl {
-                    source.get();
-                }
-            }
-            if paths.is_empty() {
-                outputs.extend(run_every_collector(&ctx, packs.as_ref(), &[]));
-            } else {
-                let readers = route::Readers::compiled();
-                let mut files: Vec<(PathBuf, route::Ident)> = Vec::new();
-                for path in &paths {
-                    let p = Path::new(path);
-                    if p.is_dir() {
-                        outputs.extend(route::walk_folder(&ctx, &readers, p));
-                    } else {
-                        // The head is read once: it tells what the file is, or why it was not read.
-                        let head = walk::try_read_head(p);
-                        match head.as_ref().ok().and_then(|h| readers.identify(h)) {
-                            Some(ident) => files.push((p.to_path_buf(), ident)),
-                            None => outputs.extend(unidentified_file(&ctx, packs.as_ref(), path, &head)),
-                        }
-                    }
-                }
-                outputs.extend(route::scan_files(&ctx, &readers, files));
-            }
-            if whole_system || ctx.root.is_some() {
-                // A standard file already read because it was named is not read twice.
-                let real = |p: &PathBuf| real_path(p);
-                let done: std::collections::BTreeSet<PathBuf> = outputs.iter().flat_map(|o| &o.read_files).filter_map(real).collect();
-                let fresh = |o: &CollectorOutput| !o.read_files.first().and_then(real).is_some_and(|p| done.contains(&p));
-                outputs.extend(standard_program_files(&ctx, packs.as_ref()).into_iter().filter(fresh));
-            }
-            push_live_rows(&ctx, whole_system, &mut outputs);
-            let list = programs::summarize(&outputs);
-            // Standard file places say something only about a whole system or a disk image.
-            if whole_system || ctx.root.is_some() {
-                unchecked = programs::not_checked(ctx.root.as_deref(), &list);
-            }
+            let (merged, list, not_checked) = run_all(ctx, rest);
+            outputs = merged;
             found = Some(list);
-            outputs = merge_collector_outputs(outputs);
+            unchecked = not_checked;
         }
         "openssl-live" => {
             // It checks this system's own library only, so a path or option would be silently
@@ -785,10 +944,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "live-openssl")]
-            {
-                let Some(source) = ctx.live_openssl.clone().or_else(live_source) else { process::exit(EXIT_ERROR) };
-                outputs.push(source.get().rows.clone());
-            }
+            outputs.push(live_rows(ctx));
         }
         "rulepack" => {
             #[cfg(not(feature = "rulepack"))]
@@ -798,36 +954,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "rulepack")]
-            {
-                let mut rules_dir: Option<PathBuf> = None;
-                let mut files: Vec<PathBuf> = Vec::new();
-                let mut i = 0;
-                while i < rest.len() {
-                    if rest[i] == "--rules-dir" && i + 1 < rest.len() {
-                        rules_dir = Some(PathBuf::from(&rest[i + 1]));
-                        i += 2;
-                    } else {
-                        files.push(PathBuf::from(&rest[i]));
-                        i += 1;
-                    }
-                }
-                let ev = rules_dir.as_deref().map_or_else(|| Ok(RulePackEvaluator::built_in()), RulePackEvaluator::from_directory).unwrap_or_else(|e| {
-                    say!("Rulepack error: {e}");
-                    process::exit(EXIT_ERROR);
-                });
-                if files.is_empty() {
-                    outputs.extend(ev.scan_standard_files(&ctx));
-                }
-                let targets = if files.is_empty() {
-                    ev.discover_candidates(&ctx)
-                } else {
-                    files
-                };
-                for t in targets {
-                    outputs.push(ev.evaluate_config_file(&ctx, &t));
-                    outputs.extend(ev.named_file(&t));
-                }
-            }
+            outputs.extend(run_rulepack(ctx, rest));
         }
         "binary" => {
             #[cfg(not(feature = "binaries"))]
@@ -847,20 +974,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "certs")]
-            {
-                let mut paths: Vec<String> = Vec::new();
-                let mut i = 0;
-                while i < rest.len() {
-                    if rest[i] == "--max-depth" && i + 1 < rest.len() {
-                        ctx.max_depth = parse_depth(&rest[i + 1]);
-                        i += 2;
-                    } else {
-                        paths.push(rest[i].clone());
-                        i += 1;
-                    }
-                }
-                outputs.extend(run_collector_target(&CertsCollector, &ctx, &paths));
-            }
+            outputs.extend(run_certs(ctx, rest));
         }
         "docker" => {
             #[cfg(not(feature = "docker"))]
@@ -870,7 +984,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "docker")]
-            outputs.extend(run_collector_target(&DockerCollector, &ctx, rest));
+            outputs.extend(run_collector_target(&DockerCollector, ctx, rest));
         }
         "k8s" => {
             #[cfg(not(feature = "k8s"))]
@@ -880,7 +994,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "k8s")]
-            outputs.extend(run_collector_target(&KubernetesCollector, &ctx, rest));
+            outputs.extend(run_collector_target(&KubernetesCollector, ctx, rest));
         }
         "nginx" => {
             #[cfg(not(feature = "nginx"))]
@@ -890,7 +1004,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "nginx")]
-            outputs.extend(run_collector_target(&NginxCollector, &ctx, rest));
+            outputs.extend(run_collector_target(&NginxCollector, ctx, rest));
         }
         "postgres" => {
             #[cfg(not(feature = "postgres"))]
@@ -900,7 +1014,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "postgres")]
-            outputs.extend(run_collector_target(&PostgresCollector, &ctx, rest));
+            outputs.extend(run_collector_target(&PostgresCollector, ctx, rest));
         }
         "configs" => {
             #[cfg(not(feature = "configs"))]
@@ -910,7 +1024,7 @@ fn main() {
                 process::exit(EXIT_ERROR);
             }
             #[cfg(feature = "configs")]
-            outputs.extend(run_collector_target(&ConfigsCollector, &ctx, rest));
+            outputs.extend(run_collector_target(&ConfigsCollector, ctx, rest));
         }
         _ => {
             say!("Unknown subcommand: {subcmd}");
@@ -918,25 +1032,68 @@ fn main() {
             process::exit(EXIT_ERROR);
         }
     }
+    (outputs, found, unchecked)
+}
 
+/// The report must never replace a file the run reads: a path, a rules folder or a trust
+/// file. The run ends when `--output` names one.
+fn refuse_scanned_output(output_file: Option<&Path>, rest: &[String], trust: &[PathBuf]) {
+    let named = rest.iter().map(Path::new).chain(trust.iter().map(PathBuf::as_path));
+    if output_file.is_some_and(|o| output_is_scanned(o, named)) {
+        say!("Error: --output names a file that is scanned; choose another name");
+        process::exit(EXIT_ERROR);
+    }
+}
+
+fn main() {
+    let args = utf8_args();
+    #[cfg(feature = "live-openssl")]
+    if args.first().map(String::as_str) == Some(pqchunter_libssl::PROBE_ARG) {
+        process::exit(pqchunter_libssl::probe_main(args.get(1).map(String::as_str)));
+    }
+    // No argument at all ends here with the usage, like a missing subcommand.
+    let Some((globals, idx)) = parse_globals(&args) else { return };
+    let Globals { mut ctx, output_file, brief, live } = globals;
+
+    // An image's files are not this system's: the installed library says nothing about them.
+    if live && ctx.root.is_none() {
+        ctx.live_openssl = live_source();
+    }
+    let subcmd = args[idx].as_str();
+    let rest = &args[idx + 1..];
+    refuse_scanned_output(output_file.as_deref(), rest, &ctx.trust_paths);
+    // Certificate files named together are one pool: an issuer in one file rates a certificate in another.
+    #[cfg(feature = "certs")]
+    ctx.trust_paths.extend(rest.iter().map(PathBuf::from).filter(|p| p.is_file() && pqchunter_certs::trust::is_cert_file_name(p)));
+    let (mut outputs, found, unchecked) = run_subcommand(subcmd, &mut ctx, rest);
     // `all` and `openssl-live` add the live rows themselves.
     if !matches!(subcmd, "all" | "openssl-live") {
         push_live_rows(&ctx, false, &mut outputs);
     }
-    // With a disk image, whether a named file exists is answered inside the image only, never
-    // from this machine's files.
-    if let Some(root) = ctx.root.as_deref() {
-        for a in outputs.iter_mut().flat_map(|o| o.referenced_artifacts.iter_mut()) {
-            a.exists_on_disk = walk::exists_in(Some(root), Path::new(&a.path));
-        }
-    }
+    in_image_only(ctx.root.as_deref(), &mut outputs);
     let found = found.unwrap_or_else(|| programs::summarize(&outputs));
+    finish(&ctx.target_name, output_file.as_deref(), brief, (outputs, found, unchecked));
+}
+
+/// With a disk image, whether a named file exists is answered inside the image only, never
+/// from this machine's files.
+fn in_image_only(root: Option<&Path>, outputs: &mut [CollectorOutput]) {
+    let Some(root) = root else { return };
+    for a in outputs.iter_mut().flat_map(|o| o.referenced_artifacts.iter_mut()) {
+        a.exists_on_disk = walk::exists_in(Some(root), Path::new(&a.path));
+    }
+}
+
+/// Writes the report, then the text and the summary line, and ends the run with the exit code
+/// of the result.
+fn finish(target: &str, output_file: Option<&Path>, brief: bool, run: AllRun) -> ! {
+    let (outputs, found, unchecked) = run;
     let system = programs::properties(&found, &unchecked);
-    if let Err(err) = write_report(output_file.as_deref(), &ctx.target_name, &outputs, &system) {
+    if let Err(err) = write_report(output_file, target, &outputs, &system) {
         say!("{}", report::clean(&err));
         process::exit(EXIT_ERROR);
     }
-    if let Some(path) = &output_file {
+    if let Some(path) = output_file {
         say!("[OK] Wrote CycloneDX 1.6 CBOM to {}", path.display());
     }
 
@@ -1373,6 +1530,70 @@ mod write_atomic_tests {
         assert!(err.starts_with(&format!("cannot write {}: ", out.display())), "{err}");
         assert!(fs::metadata(&out).unwrap().is_dir(), "the folder is left as it was");
         assert_eq!(d.names(), ["r.cdx.json"], "no side file is made");
+    }
+
+    /// A new report is made private: the side file is created for its owner only.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_report_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("new-mode");
+        let out = d.0.join("r.cdx.json");
+        write_atomic(&out, |w| w.write_all(b"new")).unwrap();
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+        let out = d.old_out();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&out, |w| w.write_all(b"new")).unwrap();
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o644, "an old report keeps its permissions");
+    }
+
+    /// The side file is made next to `OUT`, so a folder that cannot be written is named as the
+    /// reason, even when `OUT` itself could be written.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_is_named_as_the_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("locked-folder");
+        let out = d.old_out();
+        fs::set_permissions(&d.0, fs::Permissions::from_mode(0o555)).unwrap();
+        let can_write_anyway = fs::write(d.0.join("probe"), b"").is_ok(); // run as root
+        let err = write_atomic(&out, |w| w.write_all(b"new\n"));
+        fs::set_permissions(&d.0, fs::Permissions::from_mode(0o755)).unwrap();
+        if can_write_anyway {
+            return;
+        }
+        let want = format!("cannot write {}: its folder must be writable (the new file is made next to it, then renamed)", out.display());
+        assert_eq!(err, Err(want));
+        assert_eq!(fs::read(&out).unwrap(), OLD);
+    }
+
+    /// A name near the 255-byte limit still gets a side file: its name is cut to fit.
+    #[test]
+    fn a_very_long_report_name_is_written() {
+        let d = Dir::new("long-name");
+        for name in ["r".repeat(255), format!("{}.json", "\u{e9}".repeat(125))] {
+            let out = d.0.join(&name);
+            write_atomic(&out, |w| w.write_all(b"new\n")).expect("a long name is written");
+            assert_eq!(fs::read(&out).unwrap(), b"new\n");
+            fs::remove_file(&out).unwrap();
+        }
+        assert!(d.names().is_empty(), "no side file is left: {:?}", d.names());
+    }
+
+    /// `--output /dev/stdout > file`: a name under /dev or /proc is written straight, even when
+    /// it leads to a plain file, because no side file can be made there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_under_proc_or_dev_is_written_straight() {
+        use std::os::fd::AsRawFd;
+        let d = Dir::new("proc-fd");
+        let target = d.0.join("redirected.json");
+        let file = fs::File::create(&target).unwrap();
+        let out = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        write_atomic(&out, |w| w.write_all(b"the report\n")).expect("written straight");
+        drop(file);
+        assert_eq!(fs::read(&target).unwrap(), b"the report\n");
+        assert_eq!(d.names(), ["redirected.json"]);
     }
 
     #[test]

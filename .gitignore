@@ -7,6 +7,10 @@ docs/LLD.md
 /converters/*/target/
 /converters/*/fuzz/target/
 
+# Coverage data
+*.profraw
+*.profdata
+
 # Python caches
 __pycache__/
 *.pyc

@@ -43,7 +43,7 @@ pub const COVERAGE: &str = "pqchunter:scan:";
 
 /// The most services one CBOM may list. PQCHunter's CBOM reader refuses a file with more, so a
 /// larger scan is refused here, where the user can still split it.
-pub const MAX_SERVICES: u64 = 100_000;
+pub const MAX_SERVICES: u64 = 10_000;
 
 /// The limits the program uses.
 pub const LIMITS: Limits = Limits { event: 16 << 20, depth: 64, attributes: 32, warn_output: 16 << 20, services: MAX_SERVICES };
@@ -86,7 +86,7 @@ const NOT_NMAP: &str = "this is not nmap XML (no nmaprun element)";
 /// The text for a scan nmap itself says failed.
 const NMAP_ERROR: &str = "nmap reported an error in this scan; refused";
 /// The text for a scan with more services than PQCHunter reads from one CBOM.
-const TOO_MANY_SERVICES: &str = "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
+const TOO_MANY_SERVICES: &str = "the scan has more than 10,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
 /// One mebibyte, for the size warning.
 const MIB: u64 = 1 << 20;
 /// How many examples a warning names.
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(refused(wrap(&format!("<{over}/>")).as_bytes()), LONG_NAME);
     }
 
-    const TOO_MANY_SERVICES: &str = "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
+    const TOO_MANY_SERVICES: &str = "the scan has more than 10,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
 
     #[test]
     fn more_services_than_the_limit_are_refused() {

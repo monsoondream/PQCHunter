@@ -149,8 +149,8 @@ fn cdx(c: &mut Criterion) {
 }
 
 /// Largest CBOM read (the reader's file cap) and the reader's entry budget.
-const CBOM_BYTES: usize = 16 * 1024 * 1024;
-const CBOM_ENTRIES: usize = 1_000_000;
+const CBOM_BYTES: usize = pqchunter_core::walk::MAX_FILE_BYTES as usize;
+const CBOM_ENTRIES: usize = pqchunter_cdx::read::MAX_ENTRIES;
 const SUITES: [&str; 4] = ["TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"];
 const GROUPS: [&str; 4] = ["X25519MLKEM768", "secp384r1", "x25519", "secp256r1"];
 /// Suites per TLS item and groups per suite, chosen so that the file reaches both the byte cap
@@ -158,7 +158,7 @@ const GROUPS: [&str; 4] = ["X25519MLKEM768", "secp384r1", "x25519", "secp256r1"]
 const SUITES_PER_ITEM: usize = 6;
 const GROUPS_PER_SUITE: usize = 17;
 
-/// The TLS 1.2 suites nmap 7.94 saw a test server accept (LLD 12.1).
+/// The TLS 1.2 suites nmap 7.94 saw a test server accept.
 const PORT_8444: [&str; 25] = [
     "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
     "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
@@ -219,7 +219,8 @@ fn big_cbom() -> String {
     const ROOM: usize = 1024;
     let mut parts = CbomParts::default();
     let (mut i, mut last) = (0, 0);
-    while (i + 1) * entries_per_service() <= CBOM_ENTRIES && parts_len(&parts) + last + ROOM <= CBOM_BYTES {
+    let room_left = |parts: &CbomParts, last: usize| parts_len(parts) + last + ROOM <= CBOM_BYTES;
+    while i < pqchunter_cdx::read::MAX_SERVICES && (i + 1) * entries_per_service() <= CBOM_ENTRIES && room_left(&parts, last) {
         let before = parts_len(&parts);
         add_tls_service(&mut parts, i);
         last = parts_len(&parts) - before;

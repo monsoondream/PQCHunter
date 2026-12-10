@@ -50,11 +50,11 @@ NOT RATED `scan coverage` rows.
 - Refused input: a file that is not UTF-8, XML that declares or uses entities, an element over
   16 MiB, nesting deeper than 64, more than 32 attributes on one element, XML that ends early (a
   scan that did not finish) or goes on after `</nmaprun>`, an element name longer than 256 bytes,
-  more than 100,000 open ports in one scan (PQCHunter reads at most that many services from one
+  more than 10,000 open ports in one scan (PQCHunter reads at most that many services from one
   CBOM), and a scan nmap itself marked as an error.
 - It streams: memory stays small (about 300 bytes per service), whatever the size of the scan.
-- The output is written to `OUT.<number>.part` (readable by you only until it takes an old `OUT`'s
-  permissions) and renamed to `OUT` only when complete, so the folder of `OUT` must be writable. A
+- The output is written to `OUT.<number>.part` (readable by you only; it takes an old `OUT`'s
+  permissions, and a new `OUT` stays readable by you only) and renamed to `OUT` only when complete, so the folder of `OUT` must be writable. A
   `.part` file left by a stopped run can be deleted. A device, a pipe, and on Linux and macOS any
   name under `/dev/` or `/proc/` (such as `/dev/stdout`), is written straight.
 - nmap's facts (script names, TLS service names, name changes) are built in from `nmap-facts.xml`;

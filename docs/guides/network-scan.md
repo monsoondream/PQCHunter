@@ -233,7 +233,7 @@ This section is for anyone who writes a converter for another tool. Any file tha
 
 ### 6.1 Document
 
-- **Format:** JSON, UTF-8. A leading UTF-8 BOM is skipped. At most 16 MiB, 1,000,000 list entries in all, 100,000 services, and 128 levels of nesting in the fields that are read.
+- **Format:** JSON, UTF-8. A leading UTF-8 BOM is skipped. At most 16 MiB, 1,000,000 list entries in all, 10,000 services, and 128 levels of nesting in the fields that are read.
 - **Recognised as CycloneDX:** after the BOM and white space the first byte is `{`, and the first 64 KiB hold `"bomFormat"`. A UTF-16 file whose start holds `bomFormat` is refused with a clear reason. Anything else is left to PQCHunter's other readers.
 - **Required:** `"bomFormat": "CycloneDX"` and `"specVersion"` equal to `"1.6"` or `"1.7"`.
 - **How the contract grows:** a property name never changes meaning; a new meaning gets a new name. A reader skips names it does not know. There is no version marker.
