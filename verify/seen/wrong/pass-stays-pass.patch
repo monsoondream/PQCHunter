@@ -1,0 +1,13 @@
+diff --git a/crates/pqchunter-core/src/policy.rs b/crates/pqchunter-core/src/policy.rs
+index 6bec4c2..978fdd9 100644
+--- a/crates/pqchunter-core/src/policy.rs
++++ b/crates/pqchunter-core/src/policy.rs
+@@ -428,7 +428,7 @@ const SEEN_ONLY: &str = "a network scan shows only what the server accepted out
+ /// The verdict a network scan may show for what it saw: a FAIL stays, PASS and INTERIM become NOT RATED.
+ pub const fn seen(v: Verdict) -> Verdict {
+     match v {
+-        Verdict::Pass | Verdict::Interim => Verdict::NotRated,
++        Verdict::Interim => Verdict::NotRated,
+         other => other,
+     }
+ }

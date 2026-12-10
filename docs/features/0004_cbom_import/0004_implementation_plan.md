@@ -31,7 +31,7 @@ Steps 2 to 6 fix bugs `pqchunter-cli` has today (LLD 8.5). Each is marked **exis
 | 19 | Converter release workflow and the shared signing action | 13 | 8, 16 | `converters.yml`, `.github/actions/sign-release/`, `release.yml` |
 | 20 | Docs | 5.9, 11, 14 | 16, 17, 19 | `docs/`, `README.md`, `AGENTS.md`, converter README |
 | 21 | Final checks, long fuzz, sizes, performance, checks by hand | 10, 12 | all before | status file only |
-| 22 | Proof that the function `seen` matches its table, with Anneal (optional; not a required check). See [0004_verification_lld.md](0004_verification_lld.md) | 4.12, 12.15, `0004_verification_lld.md` | 10 | `pqchunter-core/src/policy.rs` (one test) |
+| 22 | Proof that the function `seen` matches its table, with Anneal (optional; not a required check). See [0004_verification_lld.md](0004_verification_lld.md) | 4.12, 12.15, `0004_verification_lld.md` | 10 | `verify/seen/`, `scripts/verify.sh`, `development.md`; in `pqchunter-core`: `Cargo.toml`, `lib.rs`, `model.rs`, `collector.rs`, `policy.rs` (feature lines and one test) |
 | 23 | Existing bug B6: an nginx site file scanned on its own is rated as written, with a note | 6.1 | | `crates/pqchunter-nginx/src/lib.rs`, `route.rs`, `collector.rs` (one field), `usage.md` |
 | 24 | Network report: `https` for web servers found inside TLS; the same finding at several places shown once | 7.2 | | `converters/nmap/nmap-facts.xml`, `facts.rs`, `host.rs`, golden files; `crates/pqchunter-cli/src/report.rs`, `nmap_contract.rs`; `usage.md`, `network-scan.md` |
 
@@ -356,7 +356,7 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 
 The design and the plan of this step are in their own document: **[0004_verification_lld.md](0004_verification_lld.md)**. Follow it; nothing about the proof is specified here.
 
-- **Result (2026-12-10):** only 22a (the test `seen_table_names_every_verdict`). The user declined changes to the libraries of `pqchunter-core`, which the proof tool needs, so 22b to 22f are not done; see the status line of that document.
+- **Result (2026-12-10):** 22a to 22e done; `policy::seen` is proven on the real crate (`scripts/verify.sh seen`). 22b in the form the user approved: `serde` and `libc` under the existing `std` feature, the Go TLS 1.2 topic only with `std`; shipped builds byte-identical. 22f (CI) waits for a push.
 - **Design:** its section 1 (the statement T1, the full `Spec.lean`, the five links to requirement N1, the files, the script, CI).
 - **Checks:** its section 2.
 - **Sub-steps 22a to 22f, with "done when" for each:** its section 3.

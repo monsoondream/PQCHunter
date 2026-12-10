@@ -49,7 +49,7 @@ Every step changes the status file, so the `checkout` line is always needed. A s
 | 19 | No converter workflow; release.yml holds its own signing steps again. A published converter release stays on GitHub ("After a rollback"). | 20 (download and signature lines) | the release.yml diff against `backup/0004-before-cbom-import` is empty |
 | 20 | The guide and doc lines go; LLD 5.1 to 5.4 and 6.3 hold their text again. | 22 (its three lines in `development.md` sit next to step 20's) | A, C |
 | 21 | Nothing in the code (status only). | | |
-| 22 | The test `seen_table_names_every_verdict` goes (nothing else of step 22 was added). | none | A, U, sizes |
+| 22 | `verify/`, `scripts/verify.sh` and the proof section of `development.md` go. The core lines (`std = ["dep:serde", "dep:libc"]`, the `cfg_attr` serde lines, the Go topic behind `std`) go back with them; this breaks nobody, as no feature name was added. The test `seen_table_names_every_verdict` stays. | none | A, U, sizes |
 | 23 | An nginx site file scanned alone is NOT RATED again, with the old reason; `CollectorOutput::alone` and the `usage.md` paragraph go. | none | A, U |
 | 24 | Tunnelled services are named as nmap writes them (`http`) again, and the text report shows one block per place; the `<tunnelled>` element leaves the facts file. Golden files and the documented report go back. | none | A, X, U |
 

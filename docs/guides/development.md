@@ -67,9 +67,11 @@ cargo clippy --locked --manifest-path converters/nmap/fuzz/Cargo.toml --bins -- 
 - **Size.** The static Linux build must stay within 512 KiB: `cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-unknown-linux-musl`, then `scripts/size-check.sh converters/nmap/target/x86_64-unknown-linux-musl/release/nmap-to-cbom 524288`. CI runs the same check.
 - **Release.** The converter has its own version (`converters/nmap/Cargo.toml`) and its own workflow, `.github/workflows/converters.yml`. Pushing the tag `nmap-to-cbom-v<version>` (the version in `Cargo.toml`) builds, checks, signs and makes a draft release; running the workflow by hand does the same without a release.
 
-**Formal proofs are skipped for now.** The rule that a TLS fact seen on the network never reads PASS or INTERIM (`policy::seen`) was meant to be proven with Anneal.
-Anneal can only read a crate with no dependencies, and `pqchunter-core` uses `serde` and `libc`, so no proof is run.
-The rule is still checked by its unit test, which tries all five verdicts.
+## Formal proofs
+
+The rule that a TLS fact seen on the network never reads PASS or INTERIM (`policy::seen`) is proven with Anneal (an alpha tool); what that does and does not mean is in [verify/seen/README.md](../../verify/seen/README.md).
+Run it with `scripts/verify.sh seen` (Linux x86_64, `jq`, `cargo install --locked cargo-anneal@=0.2.0-alpha.16` and `cargo anneal setup`; about 3 minutes). It is not part of the required checks.
+Anneal reads `pqchunter-core` built without its `std` feature, which leaves out `serde`, `libc` and the Go TLS 1.2 topic: keep those three behind `std`, and give no other dependency to the crate's `no_std` build, or the proof can no longer run.
 
 ## Project layout
 

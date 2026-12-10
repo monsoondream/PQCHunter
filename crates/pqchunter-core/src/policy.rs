@@ -975,6 +975,7 @@ const fn iana_name(name: &'static str, openssl: &'static str) -> Entry {
 }
 
 /// How many rows at the start of `IANA_TLS12_TABLE` are Go's suite names.
+#[cfg(feature = "std")]
 const GO_ROWS: usize = 22;
 
 /// TLS 1.2 (and older) suites by IANA name, each mapped to OpenSSL's name for the same suite
@@ -1160,8 +1161,12 @@ const IANA_TLS12_TABLE: &[Entry] = &[
 ];
 
 /// Go's names: the first rows of the IANA table.
+/// Only with `std`: the proof of `seen` is made without it, and its tool cannot read this
+/// compile-time cut of `IANA_TLS12_TABLE` (it reads every line of the crate).
+#[cfg(feature = "std")]
 const GO_TLS12_TABLE: &[Entry] = IANA_TLS12_TABLE.split_at(GO_ROWS).0;
 
+#[cfg(feature = "std")]
 fn describe_go_tls12(v: Verdict) -> (RiskCategory, &'static str) {
     match v {
         Verdict::Interim | Verdict::Pass => (
@@ -1174,6 +1179,7 @@ fn describe_go_tls12(v: Verdict) -> (RiskCategory, &'static str) {
 }
 
 /// TLS 1.2 cipher suites named the Go way (Kubernetes components and other Go programs).
+#[cfg(feature = "std")]
 pub const GO_TLS12_SUITES: Topic = Topic {
     table: GO_TLS12_TABLE,
     index: crate::name_index!(GO_TLS12_TABLE),

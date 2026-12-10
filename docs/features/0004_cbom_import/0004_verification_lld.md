@@ -12,11 +12,9 @@ Section numbers of the form "LLD section N" mean `0004_lld.md`. "Section N" alon
 
 ## 1. Design: proof that the function `seen` matches its table (`verify/seen/`)
 
-**Status.** Not done, and not to be done under the current rules: see the decision below. No Lean file is in the repository, and nothing may say that anything here is "formally verified".
+**Status (2026-12-10).** Sub-steps 22a to 22e are done; 22f (CI) waits for a push (section 3). `scripts/verify.sh seen` passes on the real crate: Anneal's headline is `[SCOPED] VERIFIED (SELECTED UNIT ONLY -- 1/297 required crate bodies; 483 required items UNVERIFIED) [STAGE 0 ALPHA -- EXPERIMENTAL]`, axioms `propext` only, sandbox `linux_bwrap`; the six wrong versions fail and the rewritten one holds. Only the sentence under "What may be said" may be used about it.
 
-**Decision (the user, 2026-12-10): no change to `pqchunter-core`'s libraries.** Anneal reads only a crate that uses no other libraries; `pqchunter-core` uses `serde` (JSON) and `libc`, and the user does not want them made optional for the proof. So the machine proof (22b to 22f) is not done. What stays (22a): the rule and the table T1 in this section, and the test `seen_table_names_every_verdict` in `policy.rs`. `seen` is checked by its unit tests in every build, not by a proof. No Lean file, script or workflow is added, and no second copy of `Verdict` is made for the prover.
-
-A review on 2026-12-10 found the smallest change that would make the crate readable: `serde` and `libc` optional under the existing `std` feature (no new feature name), and the Go TLS 1.2 topic built only with `std` (so the unreadable `split_at` line is not in the proof build); shipped builds compile the same code. Tried on a scratch copy only: Anneal then read the whole crate. It still changes how the crate depends on `serde`, so it was declined with the rest. The rest of this section is the design as it would be done if that decision changes.
+**Decision (the user, 2026-12-10).** The core changes were first declined, then approved in their smallest form, with no size increase allowed: `serde` and `libc` optional under the existing `std` feature (no new feature name), and the Go TLS 1.2 topic built only with `std`. Every shipped build is byte-identical to the build before the change (see "The changes to `pqchunter-core`" below).
 
 **Responsibility.** State exactly what the function `policy::seen` returns, and prove with Anneal that its source does that. Nothing more is claimed (see "What may be said").
 
@@ -64,8 +62,9 @@ Fail 0, Interim 1, Pass 2, Info 3, NotRated 4. -/
 def t1 (v r : Nat) : Prop :=
   (v = 0 → r = 0) ∧ (v = 1 → r = 4) ∧ (v = 2 → r = 4) ∧ (v = 3 → r = 3) ∧ (v = 4 → r = 4)
 
-/-- Every valid call of the captured function ends, returns a value of the same
-enum type, and that value's variant meets T1. -/
+/-- For every valid call of the captured function: if it ends, it returns (no panic)
+a value of the same enum type whose variant meets T1. That the call ends is not
+stated; `seen` has no loop. -/
 def seenPost (p : Program) : Prop :=
   match Trusted.MirSemantics.getElem? p.bodies 0 with
   | none => False
@@ -86,11 +85,11 @@ What each part means, so nothing is left to the writer:
 
 - **`t1`** is the table and nothing else: no weaker form ("never PASS"), no order between verdicts.
 - **Safety is `True`:** every call is allowed. It must never be anything else; a safety of `False` would make any proof pass.
-- **`seenPost`** says the call ends normally (`returned`, so no panic and no endless loop), returns the same enum type it was given, and meets `t1`. Nothing is said about memory (`m` is free); `seen` touches none.
+- **`seenPost`** says that if the call ends, it ends normally (`returned`, so no panic), returns the same enum type it was given, and meets `t1`. It does not say that the call ends (Anneal's `SatisfiesPostV2` states correctness for runs that finish); `seen` has no loop, and the proof runs it to its return. Nothing is said about memory (`m` is free); `seen` touches none.
 - **Body 0** is the one function selected with `--select policy::seen`.
 - **"Proven"** means all of: Anneal's receipt has status `selected_unit_verified`, the selected path is `policy::seen`, there are no taint reasons (so no `sorry`), the sandbox was on, and the axioms are within the allowed list (below). The exit code alone is not enough.
 
-**Two checks of the statement itself** (in `Proof.lean`, plain Lean, no Rust involved): for every position below 5, some result meets `t1` (`t1_total`), and at most one does (`t1_unique`). These are what shows the statement is not too weak. They would have failed for the first draft of T1, which let PASS become FAIL.
+**Two checks of the statement itself** (in `Proof.lean`, plain Lean, no Rust involved): for every position below 5, some result meets `t1` (`t1_total`), and at most one does (`t1_unique`). These are what shows the statement is not too weak. They would have failed for the first draft of T1, which let PASS become FAIL. The theorem `verify` refers to both, because Anneal's audit covers only what `verify` uses (see "What Anneal is").
 
 **From the requirement to the report: five links.** The proof covers one link only:
 
@@ -115,13 +114,14 @@ Two kinds of rows are outside the rule on purpose: SSH algorithm lists (the serv
 - A function on an enum is checked under its experimental Profile v2.
 - It builds the crate its own way: no optimisation, `panic = unwind`, target `x86_64-unknown-linux-gnu`. Its receipt lists "source to deployed binary" as not covered.
 - Linux x86_64 only, at least 4 GiB of memory, alpha.
+- Its audit covers only the declarations the theorem `verify` uses. A `sorry` in another theorem of `Proof.lean` is not seen: a test run with a `sorry` in `t1_unique` still read "0 sorry" until `verify` referred to `t1_unique`; then it failed as it should.
 
-**Two changes to `pqchunter-core` the proof needs** (step 22b; both need the user's OK, because LLD decision 56 said no working code moves for the proofs):
+**The changes to `pqchunter-core` the proof needs** (step 22b, as approved):
 
-1. **`serde` and `libc` become optional.** `serde` goes behind a new feature `serde`, on by default: the 13 derive lines, the 14 `#[serde(...)]` helper attributes and the 2 `use serde::` lines in `model.rs` and `collector.rs` are gated on it. `libc` goes behind the feature `std` that the crate already has (`std = ["dep:libc"]`); `walk.rs`, its only user, is already behind `std`. No new `os` feature. The proof builds with `--no-default-features`, which is the crate's `no_std` build: `walk` and `live` are not in it, `policy` is.
-2. **One line of `policy.rs` is rewritten.** `const GO_TLS12_TABLE: &[Entry] = IANA_TLS12_TABLE.split_at(GO_ROWS).0;` uses a compile-time operation Anneal cannot read (tried on a copy on 2026-12-10: exit 1, "unsupported in phase capture"; with this one line changed the whole crate is read and `seen` is proven). The same rows are given another way (for example a small function returning `&IANA_TLS12_TABLE[..GO_ROWS]`); the table tests and check U must pass unchanged.
+1. **`serde` and `libc` become optional, switched on by the existing feature `std`** (`std = ["dep:serde", "dep:libc"]`). In `model.rs` and `collector.rs` the `Serialize, Deserialize` derives, the `#[serde(...)]` attributes and the `use serde::` lines are written `cfg_attr(feature = "std", ...)`. No new feature name, so there is nothing new for users of the crate to name; the `no_std` build loses the JSON derives (nothing uses that build). `walk.rs`, the only user of `libc`, was already behind `std`.
+2. **The Go TLS 1.2 topic is built only with `std`** (`GO_ROWS`, `GO_TLS12_TABLE`, `describe_go_tls12`, `GO_TLS12_SUITES` and its re-export). Its table line, `IANA_TLS12_TABLE.split_at(GO_ROWS).0`, cuts the table at compile time with a pointer compare Anneal cannot read (`ptr_guaranteed_cmp`, "unsupported in phase capture"); `split_first_chunk` and the other ways to cut a slice at compile time use the same compare. The line itself is unchanged. A first try that rebuilt the table from two arrays was dropped: it kept a second copy of the 22 rows (about 1.6 KB in slim and full).
 
-Every other crate keeps the default features. That shipped binaries do not change is checked, not assumed: sizes, and check U on their output.
+The proof builds with `--no-default-features`, the crate's `no_std` build: `walk`, `live` and the Go topic are not in it; `policy::seen` is. The core's own tests did not compile without `std` before the change either. Every other crate keeps the default features, and every shipped build compiles the same code: micro (810,080 bytes), slim (2,716,872) and full (4,326,088) are byte-identical to the build before the change (`cmp`), and check U is unchanged.
 
 **The proof is about the source, not the shipped binary.** It covers `seen` as Anneal builds it (above). `seen` and `Verdict` have no feature-gated code of their own (only serde attributes on `Verdict` are gated), but the build settings differ from a release. What covers the shipped builds is the unit test, which runs in each of them.
 
@@ -146,7 +146,7 @@ scripts/verify.sh   runs one rule
 2. Accept only if the receipt says: status `selected_unit_verified`; selected path equal to the rule's path; no taint reasons; a sandbox other than `none`; axioms within `propext`, `Classical.choice`, `Quot.sound`. Anything else fails the script, whatever the exit code.
 3. For each patch in `wrong/`: copy the whole workspace to a scratch folder (the crate inherits from the root `Cargo.toml`), apply the patch with `git apply`, and fail if it does not apply. Run the same command. The patch counts as caught only if the receipt says status `proof_failed` with no `reason` field. A refusal to read the crate also exits 1, and a Lean resource limit is a `proof_failed` with a reason; neither is a catch.
 4. For the patch in `same/`: the same steps, and the run must be accepted as in step 2. This shows the proof follows what `seen` returns and not how it is written.
-5. Print the extract for `record.json`: Anneal version, rustc version, status, axioms, sandbox, the SHA-256 of `Spec.lean`. It is committed by hand when the statement or the tool version changes, and CI fails if the committed one differs from the run in any of these fields.
+5. Make the extract for `record.json`: the Anneal version, the SHA-256 of Anneal's capture program (`capture_program_sha256`, the receipt's `capture_binary_sha256`) (it holds the pinned compiler; the receipt names no rustc version), the SHA-256 of `Spec.lean`, the selected path, the status and the axioms. The sandbox is checked in step 2, not recorded, as it may differ between machines. The script fails if the committed `record.json` differs; it is updated by hand when the statement or the tool changes.
 
 The wrong versions: PASS stays PASS; INTERIM stays INTERIM; PASS becomes FAIL; PASS becomes INFO; FAIL becomes NOT RATED; INFO becomes NOT RATED. They check that the proof really follows the function (a proof that passed for a wrong function would be worthless). They do not check the statement; `t1_unique` does that.
 
@@ -158,7 +158,7 @@ cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --no-defaul
 
 - Lean 4's kernel and the axioms the proof uses (the script allows only Lean's three standard ones; the scratch runs used `propext` only).
 - Anneal `0.2.0-alpha.16`: that its Lean model of `seen` means what rustc compiles. Alpha software, experimental profile. This is the weakest part.
-- The rustc version Anneal uses. The proof names `Verdict`'s internal id, which can change with the compiler, so a compiler update can break the proof with no change to `seen`.
+- The compiler inside Anneal's capture program (its SHA-256 is in `record.json`). The proof reads `Verdict`'s type from the captured body instead of naming the id the compiler gives it, so a new id alone does not break the proof.
 - That a release build of this source behaves as the unoptimised build Anneal read. Not covered by the proof; covered by the unit test.
 
 **If `Verdict` gets a sixth value.** `seen` has a catch-all arm, so it would still compile. A unit test with a `match` on `Verdict` that has no catch-all arm is added in step 22a (section 3); it stops compiling when a value is added and tells the author to update the table, `Spec.lean`, the patches and the tests in the same pull request.
@@ -179,14 +179,14 @@ Because the job is not required, a red proof can be merged. The rule is: a red `
 
 ## 2. Checks of the `seen` proof
 
-Planned with section 3; none of the proof checks exists yet. Each line names the link of section 1 it checks.
+Each line names the link of section 1 it checks. All exist (2026-12-10), apart from the CI run of 22f.
 
 - **L4, the gate (exists today):** the `policy.rs` unit test `seen_on_all_five_verdicts` checks `seen` against the table T1 in every build, with the AGENTS.md checks.
-- **L4, the proof (planned):** `scripts/verify.sh seen` on the real crate, in `verify.yml` only; accepted from the receipt's fields, not the exit code alone. Not a required check; a failure shows red and must be answered in the pull request.
-- **L3 (planned):** `t1_total` and `t1_unique` in `Proof.lean` show that exactly one result fits each input.
-- **The proof follows the function (planned):** each of the six patches in `verify/seen/wrong/` must give `proof_failed` with no reason; the patch in `verify/seen/same/` must pass.
+- **L4, the proof:** `scripts/verify.sh seen` on the real crate, in `verify.yml` only; accepted from the receipt's fields, not the exit code alone. Not a required check; a failure shows red and must be answered in the pull request.
+- **L3:** `t1_total` and `t1_unique` in `Proof.lean` show that exactly one result fits each input.
+- **The proof follows the function:** each of the six patches in `verify/seen/wrong/` must give `proof_failed` with no reason; the patch in `verify/seen/same/` must pass.
 - **L5 (exist today):** `seen_only_gives_the_verdict_of_seen_for_all_five` and `a_seen_list_is_never_pass_or_interim` (policy.rs); `tls_never_reads_pass_or_interim` (import.rs and `cbom_import.rs`); `corpus_rates_safely` over the fuzz corpus.
-- **A sixth verdict (planned):** a test whose `match` on `Verdict` has no catch-all arm.
+- **A sixth verdict:** the test `seen_table_names_every_verdict`, whose `match` on `Verdict` has no catch-all arm.
 - **L1 and L2** are reviews, not tests: recorded in the status file with who agreed and when.
 - A proof that fails after a code change is a real finding: the change is wrong, or the statement needs a reasoned update in the same pull request.
 
@@ -203,13 +203,13 @@ The statement comes first and is reviewed on its own; the proof comes after. Eac
 | # | What | Done when |
 |---|---|---|
 | 22a | **Plain words (links L1, L2).** `verify/seen/README.md`: the rule, the table T1 with the Lean positions, the five-link table with requirement N1 named, what is not claimed. Also a unit test in `policy.rs` whose `match` on `Verdict` has no catch-all arm, so a sixth verdict stops the build. Needs no tool. | The user has read the README and agrees; the status file records who and when. `cargo test -p pqchunter-core` passes. A scratch sixth variant makes the new test fail to compile (not committed). |
-| 22b | **Make the real crate readable by Anneal** (needs the user's OK). (1) `serde` optional behind a new default-on feature `serde`: gate the 13 derive lines, the 14 `#[serde(...)]` attributes and the 2 `use serde::` lines in `model.rs` and `collector.rs`. `libc` optional behind the existing feature `std` (`std = ["dep:libc"]`). (2) Rewrite the one constant `GO_TLS12_TABLE` in `policy.rs` without the compile-time `split_at`. | `cargo build -p pqchunter-core --no-default-features` and the default build pass; checks A, X and U pass; micro, slim and full sizes within 512 bytes of before, and U shows the same output; `cargo anneal verify ... --select policy::seen` no longer answers "unsupported" (it now fails only for the missing proof). |
+| 22b | **Make the real crate readable by Anneal** (approved by the user in this form). (1) `serde` and `libc` optional, switched on by the existing feature `std`; the serde lines of `model.rs` and `collector.rs` become `cfg_attr(feature = "std", ...)`. (2) The Go TLS 1.2 topic built only with `std`. | `cargo build -p pqchunter-core --no-default-features` and the default build pass; checks A, X and U pass; micro, slim and full byte-identical to before; `cargo anneal verify ... --select policy::seen` no longer answers "unsupported" (it now fails only for the missing proof). |
 | 22c | **The statement (link L3).** `verify/seen/Spec.lean` exactly as in section 1, and `verify/seen/select`. | Anneal reads the file without a Lean error (run with a placeholder `Proof.lean` that is not committed). A reviewer who did not write it has compared it line by line with section 1 and the positions with `model.rs`; recorded in the status file. |
 | 22d | **The proof (link L4).** `verify/seen/Proof.lean`: the proof of the claim, and `t1_total` and `t1_unique`. No `sorry`. | The receipt says `selected_unit_verified` for `policy::seen`, no taint reasons, sandbox on, axioms within Lean's three standard ones. `seen_on_all_five_verdicts` still passes. |
 | 22e | **Script, patches and record.** `scripts/verify.sh` as section 1 describes (judges by the receipt; receipt in a scratch folder). `verify/seen/wrong/` (six patches) and `verify/seen/same/` (one). `verify/seen/record.json`. The README section "What the proof rests on", quoting Anneal's own headline. | `scripts/verify.sh seen` passes: the real crate proven; each wrong patch applies and gives `proof_failed` with no reason; the equivalent patch passes. Run against the crate before 22b, the script fails (it does not count a refusal as a catch). `shellcheck` clean. |
 | 22f | **CI.** First, with the user's OK, one `workflow_dispatch` run on a scratch branch to find a sandbox tier that works on `ubuntu-24.04`. If one works: `.github/workflows/verify.yml` as in section 1 (pull requests and pushes to `develop` and `main` on the listed paths, not a required check, no `continue-on-error`, sandbox on, read-only, actions pinned). Three lines in `docs/guides/development.md`. If none works: no workflow; the status file says so. | The job is green on the pull request; a scratch pull request with a wrong `seen` is red. |
 
-- **Result (2026-12-10):** 22a done in its reduced form: the test `seen_table_names_every_verdict` (a scratch sixth verdict made it fail to compile, not committed); the plain-words rule and table stay in section 1 of this document instead of a separate `verify/seen/README.md` (no `verify/` folder without a proof). 22b to 22f not done: the user declined changes to the libraries of `pqchunter-core`.
+- **Result (2026-12-10):** 22a to 22e done. 22a: `verify/seen/README.md` and the test `seen_table_names_every_verdict` (a scratch sixth verdict made it fail to compile). 22b: as approved; shipped builds byte-identical. 22c: `Spec.lean` is the text of section 1; Anneal read it; reviewed by an agent that did not write it (status file). 22d: proven, axioms `propext` only, `t1_total` and `t1_unique` inside the audit. 22e: `scripts/verify.sh seen` passes in about 3 minutes; on the crate before 22b it fails (every run "unsupported", none counted as caught). 22f: waits for a push and a `workflow_dispatch` run to find a sandbox that works on the GitHub runner; no workflow is added before that.
 - **A red proof run:** the job is not a required check, so the reviewer must see it answered in the pull request (code fixed, or statement changed with the reason) before merging.
 - **Adding a rule later:** a new folder `verify/<rule-name>/` with the same files, made in the same order.
 - **If the proof cannot be done** (no OK for 22b, or Anneal still refuses the crate): 22a is kept; `Spec.lean` is kept only if the tool accepted it; the rest is not added and the status file says why.

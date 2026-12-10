@@ -1,0 +1,12 @@
+{
+  "anneal": "0.2.0-alpha.16",
+  "capture_program_sha256": "d9c87beb7ddd38483f8e1c344e2f43241ad04806889b22e226dce3c7ab418c44",
+  "spec_sha256": "c4ffc8e6f21f7e9d0f79490ad53a32dfd3dc41d6943a93a6456bae356e3bde57",
+  "selected": [
+    "policy::seen"
+  ],
+  "status": "selected_unit_verified",
+  "axioms": [
+    "propext"
+  ]
+}

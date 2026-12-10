@@ -1,10 +1,12 @@
 use crate::advisory::{Advice, Rule};
 use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "std", serde(rename_all = "kebab-case"))]
 pub enum AssetKind {
     Algorithm,
     Certificate,
@@ -12,8 +14,9 @@ pub enum AssetKind {
     BinaryArtifact,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "std", serde(rename_all = "kebab-case"))]
 pub enum RiskCategory {
     ResidualOrWeakCryptoTriage,
     TlsAndKeyEstablishmentHardening,
@@ -29,8 +32,9 @@ pub enum RiskCategory {
 
 /// Plain verdict shown to users, ordered from worst to best.
 /// The three rated verdicts are the reference advisory's three groups.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "std", serde(rename_all = "kebab-case"))]
 pub enum Verdict {
     /// Approved in neither CNSA 2.0 nor CNSA 1.0 (advisory Action 1).
     Fail,
@@ -65,14 +69,16 @@ impl Verdict {
 }
 
 /// What to do: the CNSA 2.0 target and, where allowed, the CNSA 1.0 interim step.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct Fix {
     pub target: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "std", serde(default, skip_serializing_if = "Option::is_none"))]
     pub interim: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct RiskAssessment {
     pub category: RiskCategory,
     pub quantum_security_level: u8,
@@ -80,18 +86,18 @@ pub struct RiskAssessment {
     /// Worst (decisive) verdict.
     pub verdict: Verdict,
     /// For lists of options: the best option offered, when it is better than `verdict`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "std", serde(default, skip_serializing_if = "Option::is_none"))]
     pub best_offered: Option<Verdict>,
     pub rationale: String,
     /// The advisory lines the verdict rests on, quoted (`cite: "quote"`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "std", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub advisory: Vec<String>,
     /// What to do; absent for PASS and INFO, and for NOT RATED items except a network-scan result that
     /// saw something only CNSA 1.0 allows, which keeps the CNSA 2.0 target.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "std", serde(default, skip_serializing_if = "Option::is_none"))]
     pub fix: Option<Fix>,
     /// Extra facts for tools that read the report: (name, value), shown as `pqchunter:<name>`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "std", serde(default, skip_serializing_if = "Vec::is_empty"))]
     pub facts: Vec<(String, String)>,
 }
 
@@ -163,7 +169,8 @@ fn labelled(verdict: Verdict, text: &str) -> String {
     out
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct CryptoFinding {
     pub id: String,
     pub algorithm_name: String,
@@ -176,7 +183,8 @@ pub struct CryptoFinding {
     pub line: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct ConfigObservation {
     pub source_file: String,
     pub line: Option<u64>,
@@ -185,7 +193,8 @@ pub struct ConfigObservation {
     pub risk: RiskAssessment,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct CertRecord {
     pub source_file: String,
     pub subject: String,
@@ -193,21 +202,23 @@ pub struct CertRecord {
     pub serial_hex: String,
     pub public_key_oid: String,
     /// The key as the report shows it, e.g. `RSA-4096` or `EC P-384`.
-    #[serde(default)]
+    #[cfg_attr(feature = "std", serde(default))]
     pub public_key: String,
     pub signature_algorithm: String,
     pub is_ca: bool,
     pub risk: RiskAssessment,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct ReferencedArtifact {
     pub path: String,
     pub role: String,
     pub exists_on_disk: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct ScanError {
     pub path: String,
     pub message: String,
