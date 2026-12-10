@@ -745,7 +745,8 @@ fn run_into(args: &[&str], sink: impl Into<std::process::Stdio>, on_stdout: bool
 }
 
 /// `/dev/full` takes no bytes: every write to it fails with "no space left on device".
-#[cfg(unix)]
+/// Only Linux has it (macOS and the BSDs do not), so the checks that use it run on Linux.
+#[cfg(target_os = "linux")]
 fn dev_full() -> std::fs::File {
     std::fs::OpenOptions::new().write(true).open("/dev/full").expect("/dev/full opens")
 }
@@ -762,7 +763,7 @@ fn closed_pipe() -> std::io::PipeWriter {
 #[cfg(unix)]
 const SSHD_FAIL: [&str; 3] = ["--no-live-openssl", "all", "tests/fixtures/sshd"];
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_full_stderr_never_stops_the_scan() {
     let o = run_into(&SSHD_FAIL, dev_full(), false);
@@ -772,7 +773,7 @@ fn a_full_stderr_never_stops_the_scan() {
     assert!(props(&bom, "pqchunter:verdict").contains(&"fail".to_string()), "the report on stdout is whole");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_full_stderr_still_writes_the_output_file() {
     let t = Temp::new("full-stderr-output");
@@ -804,6 +805,7 @@ fn a_stderr_whose_reader_has_gone_never_stops_the_scan() {
 #[test]
 fn version_does_not_crash_when_stdout_cannot_be_written() {
     for flag in ["--version", "-V"] {
+        #[cfg(target_os = "linux")]
         assert_eq!(code(&run_into(&[flag], dev_full(), true)), 0, "{flag} with stdout on /dev/full");
         assert_eq!(code(&run_into(&[flag], closed_pipe(), true)), 0, "{flag} with a closed stdout pipe");
     }
@@ -833,12 +835,13 @@ fn every_message_path_keeps_its_exit_code_when_stderr_fails() {
     ];
     for (args, want) in cases {
         assert_eq!(code(&run(args)), want, "without a fault: {args:?}");
+        #[cfg(target_os = "linux")]
         assert_eq!(code(&run_into(args, dev_full(), false)), want, "stderr on /dev/full: {args:?}");
         assert_eq!(code(&run_into(args, closed_pipe(), false)), want, "closed stderr pipe: {args:?}");
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failed_report_write_with_a_failed_stderr_is_still_an_error() {
     // The report cannot go to stdout and the error cannot go to stderr: exit code 2, not a crash.
@@ -886,7 +889,7 @@ fn an_argument_that_is_not_utf8_is_refused_with_a_message() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_non_utf8_argument_is_still_exit_2_when_stderr_fails() {
     use std::os::unix::ffi::OsStrExt;
