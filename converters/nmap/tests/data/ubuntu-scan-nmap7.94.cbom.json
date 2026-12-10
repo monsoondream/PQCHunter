@@ -658,7 +658,7 @@
     },
     {
       "bom-ref": "svc-4",
-      "name": "http",
+      "name": "https",
       "version": "nginx 1.28.3",
       "endpoints": [
         "tls://192.0.2.10:443"

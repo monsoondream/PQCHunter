@@ -210,7 +210,7 @@ Both programs write their output to a side file first (`<OUT>.<number>.part`) an
 
 ## 5. Read the report
 
-The report has the usual format (see [usage](usage.md#read-the-results)). Each row's `at:` is the service, for example `ssh://192.0.2.10:22` or `tls://192.0.2.10:443`, and the Programs list has one line per service:
+The report has the usual format (see [usage](usage.md#read-the-results)). Each row's `at:` is the service, for example `ssh://192.0.2.10:22` or `tls://192.0.2.10:443`, and the Programs list has one line per service. A finding that is the same on several services is shown once, with one `at:` line per service. nmap's name for a service found inside TLS is shown the way nmap shows it: `https` for a web server, `ssl/<name>` for others (for example `ssl/imap`):
 
 ```text
 Programs:

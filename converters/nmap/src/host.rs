@@ -365,13 +365,17 @@ impl<'f> Port<'f> {
     }
 
     /// The service name: nmap's, or a fallback by kind.
-    pub(crate) fn service_name<'a>(&'a self, kind: Kind, facts: &'a Facts) -> &'a str {
+    pub(crate) fn service_name<'a>(&'a self, kind: Kind, facts: &'a Facts) -> Cow<'a, str> {
         let fallback = match kind {
             Kind::Ssh => facts.ssh_service(),
             Kind::Tls => "tls",
             Kind::Other => "unknown",
         };
-        self.name.as_deref().unwrap_or(fallback)
+        match self.name.as_deref() {
+            None => Cow::Borrowed(fallback),
+            Some(name) if self.tunnel => tunnelled(name, facts),
+            Some(name) => Cow::Borrowed(name),
+        }
     }
 
     /// Writes the port's items to the output and keeps its service and links.
@@ -461,7 +465,7 @@ impl<'f> Port<'f> {
     fn write_service(&self, n: u64, kind: Kind, host: &Host, facts: &Facts, s: &mut Writer<'_>) -> u64 {
         s.begin_object();
         s.pair("bom-ref", &format!("svc-{n}"));
-        s.pair("name", self.service_name(kind, facts));
+        s.pair("name", &self.service_name(kind, facts));
         s.pair_if("version", self.version.as_deref());
         let scheme = match kind {
             Kind::Ssh => "ssh",
@@ -627,6 +631,16 @@ fn in_suite(e: &BytesStart<'_>) -> Result<Tag, String> {
         Some("kex_info") => Tag::SuiteGroup,
         _ => Tag::Other,
     })
+}
+
+/// The name of a service nmap found inside the TLS tunnel: the facts' name for it (`https` for
+/// `http`); the name as it is when it already means TLS; else as nmap shows it, "ssl/imap".
+fn tunnelled<'a>(name: &'a str, facts: &'a Facts) -> Cow<'a, str> {
+    match facts.tunnelled(name) {
+        Some(to) => Cow::Borrowed(to),
+        None if facts.is_tls_service(name) => Cow::Borrowed(name),
+        None => Cow::Owned(format!("{}/{name}", facts.tls_tunnel())),
+    }
 }
 
 #[cfg(test)]

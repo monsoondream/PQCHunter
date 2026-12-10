@@ -124,6 +124,8 @@ The findings are printed on stderr (the CBOM goes to stdout or `--output`). Each
 
 Text read from files (names, paths, certificate subjects) is shown with control characters and the 12 Unicode text-direction characters escaped (e.g. `\u{202e}`), so a file cannot fake a line or make a name read differently on screen.
 
+A finding that is the same at several places (same verdict, value, reason, advisory and fix; for example one web server scanned on two addresses) is shown once, with one `at:` line per place. The CBOM still holds one entry per place.
+
 A certificate file with more than 3 certificates is shown as counts (e.g. `29 x FAIL: RSA with SHA-256`). How each value is rated, with the full tables: [PQC-classification-method.md](PQC-classification-method.md).
 
 Each finding in the CBOM has these properties:

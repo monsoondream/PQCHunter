@@ -82,11 +82,13 @@ const REPORT_794: &str = r#"[HIGH] FAIL encryption_algorithms chacha20-poly1305@
     fix, interim (CNSA 1.0): only ECDHE-ECDSA-AES256-GCM-SHA384, ECDHE-RSA-AES256-GCM-SHA384, DHE-RSA-AES256-GCM-SHA384, AES256-GCM-SHA384 or their AES256-SHA384 forms (AES-256 and SHA-384, Table II).
 [HIGH] FAIL TLS 1.3 cipher suites TLS_AES_128_GCM_SHA256,TLS_AES_256_GCM_SHA384,TLS_CHACHA20_POLY1305_SHA256
     at: tls://192.0.2.10:25
+    at: tls://192.0.2.10:443
     why: FAIL: a TLS 1.3 cipher suite without AES-256 is offered. Decided by: TLS_AES_128_GCM_SHA256. AES-128 with SHA-256. Best offered: PASS (TLS_AES_256_GCM_SHA384) for peers that support it.
     advisory: Table I (CNSA 2.0), AES (FIPS 197): “Use 256-bit keys for all classification levels.”
     fix, CNSA 2.0 target: AES-256 only (Table I).
 [HIGH] FAIL TLS groups secp256r1
     at: tls://192.0.2.10:25
+    at: tls://192.0.2.10:443
     why: FAIL: a key exchange that neither CNSA 2.0 nor CNSA 1.0 approves is offered. Decided by: secp256r1. Approved in neither CNSA 2.0 nor CNSA 1.0.
     advisory: Action 1: “algorithms not approved in CNSA 2.0 or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups, pairing-based cryptography)”
     advisory: Action 2: “Removing all weaker elliptic-curve and deprecated DH options (e.g., IKE groups 22-24) from cipher suite and key exchange preferences.”
@@ -120,18 +122,6 @@ const REPORT_794: &str = r#"[HIGH] FAIL encryption_algorithms chacha20-poly1305@
     advisory: Action 2: “Where TLS 1.3 is not possible, ensure use of TLS 1.2 and follow CNSA suite 1.0 guidelines.”
     fix, CNSA 2.0 target: TLS 1.3 with TLS_AES_256_GCM_SHA384 (Action 2; Table I).
     fix, interim (CNSA 1.0): only ECDHE-ECDSA-AES256-GCM-SHA384, ECDHE-RSA-AES256-GCM-SHA384, DHE-RSA-AES256-GCM-SHA384, AES256-GCM-SHA384 or their AES256-SHA384 forms (AES-256 and SHA-384, Table II).
-[HIGH] FAIL TLS 1.3 cipher suites TLS_AES_128_GCM_SHA256,TLS_AES_256_GCM_SHA384,TLS_CHACHA20_POLY1305_SHA256
-    at: tls://192.0.2.10:443
-    why: FAIL: a TLS 1.3 cipher suite without AES-256 is offered. Decided by: TLS_AES_128_GCM_SHA256. AES-128 with SHA-256. Best offered: PASS (TLS_AES_256_GCM_SHA384) for peers that support it.
-    advisory: Table I (CNSA 2.0), AES (FIPS 197): “Use 256-bit keys for all classification levels.”
-    fix, CNSA 2.0 target: AES-256 only (Table I).
-[HIGH] FAIL TLS groups secp256r1
-    at: tls://192.0.2.10:443
-    why: FAIL: a key exchange that neither CNSA 2.0 nor CNSA 1.0 approves is offered. Decided by: secp256r1. Approved in neither CNSA 2.0 nor CNSA 1.0.
-    advisory: Action 1: “algorithms not approved in CNSA 2.0 or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups, pairing-based cryptography)”
-    advisory: Action 2: “Removing all weaker elliptic-curve and deprecated DH options (e.g., IKE groups 22-24) from cipher suite and key exchange preferences.”
-    fix, CNSA 2.0 target: ML-KEM-1024 (Table I); a hybrid only as RFC 10024 specifies (Action 2).
-    fix, interim (CNSA 1.0): ECDH P-384, or DH / RSA with at least a 3072-bit modulus (Table II; Actions 2 and 6).
 [HIGH] FAIL CA certificate CN=default-rsa (key RSA-2048)
     at: tls://192.0.2.10:8444
     why: FAIL: key RSA-2048; signature RSA with SHA-256. Decided by RSA-2048: approved in neither CNSA 2.0 nor CNSA 1.0. (Action 3, footnote 3: “2K may be required for legacy support in certain instances.”)
@@ -164,17 +154,13 @@ const REPORT_794: &str = r#"[HIGH] FAIL encryption_algorithms chacha20-poly1305@
     why: NOT RATED: the file does not give the SSH protocol version from the server's banner, so it is not known whether the server also takes SSH protocol 1, and this is not rated. A scan that records the banner gives it.
 [CHECK] NOT RATED TLS versions TLS 1.2, TLS 1.3
     at: tls://192.0.2.10:443
+    at: tls://192.0.2.10:8444
     why: NOT RATED: a network scan shows only what the server accepted out of what the scanner tried, so only a FAIL is exact; the server may accept something weaker that the scanner did not try. What the scan saw: INTERIM: The scan saw the server accept TLS 1.2. The advisory allows TLS 1.2 only where TLS 1.3 is not possible, and only with CNSA 1.0 algorithms (see the cipher suite and group settings).
     advisory: Action 2: “Where TLS 1.3 is not possible, ensure use of TLS 1.2 and follow CNSA suite 1.0 guidelines.”
     fix, CNSA 2.0 target: TLS 1.3 only (Action 2).
 [CHECK] NOT RATED TLS versions (not in the file)
     at: tls://192.0.2.10:8443
     why: NOT RATED: the file has no TLS version for this service (the scanner may not have finished a handshake; a server that allows only key exchanges the scanner does not offer, such as ML-KEM-1024, looks like this), so it is not rated.
-[CHECK] NOT RATED TLS versions TLS 1.2, TLS 1.3
-    at: tls://192.0.2.10:8444
-    why: NOT RATED: a network scan shows only what the server accepted out of what the scanner tried, so only a FAIL is exact; the server may accept something weaker that the scanner did not try. What the scan saw: INTERIM: The scan saw the server accept TLS 1.2. The advisory allows TLS 1.2 only where TLS 1.3 is not possible, and only with CNSA 1.0 algorithms (see the cipher suite and group settings).
-    advisory: Action 2: “Where TLS 1.3 is not possible, ensure use of TLS 1.2 and follow CNSA suite 1.0 guidelines.”
-    fix, CNSA 2.0 target: TLS 1.3 only (Action 2).
 Programs:
   ssh://192.0.2.10:22 (ssh): FAIL (4 FAIL, 1 NOT RATED); converters/nmap/tests/data/ubuntu-nmap7.94.cbom.json
   tls://192.0.2.10:25 (smtp): FAIL (7 FAIL); converters/nmap/tests/data/ubuntu-nmap7.94.cbom.json
@@ -225,7 +211,7 @@ fn the_documented_command_gives_product_and_version_labels() {
     assert!(lines.contains(&format!("ssh://192.0.2.10:22 (ssh, OpenSSH 10.2p1 Ubuntu 2ubuntu3.8): FAIL (4 FAIL); {file}").as_str()), "{err}");
     assert!(lines.iter().any(|l| l.starts_with("tls://192.0.2.10:25 (smtp, Postfix smtpd): FAIL (")), "{err}");
     // The tunnel="ssl" service on port 443.
-    assert!(lines.iter().any(|l| l.starts_with("tls://192.0.2.10:443 (http, nginx 1.28.3): FAIL (")), "{err}");
+    assert!(lines.iter().any(|l| l.starts_with("tls://192.0.2.10:443 (https, nginx 1.28.3): FAIL (")), "{err}");
     assert!(!err.contains("SSH protocol version"), "the banner gives 2.0: {err}");
     // Port 80 is plain HTTP: counted, not rated.
     assert!(err.contains(&format!("[CHECK] NOT SCANNED {file}\n    why: 1 service(s) in this file have no SSH or TLS item of their own")), "{err}");
@@ -249,7 +235,7 @@ fn a_server_set_up_for_cnsa_1_reads_not_rated() {
     }
     block(&err, "[MEDIUM] INTERIM CA certificate CN=cnsa1-p384 (key EC P-384)");
     assert_tls_rows_never_pass_or_interim(&err);
-    assert_eq!(programs(&err), [format!("tls://192.0.2.10:8445 (http, OpenSSL s_server -www httpd): NOT RATED (3 NOT RATED, 1 INTERIM); {}", golden(name))]);
+    assert_eq!(programs(&err), [format!("tls://192.0.2.10:8445 (https, OpenSSL s_server -www httpd): NOT RATED (3 NOT RATED, 1 INTERIM); {}", golden(name))]);
     assert!(err.ends_with("Result: NOT RATED (some cryptography settings could not be rated; worst rated finding: INTERIM) (exit code 4)\n"), "{err}");
 }
 

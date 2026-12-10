@@ -137,15 +137,24 @@ pub fn scan_files(ctx: &ScanContext, readers: &Readers, files: Vec<(PathBuf, Ide
 /// A reading made without its main file (`alone`) is a guess, so it is kept only for a FAIL on a
 /// line no exact (main-file) reading gave a result for: the exact reading wins, but a planted
 /// file that makes lines NOT RATED, or that is itself read alone, cannot hide a FAIL.
+/// What the kept readings say about each line (file, line, setting): the best (most lenient) rated
+/// verdict they give, and whether an exact (main-file) reading gave it a result (not NOT RATED).
+type Lines = HashMap<(PathBuf, Option<u64>, String), (Option<Verdict>, bool)>;
+
+fn remember(lines: &mut Lines, line: (PathBuf, Option<u64>, String), v: Verdict, exact: bool) {
+    let l = lines.entry(line).or_insert((None, false));
+    l.1 |= exact;
+    if v.is_rated() {
+        l.0 = Some(l.0.map_or(v, |kept| kept.max(v)));
+    }
+}
+
 fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutput> {
     let mut real: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut canonical = |p: &Path| real.entry(p.to_path_buf()).or_insert_with(|| crate::real_path(p).unwrap_or_else(|| p.to_path_buf())).clone();
     read.sort_by(|a, b| b.1.read_files.len().cmp(&a.1.read_files.len()).then_with(|| a.0.cmp(&b.0)));
     let mut covered: HashSet<PathBuf> = HashSet::new();
-    // Best (most lenient) rated verdict the kept readings give each line: (file, line, setting).
-    let mut rated: HashMap<(PathBuf, Option<u64>, String), Verdict> = HashMap::new();
-    // Lines the kept exact readings (not `alone`) gave a result for (anything but NOT RATED).
-    let mut decided: HashSet<(PathBuf, Option<u64>, String)> = HashSet::new();
+    let mut lines: Lines = HashMap::new();
     let mut kept = Vec::new();
     for (root, out) in read {
         let mine: Vec<_> = out
@@ -155,20 +164,17 @@ fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutp
             .map(|o| ((canonical(Path::new(&o.source_file)), o.line, o.directive.clone()), o.risk.verdict))
             .collect();
         let hides_something = if out.alone {
-            mine.iter().any(|(k, v)| *v == Verdict::Fail && !decided.contains(k))
+            mine.iter().any(|(k, v)| *v == Verdict::Fail && !lines.get(k).is_some_and(|l| l.1))
         } else {
-            mine.iter().any(|(k, v)| v.is_rated() && rated.get(k).is_none_or(|kept_v| v < kept_v))
+            mine.iter().any(|(k, v)| v.is_rated() && lines.get(k).and_then(|l| l.0).is_none_or(|kept_v| *v < kept_v))
         };
         if covered.contains(&canonical(&root)) && !hides_something {
             continue;
         }
         covered.extend(out.read_files.iter().map(|f| canonical(f)));
         covered.insert(canonical(&root));
-        if !out.alone {
-            decided.extend(mine.iter().map(|(k, _)| k.clone()));
-        }
-        for (k, v) in mine.into_iter().filter(|(_, v)| v.is_rated()) {
-            rated.entry(k).and_modify(|e| *e = (*e).max(v)).or_insert(v);
+        for (k, v) in mine {
+            remember(&mut lines, k, v, !out.alone);
         }
         kept.push(out);
     }

@@ -302,10 +302,25 @@ fn every_tls_service_name_in_the_facts_makes_a_tls_port() {
 fn the_ssl_tunnel_makes_a_tls_port_whatever_its_name() {
     let (_, t) = run_ports(&[port("8443", Some("name=\"http\" product=\"nginx\" tunnel=\"ssl\" method=\"probed\" conf=\"10\""), "")]);
     let s = services_part(&t);
-    assert!(s.contains("\"name\": \"http\","), "{s}");
+    assert!(s.contains("\"name\": \"https\","), "{s}: http over the TLS tunnel is https");
     assert!(s.contains("\"version\": \"nginx\","), "{s}");
     assert!(s.contains("\"tls://192.0.2.10:8443\""), "{s}");
     assert!(t.contains("\"bom-ref\": \"svc-1-tls\","));
+}
+
+#[test]
+fn other_names_over_the_ssl_tunnel_are_shown_the_way_nmap_shows_them() {
+    let (s, t) = run_ports(&[
+        port("993", Some("name=\"imap\" tunnel=\"ssl\" method=\"probed\" conf=\"10\""), ""),
+        port("8444", Some("name=\"https\" tunnel=\"ssl\" method=\"probed\" conf=\"10\""), ""),
+        port("9000", Some("tunnel=\"ssl\" method=\"probed\" conf=\"10\""), ""),
+    ]);
+    let sv = services_part(&t);
+    assert!(sv.contains("\"name\": \"ssl/imap\","), "{sv}");
+    assert!(sv.contains("\"name\": \"https\","), "{sv}: a name that already says TLS is kept");
+    assert!(sv.contains("\"name\": \"tls\","), "{sv}: no name: the TLS fallback");
+    assert!(!sv.contains("ssl/https") && !sv.contains("ssl/tls"), "{sv}");
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
 }
 
 #[test]

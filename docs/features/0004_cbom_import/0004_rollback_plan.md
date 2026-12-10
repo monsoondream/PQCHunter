@@ -51,6 +51,7 @@ Every step changes the status file, so the `checkout` line is always needed. A s
 | 21 | Nothing in the code (status only). | | |
 | 22 | `verify/`, `scripts/verify.sh` and `verify.yml` go, and the three proof lines in `development.md`. The changes of sub-step 22b in `pqchunter-core` (`Cargo.toml`, `model.rs`, `collector.rs`, one constant in `policy.rs`) are reverted only together with these, and only before a crate release that has the `serde` feature. `seen`, its unit test and the no-catch-all test stay. | none | A, U, sizes |
 | 23 | An nginx site file scanned alone is NOT RATED again, with the old reason; `CollectorOutput::alone` and the `usage.md` paragraph go. | none | A, U |
+| 24 | Tunnelled services are named as nmap writes them (`http`) again, and the text report shows one block per place; the `<tunnelled>` element leaves the facts file. Golden files and the documented report go back. | none | A, X, U |
 
 The check names (A, C, S, U, X) are those of the plan.
 

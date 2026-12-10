@@ -408,7 +408,7 @@ impl Notes {
             self.certs.add(|| host.place(p.id()));
         }
         if kind == Kind::Other {
-            self.other.add(|| format!("{} {}", host.place(p.id()), shown(p.service_name(kind, facts))));
+            self.other.add(|| format!("{} {}", host.place(p.id()), shown(&p.service_name(kind, facts))));
         }
     }
 

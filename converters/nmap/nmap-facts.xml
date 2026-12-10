@@ -27,6 +27,9 @@
     <!-- nmap's names for key exchange groups, and their IANA names. -->
     <group from="ecdh_x25519" to="x25519"/>
     <group from="ecdh_x448" to="x448"/>
+    <!-- Service names nmap gives inside the tunnel, and the name to write; other names are
+         written as nmap shows them, "ssl/" and the name. -->
+    <tunnelled from="http" to="https"/>
     <!-- "rsa 2048", "dh 2048": key sizes, not groups -->
     <drop-group containing=" "/>
   </tls>

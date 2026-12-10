@@ -28,6 +28,7 @@ struct Tables {
     versions: HashMap<Box<str>, Box<str>>,
     suites: HashMap<Box<str>, Box<str>>,
     groups: HashMap<Box<str>, Box<str>>,
+    tunnelled: HashMap<Box<str>, Box<str>>,
     drop_groups: Vec<Box<str>>,
 }
 
@@ -40,6 +41,7 @@ const ELEMENTS: &[(&str, Place, &[&str])] = &[
     ("version", Place::InTls, &["key", "as"]),
     ("suite", Place::InTls, &["from", "to"]),
     ("group", Place::InTls, &["from", "to"]),
+    ("tunnelled", Place::InTls, &["from", "to"]),
     ("drop-group", Place::InTls, &["containing"]),
 ];
 
@@ -117,6 +119,7 @@ impl Reading {
             "version" => new_key(&mut self.tables.versions, a, b),
             "suite" => new_key(&mut self.tables.suites, a, b),
             "group" => new_key(&mut self.tables.groups, a, b),
+            "tunnelled" => new_key(&mut self.tables.tunnelled, a, b),
             _ => {
                 self.keep_one(name, a);
                 Ok(())
@@ -213,6 +216,12 @@ impl Facts {
         self.tables.versions.get(key).map(|v| &**v)
     }
 
+    /// The name to write for a service nmap found inside the TLS tunnel, when the facts give one
+    /// (`http` there is `https`).
+    pub fn tunnelled(&self, name: &str) -> Option<&str> {
+        self.tables.tunnelled.get(name).map(|v| &**v)
+    }
+
     /// The IANA name for a suite name nmap writes; other names stay as they are.
     pub fn suite<'a>(&'a self, name: &'a str) -> &'a str {
         self.tables.suites.get(name).map_or(name, |v| v)
@@ -243,6 +252,7 @@ mod tests {
     <version key="V2" as="2"/>
     <suite from="A" to="B"/>
     <group from="g" to="h"/>
+    <tunnelled from="w" to="ws"/>
     <drop-group containing=" "/>
   </tls>
 </nmap-facts>
@@ -317,6 +327,14 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_tunnel_renames() {
+        let f = crate::shipped_facts();
+        assert_eq!(f.tunnelled("http"), Some("https"));
+        assert_eq!(f.tunnelled("imap"), None);
+        assert_eq!(f.tunnelled("https"), None);
+    }
+
+    #[test]
     fn a_small_facts_file_reads() {
         let f = parse(SMALL).expect("a good file reads");
         assert_eq!(f.ssh_script(), "s-algos");
@@ -328,6 +346,7 @@ mod tests {
         assert_eq!(f.tls_version("V2"), Some("2"));
         assert_eq!(f.suite("A"), "B");
         assert_eq!(f.group("g"), Some("h"));
+        assert_eq!(f.tunnelled("w"), Some("ws"));
         assert_eq!(f.group("a b"), None);
     }
 

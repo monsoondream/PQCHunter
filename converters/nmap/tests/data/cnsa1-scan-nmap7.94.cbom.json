@@ -46,7 +46,7 @@
   "services": [
     {
       "bom-ref": "svc-1",
-      "name": "http",
+      "name": "https",
       "version": "OpenSSL s_server -www httpd",
       "endpoints": [
         "tls://192.0.2.10:8445"

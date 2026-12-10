@@ -149,13 +149,43 @@ fn write_basis(out: &mut String, r: &RiskAssessment, indent: &str) {
     }
 }
 
-fn write_item(out: &mut String, item: &Item<'_>, on: bool) {
+/// An item's text without its place: the verdict line, then the reason with its advisory and fix.
+fn item_text(item: &Item<'_>, on: bool) -> String {
     let r = item.risk;
     let v = r.verdict;
-    let _ = writeln!(out, "{} {}", Paint(format_args!("[{}] {}", severity(v), v.label()), v, on), clean(&item.what));
-    let _ = writeln!(out, "    at: {}", clean(&item.place));
-    let _ = writeln!(out, "    why: {}", clean(&r.rationale));
-    write_basis(out, r, "    ");
+    let mut text = format!("{} {}\n", Paint(format_args!("[{}] {}", severity(v), v.label()), v, on), clean(&item.what));
+    let _ = writeln!(text, "    why: {}", clean(&r.rationale));
+    write_basis(&mut text, r, "    ");
+    text
+}
+
+/// One block per distinct text: items that say the same thing at several places (the same
+/// service scanned on two addresses, say) are shown once, with one "at:" line per place.
+fn item_blocks(items: &[Item<'_>], on: bool, blocks: &mut Vec<(u8, String, String)>) {
+    // The same type as the blocks, so the one sort serves both.
+    let mut found: Vec<(u8, String, String)> = items.iter().map(|i| (rank(i.risk.verdict), item_text(i, on), i.place.clone())).collect();
+    // The same text next to each other, its places in order.
+    found.sort();
+    for same in found.chunk_by(|a, b| a.1 == b.1) {
+        blocks.push(block(same));
+    }
+}
+
+/// The verdict line, one "at:" line per place, then the rest; sorted by its first place.
+fn block(same: &[(u8, String, String)]) -> (u8, String, String) {
+    let (order, text, first) = &same[0];
+    let (head, body) = text.split_at(text.find('\n').map_or(text.len(), |i| i + 1));
+    let mut out = String::from(head);
+    let mut last = None;
+    for (_, _, place) in same {
+        // A place given twice is shown once.
+        if last != Some(place) {
+            let _ = writeln!(out, "    at: {}", clean(place));
+        }
+        last = Some(place);
+    }
+    out.push_str(body);
+    (*order, first.clone(), out)
 }
 
 fn cert_item(c: &CertRecord) -> Item<'_> {
@@ -219,17 +249,13 @@ fn collect_items(outputs: &[CollectorOutput]) -> Vec<Item<'_>> {
     items
 }
 
-/// The full text, with the verdict words in colour when `colour` is on. INFO items are left out:
-/// they are not rated.
-pub fn render(outputs: &[CollectorOutput], colour: bool) -> String {
-    let mut out = String::new();
-    let mut items: Vec<Item<'_>> = collect_items(outputs).into_iter().filter(|i| i.risk.verdict != Verdict::Info).collect();
+/// A block of counts for each file with more than `BUNDLE` certificates; the certificates of
+/// other files become single items.
+fn cert_blocks<'a>(outputs: &'a [CollectorOutput], colour: bool, blocks: &mut Vec<(u8, String, String)>, items: &mut Vec<Item<'a>>) {
     let mut files: BTreeMap<&str, Vec<&CertRecord>> = BTreeMap::new();
     for c in outputs.iter().flat_map(|o| &o.certificates) {
         files.entry(c.source_file.as_str()).or_default().push(c);
     }
-    // Each block is (order, place, text), so bundles and single items sort together.
-    let mut blocks: Vec<(u8, String, String)> = Vec::new();
     for (file, certs) in &files {
         if certs.len() > BUNDLE {
             let mut text = String::new();
@@ -240,11 +266,17 @@ pub fn render(outputs: &[CollectorOutput], colour: bool) -> String {
             items.extend(certs.iter().map(|c| cert_item(c)));
         }
     }
-    for item in &items {
-        let mut text = String::new();
-        write_item(&mut text, item, colour);
-        blocks.push((rank(item.risk.verdict), item.place.clone(), text));
-    }
+}
+
+/// The full text, with the verdict words in colour when `colour` is on. INFO items are left out:
+/// they are not rated.
+pub fn render(outputs: &[CollectorOutput], colour: bool) -> String {
+    let mut out = String::new();
+    let mut items: Vec<Item<'_>> = collect_items(outputs).into_iter().filter(|i| i.risk.verdict != Verdict::Info).collect();
+    // Each block is (order, place, text), so bundles and single items sort together.
+    let mut blocks: Vec<(u8, String, String)> = Vec::new();
+    cert_blocks(outputs, colour, &mut blocks, &mut items);
+    item_blocks(&items, colour, &mut blocks);
     blocks.sort();
     for (_, _, text) in &blocks {
         out.push_str(text);
@@ -285,6 +317,31 @@ pub(crate) mod tests {
             is_ca: true,
             risk: risk(v),
         }
+    }
+
+    fn setting(file: &str, value: &str, v: Verdict) -> ConfigObservation {
+        ConfigObservation { source_file: file.into(), line: None, directive: "TLS groups".into(), value: value.into(), risk: risk(v) }
+    }
+
+    #[test]
+    fn the_same_finding_at_several_places_is_shown_once_with_each_place() {
+        let mut o = CollectorOutput::default();
+        for place in ["tls://b:443", "tls://a:443", "tls://a:8443", "tls://a:443"] {
+            o.config_observations.push(setting(place, "x25519", Verdict::Fail));
+        }
+        // Different in value, verdict or reason: shown on its own.
+        o.config_observations.push(setting("tls://c:443", "secp256r1", Verdict::Fail));
+        o.config_observations.push(setting("tls://d:443", "x25519", Verdict::Interim));
+        let mut other = setting("tls://e:443", "x25519", Verdict::Fail);
+        other.risk.rationale = String::from("another reason");
+        o.config_observations.push(other);
+        let text = render(&[o], false);
+        assert_eq!(text.matches("FAIL TLS groups x25519\n").count(), 2, "{text}");
+        assert_eq!(text.matches("advisory:").count(), 4, "{text}");
+        // Each place once, in order, under the one block.
+        assert!(text.starts_with("[HIGH] FAIL TLS groups x25519\n    at: tls://a:443\n    at: tls://a:8443\n    at: tls://b:443\n    why: FAIL: because\n"), "{text}");
+        assert!(text.contains("FAIL TLS groups secp256r1\n    at: tls://c:443\n"), "{text}");
+        assert!(text.contains("INTERIM TLS groups x25519\n    at: tls://d:443\n"), "{text}");
     }
 
     #[test]
