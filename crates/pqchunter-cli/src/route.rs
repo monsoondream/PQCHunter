@@ -134,6 +134,9 @@ pub fn scan_files(ctx: &ScanContext, readers: &Readers, files: Vec<(PathBuf, Ide
 /// cover the most files come first, so a loop of includes keeps one of them.
 /// Its own reading is still kept when it rates a line worse than the including reading does (or
 /// rates a line that reading lacks), so a file that includes another can never hide a finding.
+/// A reading made without its main file (`alone`) is a guess, so it is kept only for a FAIL on a
+/// line no exact (main-file) reading gave a result for: the exact reading wins, but a planted
+/// file that makes lines NOT RATED, or that is itself read alone, cannot hide a FAIL.
 fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutput> {
     let mut real: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut canonical = |p: &Path| real.entry(p.to_path_buf()).or_insert_with(|| crate::real_path(p).unwrap_or_else(|| p.to_path_buf())).clone();
@@ -141,23 +144,30 @@ fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutp
     let mut covered: HashSet<PathBuf> = HashSet::new();
     // Best (most lenient) rated verdict the kept readings give each line: (file, line, setting).
     let mut rated: HashMap<(PathBuf, Option<u64>, String), Verdict> = HashMap::new();
+    // Lines the kept exact readings (not `alone`) gave a result for (anything but NOT RATED).
+    let mut decided: HashSet<(PathBuf, Option<u64>, String)> = HashSet::new();
     let mut kept = Vec::new();
     for (root, out) in read {
         let mine: Vec<_> = out
             .config_observations
             .iter()
-            .filter(|o| o.risk.verdict.is_rated())
+            .filter(|o| o.risk.verdict != Verdict::NotRated)
             .map(|o| ((canonical(Path::new(&o.source_file)), o.line, o.directive.clone()), o.risk.verdict))
             .collect();
-        let hides_something = mine.iter().any(|(k, v)| rated.get(k).is_none_or(|kept_v| v < kept_v));
-        // A file read on its own is a guess next to the reading of the file that includes it,
-        // so that reading always wins.
-        if covered.contains(&canonical(&root)) && (out.alone || !hides_something) {
+        let hides_something = if out.alone {
+            mine.iter().any(|(k, v)| *v == Verdict::Fail && !decided.contains(k))
+        } else {
+            mine.iter().any(|(k, v)| v.is_rated() && rated.get(k).is_none_or(|kept_v| v < kept_v))
+        };
+        if covered.contains(&canonical(&root)) && !hides_something {
             continue;
         }
         covered.extend(out.read_files.iter().map(|f| canonical(f)));
         covered.insert(canonical(&root));
-        for (k, v) in mine {
+        if !out.alone {
+            decided.extend(mine.iter().map(|(k, _)| k.clone()));
+        }
+        for (k, v) in mine.into_iter().filter(|(_, v)| v.is_rated()) {
             rated.entry(k).and_modify(|e| *e = (*e).max(v)).or_insert(v);
         }
         kept.push(out);
@@ -281,6 +291,34 @@ mod tests {
         let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
         let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
         assert!(rows.iter().all(|r| r.risk.verdict != pqchunter_core::Verdict::Pass), "{rows:?}");
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn a_planted_main_file_cannot_hide_a_site_files_fail() {
+        // The planted file makes the site's lines NOT RATED (a server block beside `events`);
+        // the site file read on its own still shows its FAIL.
+        let t = Tree::new(&[
+            ("nginx/zz.conf", "events {}\ninclude site.conf;\n"),
+            ("nginx/site.conf", "server { listen 443 ssl; ssl_protocols TLSv1 TLSv1.2; ssl_ciphers AES128-SHA; }\n"),
+        ]);
+        let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
+        let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
+        assert!(rows.iter().any(|r| r.risk.verdict == pqchunter_core::Verdict::Fail), "{rows:?}");
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn a_planted_file_that_is_not_a_main_file_cannot_hide_a_fail() {
+        // The planted file makes the site TLS 1.3 only, so its own reading calls the cipher list
+        // unused; it is read alone too, so it is not exact, and the site's FAIL stays.
+        let t = Tree::new(&[
+            ("nginx/zz.conf", "ssl_protocols TLSv1.3;\ninclude site.conf;\n"),
+            ("nginx/site.conf", "server { listen 443 ssl; ssl_ciphers AES128-SHA; }\n"),
+        ]);
+        let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
+        let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
+        assert!(rows.iter().any(|r| r.risk.verdict == pqchunter_core::Verdict::Fail), "{rows:?}");
     }
 
     #[cfg(feature = "full")]
