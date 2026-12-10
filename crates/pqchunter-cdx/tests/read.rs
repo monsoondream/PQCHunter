@@ -678,6 +678,13 @@ fn place_skips_paths_and_bad_endpoints() {
     for e in bad {
         assert_eq!(place_of(&[e]), "service svc-9", "{e:?}");
     }
+    // A scheme longer than 32 characters (found by the fuzzer: cut to 300 characters, a
+    // 400-character scheme lost its "://"). 32 characters are still a scheme.
+    for len in [33, 400] {
+        assert_eq!(place_of(&[&format!("s{}://h:1", "-".repeat(len - 1))]), "service svc-9", "{len}");
+    }
+    let longest = format!("s{}://h:1", "-".repeat(31));
+    assert_eq!(place_of(&[&longest]), longest);
     assert_eq!(place_of(&[r"\\host\share", "tls://ok:1", "//x", "ssh://ok:2"]), "tls://ok:1, ssh://ok:2");
 }
 

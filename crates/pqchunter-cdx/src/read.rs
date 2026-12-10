@@ -757,7 +757,14 @@ fn is_place(endpoint: &str) -> bool {
     is_scheme(scheme) && is_host(host) && is_port(port)
 }
 
+/// At most 32 characters (real ones are short, such as `ssh` or `svn+ssh`), so cutting a long
+/// place to `MAX_TEXT` never cuts into the scheme or its `://`.
+const MAX_SCHEME: usize = 32;
+
 fn is_scheme(scheme: &str) -> bool {
+    if scheme.len() > MAX_SCHEME {
+        return false;
+    }
     let mut chars = scheme.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
     first_ok && !chars.as_str().is_empty() && chars.all(is_scheme_char)

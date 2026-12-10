@@ -316,6 +316,8 @@ No other `--bin pqchunter-cli` test was found that cannot pass on Windows; the W
 |---|---|---|---|
 | Step 18 | `cbom`, `policy`, `configs`, `certs`; `nmap` (converter crate); `cbom` queue replay through `pqchunter-cli` with `timeout 10` | 60 s each | 0 crashes, 0 hangs. Runs: cbom 2.19 M, policy 2.33 M, configs 345 k, certs 139 k, nmap 1.46 M. The replay of 1,657 inputs exited only with 1, 2 or 4. One bug found and fixed (a fallback place could hold a path or escape characters). |
 | Step 21 | the same | 600 s each | 0 crashes, 0 hangs. Runs: cbom 63.9 M, policy 14.9 M, configs 1.56 M, certs 8.15 M, nmap 14.7 M. After the final fixes, 60 s each on cbom, certs and nmap: 0 crashes. |
+| Before merge (2026-12-10) | all 16 targets and `nmap` | 600 s each | 0 crashes, 0 hangs. Replay of 2,229 `cbom` inputs through `pqchunter-cli`: no crash or hang. |
+| Before merge (2026-12-11) | all 16 targets and `nmap` | 3,600 s each | `cbom`: 10 crashes, all one bug: an endpoint whose scheme was over 300 characters lost its `://` when the place was cut to 300 characters, so the place no longer read `scheme://host:port`. Fixed: a scheme is at most 32 characters (test in `place_skips_paths_and_bad_endpoints`, which fails without the fix); the 10 inputs now pass. 10 hangs, one in each of 10 other targets: all logged within the same second, 4 minutes in, while the machine was loaded (load about 35 on 24 cores); each input runs in 2 to 12 ms, so none is a hang. Other targets and `nmap`: 0 crashes. Replay of 2,314 `cbom` inputs (queue and crashes) through `pqchunter-cli`: no crash or hang. |
 
 ## Open questions
 
