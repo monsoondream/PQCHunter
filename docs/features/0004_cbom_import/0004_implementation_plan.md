@@ -31,7 +31,7 @@ Steps 2 to 6 fix bugs `pqchunter-cli` has today (LLD 8.5). Each is marked **exis
 | 19 | Converter release workflow and the shared signing action | 13 | 8, 16 | `converters.yml`, `.github/actions/sign-release/`, `release.yml` |
 | 20 | Docs | 5.9, 11, 14 | 16, 17, 19 | `docs/`, `README.md`, `AGENTS.md`, converter README |
 | 21 | Final checks, long fuzz, sizes, performance, checks by hand | 10, 12 | all before | status file only |
-| 22 | Formal proof of the seen rule with Anneal (optional; not a required check) | 4.12, 12.15 | 10 | `verify/`, `verify.yml`, `development.md` |
+| 22 | Proof that the function `seen` matches its table, with Anneal (optional; not a required check) | 4.12, 12.15 | 10 | `verify/seen/`, `scripts/verify.sh`, `verify.yml`, `development.md`; in `pqchunter-core`: `Cargo.toml`, `model.rs`, `collector.rs`, `policy.rs` |
 
 Steps 2 to 16 depend on each other only where "Needs" says so. Step 17 joins them; it needs step 9 for safety (server-chosen certificate subjects need the bidi escapes), step 4 for the one head read and `route::not_scanned`, step 5 for the safe output file, and step 6 for the place rule of the merge. Step 22 is last so the proof can never hold up the feature.
 
@@ -106,7 +106,7 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
      cargo build --locked --profile release-micro -p pqchunter-cli --no-default-features --features micro
      ```
   4. Fill `$BASE` (check U). Run A and X.
-  4a. Anneal check (LLD 4.12, about 30 minutes, Linux x86_64 only, on a scratch copy outside the repo): `cargo install --locked cargo-anneal@=0.2.0-alpha.16` and `cargo anneal setup` (it downloads about 883 MB and checks a pinned SHA-256). Add a scratch copy of `seen` (LLD 4.12) to a scratch copy of `pqchunter-core` and run `cargo anneal verify --manifest-path <copy>/Cargo.toml --proof-dir <dir> --select <path to seen> --batch`. Record in the status file the exact `--select` form, whether capture works for a crate with dependencies, and the exit code. With the user's OK, run the same once on a GitHub `ubuntu-24.04` runner (`workflow_dispatch` on a scratch branch) and record which sandbox tier works there, without ever turning the sandbox off. If it does not work, step 22 is skipped (decision 57); `seen` is still made in step 10.
+  4a. Anneal check (LLD 4.12, about 30 minutes, Linux x86_64 only, on a scratch copy outside the repo): `cargo install --locked cargo-anneal@=0.2.0-alpha.16` and `cargo anneal setup` (it downloads about 883 MB and checks a pinned SHA-256). Add a scratch copy of `seen` (LLD 4.12) to a scratch copy of `pqchunter-core` and run `cargo anneal verify --manifest-path <copy>/Cargo.toml --proof-dir <dir> --select <path to seen> --receipt-out <file>`. Record in the status file the exact `--select` form, whether capture works for a crate with dependencies, and the exit code. With the user's OK, run the same once on a GitHub `ubuntu-24.04` runner (`workflow_dispatch` on a scratch branch) and record which sandbox tier works there, without ever turning the sandbox off. If it does not work, step 22 is skipped (LLD 4.12, "If the proof cannot be done"); `seen` is still made in step 10. (The runner run was not made in step 1; it is now the first part of sub-step 22f.)
   5. Commit: `0004 step 1: feature plan, design and baseline`. With the user's OK, push and open a draft pull request into `develop`.
 - **Done when:** the backup branch exists; hashes match; sizes, `$BASE` and the Anneal check are in the committed status file; A and X pass; CI ran on the draft pull request (recorded with step 2).
 
@@ -350,49 +350,27 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
   6. CI green on the pull request, ci.yml's release-build job on all six targets included.
 - **Done when:** every item is in the status file; sizes inside budgets; performance within twice LLD 10.3; fuzzing found 0 crashes; "Open questions" says "None."
 
-## Step 22: formal proof of the seen rule with Anneal (optional; not a required check)
+## Step 22: proof that the function `seen` matches its table, with Anneal (optional; not a required check)
 
-The statement comes first and is reviewed on its own; the proof comes after. Each rule has its own folder `verify/<rule-name>/`, named after the rule. Anneal fixes the two file names inside it (`Spec.lean`, `Proof.lean`). This step makes the first one, `verify/seen/`.
+The statement comes first and is reviewed on its own; the proof comes after. Each rule has its own folder `verify/<rule-name>/`. This step makes the first one, `verify/seen/`. Everything here is described in LLD 4.12, which holds the full text of `Spec.lean`.
 
-- **Goal:** an exact, reviewed statement of what `policy::seen` returns, proven against the real `pqchunter-core`, with a record of what the proof rests on.
+- **Goal:** an exact, reviewed statement of what `policy::seen` returns, proven against the source of the real `pqchunter-core`, with a record of what the proof rests on.
 - **LLD:** 4.12, 12.15, 16, decisions 56 to 58.
-- **Needs:** step 10 (`seen`). Sub-step 22c needs the user's OK, because it changes `pqchunter-core`'s Cargo features.
-- **Claim:** this step proves only that `seen` matches the table below. It does not prove that every TLS row from a scan passes through `seen`; that stays with the tests (LLD 12.15).
-
-**Folder**
-
-```
-verify/
-  seen/
-    README.md      the rule in plain words, the table below, what the proof rests on
-    Spec.lean      the statement (written and reviewed before the proof)
-    Proof.lean     the proof
-    wrong/         wrong versions of `seen`; each must make the proof fail
-    receipt.json   Anneal's receipt of the last passing run
-```
-
-**The statement** (all five cases, as equations, so only one function fits):
-
-| Input | `seen` gives |
-|---|---|
-| `Fail` | `Fail` |
-| `Interim` | `NotRated` |
-| `Pass` | `NotRated` |
-| `Info` | `Info` |
-| `NotRated` | `NotRated` |
-
-**Sub-steps**
+- **Needs:** step 10 (`seen`). Sub-step 22b needs the user's OK: it changes `pqchunter-core`.
+- **Claim:** only link L4 of LLD 4.12: the source of `seen` matches the table T1. Not proven: that every TLS row from a scan passes through `seen` (L5, tests), and that the table is the right reading of requirement N1 (L1, L2, reviews). Until 22d passes, nothing may say anything is "formally verified"; after it, only the sentence in LLD 4.12 "What may be said".
+- **Known from scratch runs (2026-12-10):** on a copy of the crate with both changes of 22b, `seen` is proven (exit 0); with only the dependency change, Anneal refuses the crate.
 
 | # | What | Done when |
 |---|---|---|
-| 22a | **Plain words.** `verify/seen/README.md`: the rule, the table above, and what is not claimed. | The user has read it and agrees it says what is meant. |
-| 22b | **Formal statement.** `verify/seen/Spec.lean`: one theorem holding the five equations of the table, nothing weaker. No proof yet. | A reviewer who did not write it confirms each row of the table is in the theorem and nothing else is. |
-| 22c | **Make the real crate readable by Anneal** (needs the user's OK). Anneal reads only a crate with no required dependencies; optional ones that are off are ignored. In `pqchunter-core`: `serde` and `libc` become optional, behind features `serde` and `os` that are on by default; the `Serialize`/`Deserialize` derives become `cfg_attr(feature = "serde", ...)`; the one `libc` use in `walk.rs` is gated on `os`. | `cargo build -p pqchunter-core --no-default-features` passes; checks A, X and U pass; micro, slim and full sizes are unchanged to the byte (default features are the same as today). |
-| 22d | **Wrong versions.** `verify/seen/wrong/`: one file per wrong `seen`: PASS stays PASS; INTERIM stays INTERIM; PASS becomes FAIL; PASS becomes INFO; FAIL becomes NOT RATED; INFO becomes NOT RATED. `scripts/verify.sh seen` runs the proof on the real crate, then swaps each wrong version in on a scratch copy and expects the run to fail. | Written before the proof; listed in the README. |
-| 22e | **Proof.** `verify/seen/Proof.lean`, with no `sorry`. Command (inside `scripts/verify.sh`): `cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --no-default-features --proof-dir verify/seen --select policy::seen --receipt-out verify/seen/receipt.json`. | Exit 0 on the real crate; every wrong version gives exit 1. |
-| 22f | **What the proof rests on**, in the README: the Anneal version (`0.2.0-alpha.16`, alpha) and its profile (the experimental v2 for enums without data); the rustc version; the features the crate was built with (none) and why that is the same `seen` and `Verdict` source as the shipped build; the axioms the proof uses; that the proof names the enum's internal id, which can change with the compiler; the sandbox used. The receipt is committed. | A reader can rerun `scripts/verify.sh seen` and compare the receipt. |
-| 22g | **CI.** `.github/workflows/verify.yml` runs `scripts/verify.sh seen`: pull requests that touch `crates/pqchunter-core/**`, `verify/**`, the script or the workflow, and `workflow_dispatch`; `ubuntu-24.04`; not a required check; no `continue-on-error`; sandbox on; `permissions: contents: read`; actions pinned; `ANNEAL_VERSION` in `env`. Three lines in `docs/guides/development.md`. | The job is green on the pull request; a scratch pull request with a wrong `seen` is red. |
+| 22a | **Plain words (links L1, L2).** `verify/seen/README.md`: the rule, the table T1 with the Lean positions, the five-link table with requirement N1 named, what is not claimed. Also a unit test in `policy.rs` whose `match` on `Verdict` has no catch-all arm, so a sixth verdict stops the build. Needs no tool. | The user has read the README and agrees; the status file records who and when. `cargo test -p pqchunter-core` passes. A scratch sixth variant makes the new test fail to compile (not committed). |
+| 22b | **Make the real crate readable by Anneal** (needs the user's OK). (1) `serde` optional behind a new default-on feature `serde`: gate the 13 derive lines, the 14 `#[serde(...)]` attributes and the 2 `use serde::` lines in `model.rs` and `collector.rs`. `libc` optional behind the existing feature `std` (`std = ["dep:libc"]`). (2) Rewrite the one constant `GO_TLS12_TABLE` in `policy.rs` without the compile-time `split_at`. | `cargo build -p pqchunter-core --no-default-features` and the default build pass; checks A, X and U pass; micro, slim and full sizes within 512 bytes of before, and U shows the same output; `cargo anneal verify ... --select policy::seen` no longer answers "unsupported" (it now fails only for the missing proof). |
+| 22c | **The statement (link L3).** `verify/seen/Spec.lean` exactly as in LLD 4.12, and `verify/seen/select`. | Anneal reads the file without a Lean error (run with a placeholder `Proof.lean` that is not committed). A reviewer who did not write it has compared it line by line with LLD 4.12 and the positions with `model.rs`; recorded in the status file. |
+| 22d | **The proof (link L4).** `verify/seen/Proof.lean`: the proof of the claim, and `t1_total` and `t1_unique`. No `sorry`. | The receipt says `selected_unit_verified` for `policy::seen`, no taint reasons, sandbox on, axioms within Lean's three standard ones. `seen_on_all_five_verdicts` still passes. |
+| 22e | **Script, patches and record.** `scripts/verify.sh` as LLD 4.12 describes (judges by the receipt; receipt in a scratch folder). `verify/seen/wrong/` (six patches) and `verify/seen/same/` (one). `verify/seen/record.json`. The README section "What the proof rests on", quoting Anneal's own headline. | `scripts/verify.sh seen` passes: the real crate proven; each wrong patch applies and gives `proof_failed` with no reason; the equivalent patch passes. Run against the crate before 22b, the script fails (it does not count a refusal as a catch). `shellcheck` clean. |
+| 22f | **CI.** First, with the user's OK, one `workflow_dispatch` run on a scratch branch to find a sandbox tier that works on `ubuntu-24.04`. If one works: `.github/workflows/verify.yml` as in LLD 4.12 (pull requests and pushes to `develop` and `main` on the listed paths, not a required check, no `continue-on-error`, sandbox on, read-only, actions pinned). Three lines in `docs/guides/development.md`. If none works: no workflow; the status file says so. | The job is green on the pull request; a scratch pull request with a wrong `seen` is red. |
 
-- **Adding a rule later:** a new folder `verify/<rule-name>/` with the same files, made in the same order (22a, 22b, 22d, 22e, 22f), and one more name in verify.yml.
-- **If Anneal still cannot read the crate after 22c:** 22a, 22b and 22d are kept (they are useful on their own), 22e to 22g are skipped, and the status file says why.
-- **Rollback:** delete `verify/`, `scripts/verify.sh`, `verify.yml` and the three doc lines; revert 22c on its own if the features are not wanted (`seen` and its unit test stay).
+- **Order:** 22a can be done now. 22b to 22f wait for the user's OK on 22b.
+- **A red proof run:** the job is not a required check, so the reviewer must see it answered in the pull request (code fixed, or statement changed with the reason) before merging.
+- **Adding a rule later:** a new folder `verify/<rule-name>/` with the same files, made in the same order.
+- **If the proof cannot be done** (no OK for 22b, or Anneal still refuses the crate): 22a is kept; `Spec.lean` is kept only if the tool accepted it; the rest is not added and the status file says why.
+- **Rollback:** delete `verify/`, `scripts/verify.sh`, `verify.yml` and the three doc lines. 22b is reverted only together with these (without it the proof job could never pass), and only before a crate release that has the `serde` feature: removing a feature after a release breaks users who name it. The no-catch-all test of 22a, `seen` and its unit test stay.

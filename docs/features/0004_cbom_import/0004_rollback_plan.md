@@ -49,7 +49,7 @@ Every step changes the status file, so the `checkout` line is always needed. A s
 | 19 | No converter workflow; release.yml holds its own signing steps again. A published converter release stays on GitHub ("After a rollback"). | 20 (download and signature lines) | the release.yml diff against `backup/0004-before-cbom-import` is empty |
 | 20 | The guide and doc lines go; LLD 5.1 to 5.4 and 6.3 hold their text again. | 22 (its three lines in `development.md` sit next to step 20's) | A, C |
 | 21 | Nothing in the code (status only). | | |
-| 22 | `verify/` and `verify.yml` go, and the three proof lines in `development.md`; `seen` stays (`seen_only` calls it). | none | A |
+| 22 | `verify/`, `scripts/verify.sh` and `verify.yml` go, and the three proof lines in `development.md`. The changes of sub-step 22b in `pqchunter-core` (`Cargo.toml`, `model.rs`, `collector.rs`, one constant in `policy.rs`) are reverted only together with these, and only before a crate release that has the `serde` feature. `seen`, its unit test and the no-catch-all test stay. | none | A, U, sizes |
 
 The check names (A, C, S, U, X) are those of the plan.
 
@@ -70,7 +70,7 @@ git add -u && git commit -m "0004: revert steps 14 to 20 (<reason>)"
 
 **Remove only the bug fixes:** each of steps 2 to 6 is reverted on its own (table above); 4, 5 and 6 need 17 reverted first.
 
-**Remove only the proof:** revert step 22 alone; nothing else uses it.
+**Remove only the proof:** revert step 22 alone; nothing else uses it. After a crate release with the `serde` feature, keep sub-step 22b and remove only `verify/`, the script and the workflow.
 
 ## Roll back everything
 

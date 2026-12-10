@@ -276,8 +276,9 @@ fn ssh_version_row(place: &str, version: &str) -> Option<ConfigObservation> {
 
 // ---------- TLS ----------
 
-/// The rows of one service's TLS and certificate items. Every row goes through `seen_only`, so
-/// what a network scan saw of TLS never reads PASS or INTERIM.
+/// The rows of one service's TLS items (versions, suites, groups). Every row goes through
+/// `seen_only`, so what a network scan saw of TLS never reads PASS or INTERIM. Rated certificate
+/// rows are not added here: a certificate is rated from its own bytes, so its verdict is exact.
 struct Seen<'r> {
     place: &'r str,
     rows: &'r mut Vec<ConfigObservation>,
