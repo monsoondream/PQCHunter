@@ -1300,7 +1300,10 @@ mod tests {
         let took = start.elapsed();
         assert_eq!(out.certificates.len(), n);
         assert!(out.certificates.iter().all(|c| c.risk.verdict == Verdict::NotRated || c.risk.verdict == Verdict::Fail));
-        assert!(took < std::time::Duration::from_secs(2), "rating took {took:?}");
+        // About 0.4 s in a debug build on a desktop, and about 2 s on a slow shared CI runner.
+        // Rating them in n² time would check about 9 million signatures and take minutes, so
+        // 10 s still catches it without failing on a slow machine.
+        assert!(took < std::time::Duration::from_secs(10), "rating took {took:?}");
     }
 
     /// The rows of an output that say certificates were left out.
