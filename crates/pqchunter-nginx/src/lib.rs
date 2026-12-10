@@ -497,9 +497,15 @@ fn alone_note(cfg: &Config, s: &Stmt) -> Option<&'static str> {
     }
     match s.parent {
         None => Some(ALONE_SNIPPET),
-        Some(p) if cfg.blocks[p].parent.is_none() && cfg.blocks[p].name == "server" => Some(ALONE_SITE),
+        Some(p) if cfg.blocks[p].parent.is_none() && cfg.blocks[p].name == "server" => Some(site_note(cfg, s, p)),
         Some(_) => None,
     }
+}
+
+/// The note for a setting in server block `server` of a site file scanned on its own. The main
+/// file can also make a cipher list unused, but only for a server that takes its protocols from it.
+fn site_note(cfg: &Config, s: &Stmt, server: usize) -> &'static str {
+    if s.name == "ssl_ciphers" && !cfg.sets("ssl_protocols", server) { ALONE_SITE_CIPHERS } else { ALONE_SITE }
 }
 
 fn tls_version(token: &str) -> Option<TlsVersion> {
@@ -584,8 +590,13 @@ fn used_by(servers: usize) -> String {
 /// Added to a row of a file scanned on its own whose `server` block is at the top: a site file
 /// that the main nginx.conf includes.
 const ALONE_SITE: &str = " This file was scanned on its own, as a file that the main nginx.conf includes: the result \
-     assumes that no line in the main file changes how this setting is used (an ssl_conf_command line, or ssl_protocols \
-     for a cipher list). Scan the main nginx.conf for an exact result.";
+     assumes that no ssl_conf_command line in the main file changes this setting. Scan the main nginx.conf for an exact result.";
+
+/// The same for a TLS 1.2 cipher list in a server that takes its protocols from the main file,
+/// which can then also make the list unused.
+const ALONE_SITE_CIPHERS: &str = " This file was scanned on its own, as a file that the main nginx.conf includes: the result \
+     assumes that no ssl_conf_command line in the main file changes this setting, and that the main file does not allow \
+     TLS 1.3 only for this server (then the list would not be used). Scan the main nginx.conf for an exact result.";
 
 /// Added to a row of a setting outside any block in a file scanned on its own: a snippet that
 /// another file includes.
@@ -912,6 +923,13 @@ mod tests {
         }
         assert_eq!(verdicts(&alone, "ssl_protocols"), vec![Verdict::Interim]);
         assert_eq!(verdicts(&alone, "ssl_ciphers"), vec![Verdict::Fail]);
+        // Each note names only what can change that row. This server sets its own protocols, so
+        // the main file cannot make its cipher list unused, and the note does not say it can.
+        assert!(!rationales(&alone, "ssl_protocols")[0].contains("TLS 1.3 only"));
+        assert!(!rationales(&alone, "ssl_ciphers")[0].contains("TLS 1.3 only"));
+        // A server that takes its protocols from the main file: the cipher note says so.
+        let inherits = scan(&[("site.conf", "server { listen 443 ssl; ssl_ciphers 'AES128-SHA'; }")]);
+        assert!(rationales(&inherits, "ssl_ciphers")[0].ends_with(ALONE_SITE_CIPHERS));
     }
 
     #[test]
