@@ -16,12 +16,12 @@ const FOLDER_NOT_WRITABLE: &str = "its folder must be writable (the new file is 
 /// Writes `OUT` through its side file. `body` gets a 64 KiB buffered writer; its error is
 /// returned as it is. Any other failure is "cannot write OUT: <reason>". On any error the side
 /// file is removed and `OUT` is left exactly as it was. A read-only `OUT` is refused on every
-/// system. An `OUT` that is not a plain file (a device or a pipe), and on Unix any name under
-/// /dev/ or /proc/ (such as /dev/stdout), is written straight.
+/// system. An `OUT` that is not a plain file (a device or a pipe), and on Unix /dev/stdout,
+/// /dev/stderr, /dev/fd/N and /proc/self/fd/N, is written straight.
 /// pqchunter-cli has its own copy (`write_atomic` in crates/pqchunter-cli/src/main.rs).
 pub fn write_atomic<T>(out: &Path, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
     if is_special(out) {
-        return write_straight(out, open_straight(out), body);
+        return write_straight(out, open_stream(out), body);
     }
     let keep = match old_permissions(out).map_err(|e| cannot_write(out, &e))? {
         Old::NotPlain => return write_straight(out, open_not_plain(out), body),
@@ -70,11 +70,18 @@ fn side_name(out: &Path) -> PathBuf {
     out.with_file_name(format!("{}{end}", &name[..cut]))
 }
 
-/// True for a name under /dev/ or /proc/, such as /dev/stdout: it stands for something that
-/// is already open, and no side file can be made next to it.
+/// True for a name of a stream this program already has open: /dev/stdout, /dev/stderr,
+/// /dev/fd/N or /proc/self/fd/N. No side file can be made next to it. Other names under /dev
+/// (such as /dev/shm, which anyone can write to) take the usual side file.
 #[cfg(unix)]
 fn is_special(out: &Path) -> bool {
-    out.starts_with("/dev") || out.starts_with("/proc")
+    out.to_str().is_some_and(|s| matches!(s, "/dev/stdout" | "/dev/stderr") || is_fd_name(s, "/dev/fd/") || is_fd_name(s, "/proc/self/fd/"))
+}
+
+/// True when `name` is `prefix` followed by a file number only, such as /dev/fd/1.
+#[cfg(unix)]
+fn is_fd_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// No such names outside Unix.
@@ -151,6 +158,12 @@ fn write_straight<T>(out: &Path, file: io::Result<fs::File>, body: impl FnOnce(&
 /// empty, and /dev/stdout may stand for a file the shell has just emptied or appends to).
 fn open_straight(out: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new().write(true).create(true).truncate(false).open(out)
+}
+
+/// Opens a stream name such as /dev/stdout. It is never made: only something already open
+/// is written, and at its end, so a file the shell opened with `>>` is not overwritten.
+fn open_stream(out: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().append(true).open(out)
 }
 
 /// Opens an `OUT` that was not a plain file, and checks the opened file, not the name: if the
@@ -518,12 +531,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn names_under_dev_and_proc_are_written_straight() {
-        assert!(is_special(Path::new("/dev/stdout")));
-        assert!(is_special(Path::new("/proc/self/fd/1")));
-        assert!(!is_special(Path::new("/devices/r.json")));
-        assert!(!is_special(Path::new("dev/r.json")));
-        assert!(!is_special(Path::new("/tmp/r.json")));
+    fn only_the_standard_stream_names_are_written_straight() {
+        for name in ["/dev/stdout", "/dev/stderr", "/dev/fd/1", "/proc/self/fd/12"] {
+            assert!(is_special(Path::new(name)), "{name}");
+        }
+        // /dev/shm is a folder anyone can write to: a report there gets a side file like any other.
+        for name in ["/dev/shm/r.json", "/dev/fd/", "/dev/fd/1x", "/proc/self/fd/../r", "/proc/1/fd/1", "/devices/r.json", "dev/stdout", "/tmp/r.json"] {
+            assert!(!is_special(Path::new(name)), "{name}");
+        }
     }
 
     #[test]

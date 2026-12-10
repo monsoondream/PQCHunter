@@ -144,8 +144,8 @@ fn write_report(file: Option<&Path>, target: &str, outputs: &[CollectorOutput], 
 /// On any error the side file is removed and `OUT` is left exactly as it was.
 ///
 /// An `OUT` that exists and is not a plain file (a device such as /dev/null, or a pipe) cannot
-/// be replaced by a rename, so it is written straight; so is a name under /dev or /proc
-/// (`--output /dev/stdout > file`), where no side file can be made.
+/// be replaced by a rename, so it is written straight; so are /dev/stdout, /dev/stderr,
+/// /dev/fd/N and /proc/self/fd/N (`--output /dev/stdout > file`), where no side file can be made.
 /// The nmap converter has its own copy (`write_atomic` in converters/nmap/src/out.rs).
 fn write_atomic(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<(), String> {
     let fail = |e: io::Error| cannot_write(out, &e);
@@ -246,15 +246,22 @@ fn open_not_plain(out: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-/// A name under /dev or /proc (Unix): a device, or a link to an open file such as /dev/stdout.
+/// True (Unix) for a name of a stream this program already has open: /dev/stdout, /dev/stderr,
+/// /dev/fd/N or /proc/self/fd/N. Other names under /dev (such as /dev/shm, which anyone can
+/// write to) take the usual side file.
 fn is_system_name(out: &Path) -> bool {
-    cfg!(unix) && (out.starts_with("/dev") || out.starts_with("/proc"))
+    cfg!(unix) && out.to_str().is_some_and(|s| matches!(s, "/dev/stdout" | "/dev/stderr") || is_fd_name(s, "/dev/fd/") || is_fd_name(s, "/proc/self/fd/"))
 }
 
-/// Writes straight to a name under /dev or /proc. A plain file there is one the shell opened
-/// (`> file` or `>> file`), so the text is added at its end and nothing in it is replaced.
+/// True when `name` is `prefix` followed by a file number only, such as /dev/fd/1.
+fn is_fd_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Writes straight to a stream name. It is never made: only something already open is
+/// written, and at its end, so a file the shell opened with `>>` is not overwritten.
 fn write_system(out: &Path, body: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    body(&mut fs::OpenOptions::new().append(true).create(true).open(out)?)
+    body(&mut fs::OpenOptions::new().append(true).open(out)?)
 }
 
 /// Writes the text, then syncs it to disk, so a crash after the rename cannot leave an empty file.
@@ -1580,7 +1587,19 @@ mod write_atomic_tests {
         assert!(d.names().is_empty(), "no side file is left: {:?}", d.names());
     }
 
-    /// `--output /dev/stdout > file`: a name under /dev or /proc is written straight, even when
+    #[cfg(unix)]
+    #[test]
+    fn only_the_standard_stream_names_are_written_straight() {
+        for name in ["/dev/stdout", "/dev/stderr", "/dev/fd/1", "/proc/self/fd/12"] {
+            assert!(is_system_name(Path::new(name)), "{name}");
+        }
+        // /dev/shm is a folder anyone can write to: a report there gets a side file like any other.
+        for name in ["/dev/shm/r.json", "/dev/fd/", "/dev/fd/1x", "/proc/self/fd/../r", "/proc/1/fd/1", "/devices/r.json", "dev/stdout", "/tmp/r.json"] {
+            assert!(!is_system_name(Path::new(name)), "{name}");
+        }
+    }
+
+    /// `--output /dev/stdout > file`: a stream name is written straight, even when
     /// it leads to a plain file, because no side file can be made there.
     #[cfg(target_os = "linux")]
     #[test]

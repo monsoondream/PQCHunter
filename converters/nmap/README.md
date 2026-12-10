@@ -55,8 +55,8 @@ NOT RATED `scan coverage` rows.
 - It streams: memory stays small (about 300 bytes per service), whatever the size of the scan.
 - The output is written to `OUT.<number>.part` (readable by you only; it takes an old `OUT`'s
   permissions, and a new `OUT` stays readable by you only) and renamed to `OUT` only when complete, so the folder of `OUT` must be writable. A
-  `.part` file left by a stopped run can be deleted. A device, a pipe, and on Linux and macOS any
-  name under `/dev/` or `/proc/` (such as `/dev/stdout`), is written straight.
+  `.part` file left by a stopped run can be deleted. A device, a pipe, and on Linux and macOS
+  `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and `/proc/self/fd/N`, are written straight.
 - nmap's facts (script names, TLS service names, name changes) are built in from `nmap-facts.xml`;
   a new nmap name comes with a new converter release.
 - It never copies a private key, nmap's own grades or any verdict.

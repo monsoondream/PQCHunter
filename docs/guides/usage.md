@@ -19,7 +19,7 @@ pqchunter-cli --output envoy.cdx.json rulepack /etc/envoy/envoy.yaml
 
 Without `--output`, the CBOM is printed to the screen.
 
-With `--output`, the report is first written to `OUT.<number>.part` next to `OUT` and renamed to `OUT` only when complete, so the folder must be writable and a failed run never leaves half a report. A new `OUT` is readable by you only (mode 600 on Linux and macOS); an existing `OUT` keeps its permissions. A device, a pipe, or a name under `/dev/` or `/proc/` (such as `/dev/stdout`) is written straight.
+With `--output`, the report is first written to `OUT.<number>.part` next to `OUT` and renamed to `OUT` only when complete, so the folder must be writable and a failed run never leaves half a report. A new `OUT` is readable by you only (mode 600 on Linux and macOS); an existing `OUT` keeps its permissions. A device, a pipe, or `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and `/proc/self/fd/N` are written straight (at the end of what is there).
 
 ### Folders and files with any name
 
