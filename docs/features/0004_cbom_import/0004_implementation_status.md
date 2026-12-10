@@ -43,7 +43,8 @@ The first version of these four documents is committed on the branch as `0925079
 
 - At the user's request there is now `scripts/scan.sh [-6] [-d DIR] TARGET...`: it runs nmap, `nmap-to-cbom` and `pqchunter-cli` in order and exits with `pqchunter-cli`'s code. The two programs still never start another program.
 - `scripts/scan-test.sh` tests it with a stub in place of nmap (nothing is scanned): usage errors, option-like and odd targets refused before nmap runs, the three files, the exit code passed on, `-6`, a failed or missing nmap, and that the nmap flags equal the guide's command. It runs in ci.yml.
-- Not done: a real scan through the script (only the stub was used), and macOS (the script is POSIX sh, checked with `shellcheck` only).
+- Checked on 2026-12-10: `shellcheck -s sh -S style` clean (0.9.0); the test passes under dash, bash and busybox sh, and the script itself runs under all three (also with a folder name holding spaces); a real scan of one local Alpine sshd container (started for the check, then removed) gave one SSH service, a CBOM that passes the schema check, `Result: FAIL` and exit 1.
+- Not done: a real scan of a network range (it would have scanned containers that are not this project's), and macOS.
 
 ### Step 22 planned again, statement first (2026-12-10)
 
