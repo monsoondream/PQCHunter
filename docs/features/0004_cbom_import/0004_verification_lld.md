@@ -12,7 +12,11 @@ Section numbers of the form "LLD section N" mean `0004_lld.md`. "Section N" alon
 
 ## 1. Design: proof that the function `seen` matches its table (`verify/seen/`)
 
-**Status.** Planned, not done (section 3). No Lean file is in the repository. Until the proof passes on the real crate, nothing may say that anything here is "formally verified".
+**Status.** Not done, and not to be done under the current rules: see the decision below. No Lean file is in the repository, and nothing may say that anything here is "formally verified".
+
+**Decision (the user, 2026-12-10): no change to `pqchunter-core`'s libraries.** Anneal reads only a crate that uses no other libraries; `pqchunter-core` uses `serde` (JSON) and `libc`, and the user does not want them made optional for the proof. So the machine proof (22b to 22f) is not done. What stays (22a): the rule and the table T1 in this section, and the test `seen_table_names_every_verdict` in `policy.rs`. `seen` is checked by its unit tests in every build, not by a proof. No Lean file, script or workflow is added, and no second copy of `Verdict` is made for the prover.
+
+A review on 2026-12-10 found the smallest change that would make the crate readable: `serde` and `libc` optional under the existing `std` feature (no new feature name), and the Go TLS 1.2 topic built only with `std` (so the unreadable `split_at` line is not in the proof build); shipped builds compile the same code. Tried on a scratch copy only: Anneal then read the whole crate. It still changes how the crate depends on `serde`, so it was declined with the rest. The rest of this section is the design as it would be done if that decision changes.
 
 **Responsibility.** State exactly what the function `policy::seen` returns, and prove with Anneal that its source does that. Nothing more is claimed (see "What may be said").
 
@@ -205,7 +209,7 @@ The statement comes first and is reviewed on its own; the proof comes after. Eac
 | 22e | **Script, patches and record.** `scripts/verify.sh` as section 1 describes (judges by the receipt; receipt in a scratch folder). `verify/seen/wrong/` (six patches) and `verify/seen/same/` (one). `verify/seen/record.json`. The README section "What the proof rests on", quoting Anneal's own headline. | `scripts/verify.sh seen` passes: the real crate proven; each wrong patch applies and gives `proof_failed` with no reason; the equivalent patch passes. Run against the crate before 22b, the script fails (it does not count a refusal as a catch). `shellcheck` clean. |
 | 22f | **CI.** First, with the user's OK, one `workflow_dispatch` run on a scratch branch to find a sandbox tier that works on `ubuntu-24.04`. If one works: `.github/workflows/verify.yml` as in section 1 (pull requests and pushes to `develop` and `main` on the listed paths, not a required check, no `continue-on-error`, sandbox on, read-only, actions pinned). Three lines in `docs/guides/development.md`. If none works: no workflow; the status file says so. | The job is green on the pull request; a scratch pull request with a wrong `seen` is red. |
 
-- **Order:** 22a can be done now. 22b to 22f wait for the user's OK on 22b.
+- **Result (2026-12-10):** 22a done in its reduced form: the test `seen_table_names_every_verdict` (a scratch sixth verdict made it fail to compile, not committed); the plain-words rule and table stay in section 1 of this document instead of a separate `verify/seen/README.md` (no `verify/` folder without a proof). 22b to 22f not done: the user declined changes to the libraries of `pqchunter-core`.
 - **A red proof run:** the job is not a required check, so the reviewer must see it answered in the pull request (code fixed, or statement changed with the reason) before merging.
 - **Adding a rule later:** a new folder `verify/<rule-name>/` with the same files, made in the same order.
 - **If the proof cannot be done** (no OK for 22b, or Anneal still refuses the crate): 22a is kept; `Spec.lean` is kept only if the tool accepted it; the rest is not added and the status file says why.

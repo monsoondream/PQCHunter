@@ -1665,6 +1665,22 @@ mod seen_tests {
         assert_eq!(SEEN_PASS, Verdict::NotRated);
     }
 
+    /// The table of `seen`, written as a `match` with no catch-all arm: a sixth verdict stops
+    /// this test from compiling, so the table, `seen` and its tests are looked at again in the
+    /// same change.
+    #[test]
+    fn seen_table_names_every_verdict() {
+        for v in [Verdict::Fail, Verdict::Interim, Verdict::Pass, Verdict::Info, Verdict::NotRated] {
+            let want = match v {
+                Verdict::Fail => Verdict::Fail,
+                Verdict::Interim | Verdict::Pass => Verdict::NotRated,
+                Verdict::Info => Verdict::Info,
+                Verdict::NotRated => Verdict::NotRated,
+            };
+            assert_eq!(seen(v), want, "{v:?}");
+        }
+    }
+
     #[test]
     fn seen_only_gives_the_verdict_of_seen_for_all_five() {
         let all = one_of_each();
