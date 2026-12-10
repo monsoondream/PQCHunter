@@ -355,11 +355,11 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 - **Goal:** prove T1 (LLD 4.12) for `policy::seen`, the code that runs, in a setup the core file-scan proofs can join later.
 - **LLD:** 4.12, 12.15, 16, decisions 56 to 58.
 - **Needs:** step 10 (`seen`), and step 1's Anneal check passed. If that check failed, this step is skipped and the status file says why.
-- **Files:** `verify/Spec.lean`, `verify/Proof.lean`, `.github/workflows/verify.yml` (`ANNEAL_VERSION: "0.2.0-alpha.16"` in `env`; the one command; LLD 4.12 "CI"), three lines in `docs/guides/development.md`.
+- **Files:** `verify/seen/Spec.lean`, `verify/seen/Proof.lean` (one folder per rule, named after the rule; Anneal fixes the two file names), `.github/workflows/verify.yml` (`ANNEAL_VERSION: "0.2.0-alpha.16"` in `env`; the one command; LLD 4.12 "CI"), three lines in `docs/guides/development.md`.
 - **Commands:** on Linux x86_64:
   ```sh
   cargo install --locked cargo-anneal@=0.2.0-alpha.16 && cargo anneal setup
-  cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --proof-dir verify --select pqchunter_core::policy::seen --batch
+  cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --proof-dir verify/seen --select pqchunter_core::policy::seen --batch
   ```
   (the `--select` form as step 1 recorded); A (nothing else changes). Then check that a wrong rule is caught: change `seen` to return `Interim` for `Interim` on a scratch copy and see T1 fail (not committed).
 - **Done when:** T1 passes locally and in `verify.yml` on the pull request; the workflow has no `continue-on-error`, is path-filtered, sandboxed and read-only, and is not a required check; the Anneal version and run time are in the status file.
