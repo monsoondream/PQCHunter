@@ -83,7 +83,9 @@ cosign verify-blob \
 You can also check the build provenance (SLSA) with the GitHub CLI:
 
 ```sh
-gh attestation verify pqchunter-<version>-<target>.tar.gz --repo monsoondream/PQCHunter
+gh attestation verify pqchunter-<version>-<target>.tar.gz --repo monsoondream/PQCHunter \
+  --signer-workflow monsoondream/PQCHunter/.github/workflows/release.yml \
+  --source-ref refs/tags/<version>
 ```
 
 Offline or air-gapped sites: download and verify the release on a connected machine, then copy it to the site.

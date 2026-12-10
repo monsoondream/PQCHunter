@@ -3,7 +3,7 @@
 # - A tag nmap-to-cbom-v<version> (version from converters/nmap/Cargo.toml) makes a draft
 #   release. release.yml runs on tags v*, which this tag does not match.
 # - A manual run (workflow_dispatch) is a dry run: the same build, checks and signing, but
-#   no release.
+#   no provenance attestation and no release.
 # The tests run in ci.yml on every pull request.
 #
 # Signatures are checked against this file and the tag ref:
@@ -94,7 +94,7 @@ jobs:
           path: dist/nmap-to-cbom-*
           if-no-files-found: error
 
-  # Signs on every run; creates the draft release only on a tag.
+  # Signs on every run; makes the provenance attestation and the draft release only on a tag.
   publish:
     name: Sign and publish
     needs: [version, build]

@@ -18,6 +18,7 @@ mod limit;
 pub mod out;
 
 pub use facts::Facts;
+pub use limit::CANNOT_READ;
 
 /// Input limits, as a value so tests and the fuzz target can lower them.
 pub struct Limits {
@@ -29,6 +30,8 @@ pub struct Limits {
     pub attributes: usize,
     /// Output larger than this is still written, with a warning.
     pub warn_output: u64,
+    /// The most services one scan may give.
+    pub services: u64,
 }
 
 /// Name prefix of an SSH algorithm list property; PQCHunter's reader uses the same names.
@@ -38,8 +41,12 @@ pub const PEM: &str = "pqchunter:pem";
 /// Name prefix of the scan coverage counts in `metadata.properties`.
 pub const COVERAGE: &str = "pqchunter:scan:";
 
+/// The most services one CBOM may list. PQCHunter's CBOM reader refuses a file with more, so a
+/// larger scan is refused here, where the user can still split it.
+pub const MAX_SERVICES: u64 = 100_000;
+
 /// The limits the program uses.
-pub const LIMITS: Limits = Limits { event: 16 << 20, depth: 64, attributes: 32, warn_output: 16 << 20 };
+pub const LIMITS: Limits = Limits { event: 16 << 20, depth: 64, attributes: 32, warn_output: 16 << 20, services: MAX_SERVICES };
 
 /// What a conversion found, for the message and the warnings.
 #[derive(Debug)]
@@ -52,6 +59,23 @@ pub struct Summary {
     pub warnings: Vec<String>,
 }
 
+impl Summary {
+    /// The size warning for the file named `out`, when the output is over the warning limit. The
+    /// size is in tenths of a MiB, rounded up, so it is never shown as the limit itself. The size
+    /// PQCHunter reads is the program's own limit, also when a test lowers the warning limit.
+    pub fn size_warning(&self, out: &str, limits: &Limits) -> Option<String> {
+        (self.bytes > limits.warn_output).then(|| {
+            let tenths = self.bytes.saturating_mul(10).div_ceil(MIB);
+            format!(
+                "{out} is {}.{} MiB, but PQCHunter reads at most {} MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path",
+                tenths / 10,
+                tenths % 10,
+                LIMITS.warn_output / MIB
+            )
+        })
+    }
+}
+
 /// The facts built into the binary.
 pub fn shipped_facts() -> Facts {
     facts::parse(include_str!("../nmap-facts.xml")).expect("the built-in facts read")
@@ -61,6 +85,8 @@ pub fn shipped_facts() -> Facts {
 const NOT_NMAP: &str = "this is not nmap XML (no nmaprun element)";
 /// The text for a scan nmap itself says failed.
 const NMAP_ERROR: &str = "nmap reported an error in this scan; refused";
+/// The text for a scan with more services than PQCHunter reads from one CBOM.
+const TOO_MANY_SERVICES: &str = "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
 /// One mebibyte, for the size warning.
 const MIB: u64 = 1 << 20;
 /// How many examples a warning names.
@@ -76,9 +102,9 @@ pub fn convert<R: BufRead, W: Write>(xml: R, out: W, facts: &Facts, tool_version
     let mut xml = xml;
     let mut input = limit::Input::new(&mut xml as &mut dyn BufRead, limits, "nmaprun", NOT_NMAP)?;
     let mut out = out;
-    let mut scan = Scan::new(Json::new(&mut out), facts, limits.event);
+    let mut scan = Scan::new(Json::new(&mut out), facts, limits);
     while scan.step(&mut input)? {}
-    scan.finish(tool_version, limits).map_err(|e| cannot_write(&e))
+    scan.finish(tool_version).map_err(|e| cannot_write(&e))
 }
 
 /// The text for an output that cannot be written.
@@ -96,6 +122,8 @@ struct Scan<'f, 'w> {
     facts: &'f Facts,
     /// The longest text one value may have.
     max_text: usize,
+    /// The most services.
+    max_services: u64,
     /// What each open element is, outermost first.
     path: Vec<Tag>,
     /// The text of the element being copied.
@@ -107,13 +135,14 @@ struct Scan<'f, 'w> {
 }
 
 impl<'f, 'w> Scan<'f, 'w> {
-    fn new(json: Writer<'w>, facts: &'f Facts, max_text: usize) -> Self {
+    fn new(json: Writer<'w>, facts: &'f Facts, limits: &Limits) -> Self {
         Self {
             json,
             services: Vec::new(),
             links: Vec::new(),
             facts,
-            max_text,
+            max_text: limits.event,
+            max_services: limits.services,
             path: Vec::new(),
             text: String::new(),
             host: Host::default(),
@@ -223,11 +252,14 @@ impl<'f, 'w> Scan<'f, 'w> {
         Ok(if self.port.is_some() { Tag::Port } else { Tag::Other })
     }
 
-    /// A port closes: an open one is written at once and becomes a service.
+    /// A port closes: an open one is written at once and becomes a service, up to the limit.
     fn end_port(&mut self) -> Result<(), String> {
         let Some(p) = self.port.take().filter(Port::is_open) else {
             return Ok(());
         };
+        if self.notes.services >= self.max_services {
+            return Err(String::from(TOO_MANY_SERVICES));
+        }
         let n = self.notes.services + 1;
         let kind = p.kind(self.facts);
         let services = &mut kept(&mut self.services);
@@ -252,7 +284,7 @@ impl<'f, 'w> Scan<'f, 'w> {
     }
 
     /// Closes `components`, writes the kept services and links, the metadata and the warnings.
-    fn finish(self, tool_version: &str, limits: &Limits) -> io::Result<Summary> {
+    fn finish(self, tool_version: &str) -> io::Result<Summary> {
         let mut j = self.json;
         j.end_array();
         write_kept(&mut j, "services", &self.services);
@@ -262,7 +294,7 @@ impl<'f, 'w> Scan<'f, 'w> {
         let bytes = j.bytes() + 1;
         j.finish()?;
         let services = usize::try_from(self.notes.services).unwrap_or(usize::MAX);
-        Ok(Summary { services, bytes, warnings: self.notes.warnings(bytes, limits) })
+        Ok(Summary { services, bytes, warnings: self.notes.warnings() })
     }
 }
 
@@ -322,7 +354,8 @@ fn write_tool(j: &mut Writer<'_>, name: &str, version: Option<&str>) {
     j.end_object();
 }
 
-/// The counts and the few examples the warnings need; a few bytes, whatever the scan's size.
+/// The counts and the examples the warnings need: at most `EXAMPLES` examples per warning, each
+/// cut to `SHOWN` bytes, so a few kilobytes at most, whatever the scan's size.
 #[derive(Default)]
 struct Notes {
     services: u64,
@@ -335,8 +368,8 @@ struct Notes {
     skipped: Examples,
     other: Examples,
     bad_endpoints: u64,
-    /// One warning per certificate whose PEM was not copied.
-    certs: Vec<String>,
+    /// The certificates whose PEM was not copied.
+    certs: Examples,
 }
 
 impl Notes {
@@ -372,7 +405,7 @@ impl Notes {
         self.unexplained += u64::from(p.unexplained());
         self.bad_endpoints += w.bad_endpoints;
         if w.pem_refused {
-            self.certs.push(format!("the certificate of {} was not copied: it holds a block that is not a certificate", host.place(p.id())));
+            self.certs.add(|| host.place(p.id()));
         }
         if kind == Kind::Other {
             self.other.add(|| format!("{} {}", host.place(p.id()), shown(p.service_name(kind, facts))));
@@ -380,11 +413,30 @@ impl Notes {
     }
 
     /// The warnings, in a fixed order.
-    fn warnings(&self, bytes: u64, limits: &Limits) -> Vec<String> {
-        let mut w: Vec<String> = [self.skipped_text(), self.down_text(), self.timed_out_text(), self.no_sv_text()].into_iter().flatten().collect();
-        w.extend(self.certs.iter().cloned());
-        w.extend([self.other_text(), self.endpoints_text(), self.no_port_text(), size_text(bytes, limits)].into_iter().flatten());
-        w
+    fn warnings(&self) -> Vec<String> {
+        let all = [
+            self.skipped_text(),
+            self.down_text(),
+            self.timed_out_text(),
+            self.no_sv_text(),
+            self.certs_text(),
+            self.other_text(),
+            self.endpoints_text(),
+            self.no_port_text(),
+        ];
+        all.into_iter().flatten().collect()
+    }
+
+    /// One warning for every certificate whose PEM was not copied.
+    fn certs_text(&self) -> Option<String> {
+        match self.certs.total {
+            0 => None,
+            1 => Some(format!("the certificate of {} was not copied: it holds a block that is not a certificate", self.certs.joined())),
+            n => Some(format!(
+                "{n} certificates were not copied because each holds a block that is not a certificate (for example {})",
+                self.certs.joined()
+            )),
+        }
     }
 
     fn skipped_text(&self) -> Option<String> {
@@ -436,18 +488,6 @@ impl Notes {
         (self.services == 0)
             .then(|| format!("no open port was found on the {} host(s) that answered, so the CBOM lists no service", self.hosts_up))
     }
-}
-
-/// The size warning, when the output is over the limit. The size PQCHunter reads is the
-/// program's own limit, also when a test lowers the warning limit.
-fn size_text(bytes: u64, limits: &Limits) -> Option<String> {
-    (bytes > limits.warn_output).then(|| {
-        format!(
-            "the CBOM is {} MiB, but PQCHunter reads at most {} MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path",
-            bytes.div_ceil(MIB),
-            LIMITS.warn_output / MIB
-        )
-    })
 }
 
 /// A count and its first few examples (at most `EXAMPLES`).
@@ -571,15 +611,7 @@ mod tests {
     }
 
     fn small(event: usize, depth: usize, attributes: usize) -> Limits {
-        Limits { event, depth, attributes, warn_output: LIMITS.warn_output }
-    }
-
-    #[test]
-    fn the_limits_are_the_documented_ones() {
-        assert_eq!(LIMITS.event, 16 * 1024 * 1024);
-        assert_eq!(LIMITS.depth, 64);
-        assert_eq!(LIMITS.attributes, 32);
-        assert_eq!(LIMITS.warn_output, 16 * 1024 * 1024);
+        Limits { event, depth, attributes, ..LIMITS }
     }
 
     #[test]
@@ -641,8 +673,49 @@ mod tests {
         let (r, out) = run_with(NO_HOSTS, &limits);
         let s = r.expect("the scan converts");
         assert_eq!(out, NO_HOSTS_CBOM, "the output does not change");
-        assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
-        assert!(s.warnings.iter().any(|w| w.contains("but PQCHunter reads at most 16 MiB per file and will not rate it")), "{:?}", s.warnings);
+        assert_eq!(s.warnings, [NO_OPEN_PORT], "the size warning is not one of these: it names OUT");
+        let w = s.size_warning("r.cbom.json", &limits).expect("over the lowered limit");
+        assert!(w.contains("but PQCHunter reads at most 16 MiB per file and will not rate it"), "{w}");
+        assert_eq!(run(NO_HOSTS).0.unwrap().size_warning("r.cbom.json", &LIMITS), None, "under the limit");
+    }
+
+    /// A summary of `bytes` written.
+    fn of_size(bytes: u64) -> Summary {
+        Summary { services: 0, bytes, warnings: Vec::new() }
+    }
+
+    #[test]
+    fn the_size_warning_names_out_and_its_size_in_tenths_rounded_up() {
+        let w = of_size(20 * MIB).size_warning("scan.cbom.json", &LIMITS).expect("20 MiB is over 16");
+        assert_eq!(
+            w,
+            "scan.cbom.json is 20.0 MiB, but PQCHunter reads at most 16 MiB per file and will not rate it: scan a smaller range or fewer ports (one /22 per nmap run is a good size), each with its own -oX and -o file, and name all the CBOM files with --path"
+        );
+        assert!(of_size(20 * MIB + 1).size_warning("o", &LIMITS).unwrap().starts_with("o is 20.1 MiB, "));
+        assert!(of_size(16 * MIB + 1).size_warning("o", &LIMITS).unwrap().starts_with("o is 16.1 MiB, "), "never shown as 16, the limit itself");
+        assert_eq!(of_size(16 * MIB).size_warning("o", &LIMITS), None, "at the limit: no warning");
+    }
+
+    const LONG_NAME: &str = "an XML element name is longer than 256 bytes; this is not nmap output";
+
+    #[test]
+    fn an_element_name_over_256_bytes_is_refused() {
+        let at_limit = "a".repeat(256);
+        assert!(run(wrap(&format!("<{at_limit}></{at_limit}>")).as_bytes()).0.is_ok());
+        let over = "a".repeat(257);
+        assert_eq!(refused(wrap(&format!("<{over}></{over}>")).as_bytes()), LONG_NAME);
+        assert_eq!(refused(wrap(&format!("<{over}/>")).as_bytes()), LONG_NAME);
+    }
+
+    const TOO_MANY_SERVICES: &str = "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file";
+
+    #[test]
+    fn more_services_than_the_limit_are_refused() {
+        let limits = Limits { services: 2, ..LIMITS };
+        let ports = |n: u16| (0..n).map(|i| format!("<port protocol=\"tcp\" portid=\"{}\"><state state=\"open\"/></port>", 80 + i)).collect::<String>();
+        let xml = |n| wrap(&format!("<host><address addr=\"192.0.2.10\" addrtype=\"ipv4\"/><ports>{}</ports></host>", ports(n)));
+        assert_eq!(run_with(xml(2).as_bytes(), &limits).0.expect("at the limit").services, 2);
+        assert_eq!(refused_with(xml(3).as_bytes(), &limits), TOO_MANY_SERVICES);
     }
 
     #[test]

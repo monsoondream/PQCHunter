@@ -253,8 +253,10 @@ fn a_large_output_is_still_written_with_the_size_warning() {
     let (plain, want) = convert_sample("ubuntu-nmap7.94");
     assert!(out == want, "the output does not change with the limit");
     assert!(s.services > 0, "the sample maps services");
-    assert_eq!(s.warnings.len(), plain.warnings.len() + 1, "{:?}", s.warnings);
-    assert!(s.warnings.iter().any(|w| w.contains(SIZE)), "{:?}", s.warnings);
+    assert_eq!(s.warnings, plain.warnings, "the size warning names OUT, so main.rs gives it");
+    let w = s.size_warning("OUT.cbom.json", &limits).expect("over the lowered limit");
+    assert!(w.starts_with("OUT.cbom.json is ") && w.contains(SIZE), "{w}");
+    assert_eq!(plain.size_warning("OUT.cbom.json", &LIMITS), None);
     let golden = fs::read(data("ubuntu-nmap7.94.cbom.json")).unwrap_or_default();
     assert!(out == golden, "byte-identical to the golden file");
 }

@@ -27,6 +27,15 @@ pub(crate) const ENDS_EARLY: &str = "the XML ends early; the scan did not finish
 /// The text for anything but whitespace and comments after the root element.
 pub(crate) const GOES_ON: &str = "the XML goes on after </nmaprun>; refused";
 
+/// The text for an element name over `MAX_NAME` bytes.
+pub(crate) const LONG_NAME: &str = "an XML element name is longer than 256 bytes; this is not nmap output";
+/// The text for an input that cannot be read; the caller may put the file's name in its place.
+pub const CANNOT_READ: &str = "cannot read the input: ";
+
+/// The longest element name, in bytes. nmap's longest is a few letters; quick-xml keeps the name
+/// of every open element until it closes, so long names nested deep would add up.
+const MAX_NAME: usize = 256;
+
 /// How far into the file a NUL byte means the file is not UTF-8 (UTF-16 or UTF-32 without a mark).
 const HEAD: usize = 4096;
 
@@ -173,11 +182,21 @@ fn on_start<'a>(e: BytesStart<'a>, depth: &mut usize, rules: Rules<'_>) -> Resul
     if *depth > rules.limits.depth {
         return Err(format!("the XML nests deeper than {} levels; this is not nmap output", rules.limits.depth));
     }
-    if *depth == 1 && e.name().as_ref() != rules.root {
-        return Err(String::from(rules.not_root));
-    }
+    check_name(&e, *depth, rules)?;
     check_attributes(&e, rules)?;
     Ok(Item::Start(e, *depth))
+}
+
+/// The name of an element: at most `MAX_NAME` bytes, and the root's must be `rules.root`.
+fn check_name(e: &BytesStart<'_>, depth: usize, rules: Rules<'_>) -> Result<(), String> {
+    let name = e.name();
+    if name.as_ref().len() > MAX_NAME {
+        return Err(String::from(LONG_NAME));
+    }
+    if depth == 1 && name.as_ref() != rules.root {
+        return Err(String::from(rules.not_root));
+    }
+    Ok(())
 }
 
 /// An element closes; at depth 0 the root is done.
@@ -248,7 +267,7 @@ fn read_error(e: &io::Error) -> String {
     if e.kind() == io::ErrorKind::InvalidData {
         return e.to_string();
     }
-    format!("cannot read the input: {e}")
+    format!("{CANNOT_READ}{e}")
 }
 
 /// The text for a parse error. No text from the file is ever shown, only the byte position.

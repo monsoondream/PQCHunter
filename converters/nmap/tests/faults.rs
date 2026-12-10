@@ -235,6 +235,78 @@ fn a_missing_input_cannot_be_read() {
     assert_eq!(d.names(), ["out.cbom.json"]);
 }
 
+#[test]
+fn a_folder_given_as_input_names_the_input_in_the_error() {
+    let d = Dir::new("folder-input");
+    let out = d.old_out();
+    let input = d.path("scan.xml");
+    fs::create_dir(&input).unwrap();
+    let o = run([Path::new("-o"), &out, &input]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(stderr(&o).starts_with(&format!("nmap-to-cbom: cannot read {}: ", input.display())), "{}", stderr(&o));
+    assert_eq!(fs::read(&out).unwrap(), OLD, "the old OUT is byte-identical");
+}
+
+#[test]
+fn a_missing_input_names_the_input_in_the_error() {
+    let d = Dir::new("missing-named");
+    let input = d.path("missing.xml");
+    let o = run([Path::new("-o"), &d.path("out.cbom.json"), &input]);
+    assert!(stderr(&o).starts_with(&format!("nmap-to-cbom: cannot read {}: ", input.display())), "{}", stderr(&o));
+}
+
+/// A scan of `n` open ports on one host (most port numbers are not valid, which only drops the
+/// endpoint).
+fn many_ports(n: u32) -> String {
+    let mut ports = String::with_capacity(n as usize * 64);
+    for i in 0..n {
+        ports.push_str(&format!("<port protocol=\"tcp\" portid=\"{i}\"><state state=\"open\"/></port>\n"));
+    }
+    wrap(&format!("<host><address addr=\"192.0.2.10\" addrtype=\"ipv4\"/><ports>{ports}</ports></host>"))
+}
+
+#[test]
+fn more_than_100000_services_are_refused() {
+    refuses_text(
+        "many-services",
+        many_ports(100_001).as_bytes(),
+        "the scan has more than 100,000 open ports, the most PQCHunter reads from one CBOM; scan a smaller range or fewer ports, each with its own -oX and -o file",
+    );
+}
+
+// `-o -` and the files of /dev: written straight, with no side file.
+
+#[test]
+fn dash_writes_the_cbom_to_stdout_and_makes_no_file() {
+    let d = Dir::new("stdout");
+    let o = Command::new(BIN).current_dir(&d.0).args(["-o", "-"]).arg(data("no-hosts.xml")).output().expect("the binary runs");
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o), want_no_hosts(), "the CBOM and nothing else on stdout");
+    assert!(stderr(&o).contains("wrote stdout (0 services)"), "{}", stderr(&o));
+    assert!(d.names().is_empty(), "no file named - and no side file: {:?}", d.names());
+}
+
+#[test]
+fn help_names_dash_for_stdout() {
+    let o = run(["--help"]);
+    assert!(stdout(&o).contains("-o - writes the CBOM to stdout"), "{}", stdout(&o));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_stdout_redirected_to_a_file_is_written_straight() {
+    let d = Dir::new("dev-stdout");
+    let into = d.path("redirected.json");
+    let o = Command::new(BIN)
+        .args(["-o", "/dev/stdout"])
+        .arg(data("no-hosts.xml"))
+        .stdout(fs::File::create(&into).unwrap())
+        .output()
+        .expect("the binary runs");
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(fs::read_to_string(&into).unwrap(), want_no_hosts());
+}
+
 // The output file.
 
 /// Makes a file writable again, so it can be removed on every system.
@@ -357,6 +429,7 @@ fn a_real_scan_cut_at_200_points_is_refused_cleanly() {
                 assert_eq!(fs::read(&out).unwrap(), OLD, "cut at {at}: the old OUT is kept");
             }
             Some(0) => {
+                assert!(full[at..].iter().all(u8::is_ascii_whitespace), "cut at {at}: only a cut in the trailing whitespace may convert");
                 let t = fs::read_to_string(&out).unwrap();
                 assert!(t.starts_with("{\n  \"bomFormat\"") && t.ends_with("}\n"), "cut at {at}: a whole CBOM");
             }

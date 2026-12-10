@@ -8,7 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::io::{self, BufRead, Read, Write};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nmap_to_cbom::{LIMITS, convert, shipped_facts};
@@ -47,8 +47,13 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 const HOSTS: usize = 10_000;
 
 /// A scan of `HOSTS` hosts, each with one SSH port whose lists are about 3 KB, so keeping the
-/// items until the end would cost about 30 MB.
-fn big_scan() -> Vec<u8> {
+/// items until the end would cost about 30 MB. Built once for both tests.
+fn big_scan() -> &'static [u8] {
+    static XML: OnceLock<Vec<u8>> = OnceLock::new();
+    XML.get_or_init(build_scan)
+}
+
+fn build_scan() -> Vec<u8> {
     let names: String = (0..60).map(|i| format!("<elem>kex-algorithm-number-{i:03}@vendor.example.test</elem>\n")).collect();
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE nmaprun>\n<nmaprun scanner=\"nmap\" version=\"7.94SVN\">\n");
     for i in 0..HOSTS {
@@ -124,7 +129,7 @@ fn the_first_host_is_written_long_before_the_reader_reaches_the_end() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let xml = big_scan();
     let read = Rc::new(Cell::new(0));
-    let input = Tracked { data: &xml, at: 0, read: Rc::clone(&read) };
+    let input = Tracked { data: xml, at: 0, read: Rc::clone(&read) };
     let mut out = Watch { read: Rc::clone(&read), tail: Vec::new(), first_component_at: None, written: 0 };
     let s = convert(input, &mut out, &shipped_facts(), "test", &LIMITS).expect("the scan converts");
     assert_eq!(s.services, HOSTS);
@@ -134,16 +139,17 @@ fn the_first_host_is_written_long_before_the_reader_reaches_the_end() {
 }
 
 #[test]
-fn memory_stays_under_1_kib_per_service() {
+fn memory_stays_under_512_bytes_per_service() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // Built before the count starts, so the input itself is not counted.
     let xml = big_scan();
     let facts = shipped_facts();
     let mut sink = io::sink();
     let base = IN_USE.load(Ordering::Relaxed);
     PEAK.store(base, Ordering::Relaxed);
-    let s = convert(xml.as_slice(), &mut sink, &facts, "test", &LIMITS).expect("the scan converts");
+    let s = convert(xml, &mut sink, &facts, "test", &LIMITS).expect("the scan converts");
     let grew = PEAK.load(Ordering::Relaxed).saturating_sub(base);
     assert_eq!(s.services, HOSTS);
-    let budget = HOSTS * 1024 + (1 << 20);
-    assert!(grew < budget, "the heap grew by {grew} bytes for {HOSTS} services; budget {budget} (1 KiB per service and 1 MiB for buffers)");
+    let budget = HOSTS * 512 + (1 << 20);
+    assert!(grew < budget, "the heap grew by {grew} bytes for {HOSTS} services; budget {budget} (512 bytes per service and 1 MiB for buffers)");
 }

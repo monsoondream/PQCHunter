@@ -381,19 +381,29 @@ impl<'f> Port<'f> {
         Written { bad_endpoints, pem_refused }
     }
 
-    /// The items and their links; true when the PEM was refused.
+    /// The items and their links, SSH first; true when the PEM was refused.
     fn write_items(&self, n: u64, kind: Kind, j: &mut Writer<'_>, links: &mut Writer<'_>) -> bool {
         links.begin_object();
         links.pair("ref", &format!("svc-{n}"));
         links.key("dependsOn");
         links.begin_array();
-        let refused = kind == Kind::Tls && self.write_tls(n, j, links);
         if kind == Kind::Ssh {
             self.write_ssh(n, j, links);
         }
+        let refused = self.has_tls_items(kind) && self.write_tls(n, j, links);
         links.end_array();
         links.end_object();
         refused
+    }
+
+    /// True when the port has TLS items: a TLS port, or an SSH port where a TLS script also found
+    /// versions or a certificate (one port can speak both, for example sslh on 443).
+    fn has_tls_items(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Tls => true,
+            Kind::Ssh => !self.versions.is_empty() || self.cert,
+            Kind::Other => false,
+        }
     }
 
     /// The SSH item: the banner protocol and every list nmap gave.

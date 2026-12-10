@@ -8,7 +8,8 @@ use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use nmap_to_cbom::{LIMITS, Summary, convert, out::write_atomic, shipped_facts};
+use nmap_to_cbom::out::{write_atomic, write_stdout};
+use nmap_to_cbom::{CANNOT_READ, LIMITS, Summary, convert, shipped_facts};
 
 /// Every failure ends with this code.
 const EXIT_FAILED: i32 = 2;
@@ -21,7 +22,11 @@ const USAGE: &str = "usage: nmap-to-cbom -o OUT.cbom.json SCAN.xml
 Copies what nmap saw (SSH algorithms, TLS versions, suites, groups and certificates) from
 nmap's XML (-oX) into a CycloneDX 1.7 CBOM for pqchunter-cli all --path. It rates nothing.
 Exit 0 means OUT was written; every failure is exit 2 and leaves no new file.
+-o - writes the CBOM to stdout (not with PowerShell 5.1's `>`, which writes UTF-16).
 Only scan networks you are allowed to scan.";
+
+/// The `-o` value that means stdout.
+const STDOUT: &str = "-";
 
 /// What the command line asks for.
 enum Cmd {
@@ -101,14 +106,21 @@ fn run(out: &Path, input: &Path) -> i32 {
     }
 }
 
-/// Opens the input and writes the CBOM through the side file.
+/// Opens the input and writes the CBOM through the side file, or to stdout for `-o -`.
 fn convert_file(out: &Path, input: &Path) -> Result<Summary, String> {
     if same_file(out, input) {
         return Err(String::from("OUT is the input file; choose another name"));
     }
-    let file = File::open(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+    let cannot_read = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", input.display());
+    let file = File::open(input).map_err(|e| cannot_read(&e))?;
     let facts = shipped_facts();
-    write_atomic(out, |w| convert(BufReader::with_capacity(READ_BUF, file), w, &facts, env!("CARGO_PKG_VERSION"), &LIMITS))
+    let body = |w: &mut dyn Write| convert(BufReader::with_capacity(READ_BUF, file), w, &facts, env!("CARGO_PKG_VERSION"), &LIMITS);
+    let done = if out == Path::new(STDOUT) { write_stdout(body) } else { write_atomic(out, body) };
+    // A read error found while converting names the input too.
+    done.map_err(|e| match e.strip_prefix(CANNOT_READ) {
+        Some(why) => cannot_read(&why),
+        None => e,
+    })
 }
 
 /// True when both names exist and are the same file.
@@ -116,11 +128,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The done line and the warnings.
+/// The done line and the warnings, the size warning last.
 fn report(out: &Path, s: &Summary) -> i32 {
+    let name = if out == Path::new(STDOUT) { String::from("stdout") } else { out.display().to_string() };
     let err = &mut io::stderr();
-    let _ = writeln!(err, "wrote {} ({} services)", out.display(), s.services);
-    for w in &s.warnings {
+    let _ = writeln!(err, "wrote {name} ({} services)", s.services);
+    for w in s.warnings.iter().chain(&s.size_warning(&name, &LIMITS)) {
         let _ = writeln!(err, "warning: {w}");
     }
     0

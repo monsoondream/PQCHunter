@@ -15,7 +15,8 @@ nmap-to-cbom -o OUT.cbom.json SCAN.xml
 nmap-to-cbom --help | --version
 ```
 
-`SCAN.xml` is nmap's XML (`-oX`). The nmap command to run, how to install and check the
+`SCAN.xml` is nmap's XML (`-oX`). `-o -` writes the CBOM to stdout instead of a file (do not
+redirect it with PowerShell 5.1's `>`, which writes UTF-16; name a file with `-o` there). The nmap command to run, how to install and check the
 converter, and how to read the report are in the network scan guide:
 https://github.com/monsoondream/PQCHunter/blob/main/docs/guides/network-scan.md
 
@@ -34,7 +35,8 @@ On success: `wrote OUT (N services)`, then a `warning:` line for each of these:
 - addresses that did not answer host discovery;
 - hosts that timed out (their results may be incomplete);
 - a scan made without `-sV`;
-- a certificate that was not copied because its PEM holds a block that is not a certificate;
+- certificates that were not copied because their PEM holds a block that is not a certificate
+  (one line with the count and up to 3 of them);
 - open ports that were not SSH or TLS as far as nmap could tell;
 - endpoints left out because nmap gave an address, host name or port that is not valid;
 - no open port found;
@@ -47,10 +49,14 @@ NOT RATED `scan coverage` rows.
 
 - Refused input: a file that is not UTF-8, XML that declares or uses entities, an element over
   16 MiB, nesting deeper than 64, more than 32 attributes on one element, XML that ends early (a
-  scan that did not finish) or goes on after `</nmaprun>`, and a scan nmap itself marked as an error.
+  scan that did not finish) or goes on after `</nmaprun>`, an element name longer than 256 bytes,
+  more than 100,000 open ports in one scan (PQCHunter reads at most that many services from one
+  CBOM), and a scan nmap itself marked as an error.
 - It streams: memory stays small (about 300 bytes per service), whatever the size of the scan.
-- The output is written to `OUT.<number>.part` and renamed to `OUT` only when complete. A `.part`
-  file left by a stopped run can be deleted.
+- The output is written to `OUT.<number>.part` (readable by you only until it takes an old `OUT`'s
+  permissions) and renamed to `OUT` only when complete, so the folder of `OUT` must be writable. A
+  `.part` file left by a stopped run can be deleted. A device, a pipe, and on Linux and macOS any
+  name under `/dev/` or `/proc/` (such as `/dev/stdout`), is written straight.
 - nmap's facts (script names, TLS service names, name changes) are built in from `nmap-facts.xml`;
   a new nmap name comes with a new converter release.
 - It never copies a private key, nmap's own grades or any verdict.

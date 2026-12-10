@@ -77,7 +77,7 @@ cosign verify-blob \
   nmap-to-cbom-v<version>-<target>.tar.gz
 ```
 
-`Verified OK` means the archive was built by the converter's release workflow for that tag and has not been changed since. The build provenance can also be checked with `gh attestation verify nmap-to-cbom-v<version>-<target>.tar.gz --repo monsoondream/PQCHunter`.
+`Verified OK` means the archive was built by the converter's release workflow for that tag and has not been changed since. The build provenance can also be checked with `gh attestation verify nmap-to-cbom-v<version>-<target>.tar.gz --repo monsoondream/PQCHunter --signer-workflow monsoondream/PQCHunter/.github/workflows/converters.yml --source-ref refs/tags/nmap-to-cbom-v<version>`.
 
 Unpack it and put `nmap-to-cbom` in a folder on your `PATH` (Linux and macOS; `~/.local/bin` is where the installer puts `pqchunter-cli` for a normal user):
 

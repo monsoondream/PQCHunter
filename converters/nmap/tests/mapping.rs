@@ -491,6 +491,38 @@ fn a_pem_holding_any_other_block_is_never_copied() {
 }
 
 #[test]
+fn many_refused_certificates_give_one_warning_with_a_count_and_three_examples() {
+    let pem = xml_pem(&format!("{CERT}{}", fake_key_block("PRIVATE KEY")));
+    let ports: Vec<String> = (0..5).map(|i| port(&(8443 + i).to_string(), Some("name=\"https-alt\" method=\"table\" conf=\"3\""), &tls_cert(&[], &[], Some(&pem)))).collect();
+    let (s, _) = run_ports(&ports);
+    assert_eq!(
+        s.warnings,
+        ["5 certificates were not copied because each holds a block that is not a certificate (for example 192.0.2.10:8443, 192.0.2.10:8444, 192.0.2.10:8445, ...)"]
+    );
+}
+
+// Both SSH and TLS on one port (for example sslh on 443): every item is written.
+
+#[test]
+fn a_port_where_both_the_ssh_and_a_tls_script_ran_gets_both_kinds_of_items() {
+    let scripts = format!(
+        "{}{}{}",
+        ssh_algos(&[("kex_algorithms", &["mlkem768x25519-sha256"])]),
+        tls_enum(&[("TLSv1.3", suite("TLS_AKE_WITH_AES_256_GCM_SHA384", Some("x25519")))]),
+        tls_cert(&[("commonName", "p384-root")], &[("commonName", "p384-root")], Some(&xml_pem(CERT)))
+    );
+    let (s, t) = run_ports(&[port("443", Some("name=\"ssh\" product=\"OpenSSH\" extrainfo=\"protocol 2.0\" method=\"probed\" conf=\"10\""), &scripts)]);
+    assert_eq!(s.services, 1);
+    let c = components_part(&t);
+    for item in ["svc-1-ssh", "svc-1-tls-1.3", "svc-1-cert"] {
+        assert!(c.contains(&format!("\"bom-ref\": \"{item}\",")), "{item}\n{c}");
+    }
+    assert!(c.contains("pqchunter:ssh:kex_algorithms") && c.contains("\"name\": \"TLS_AES_256_GCM_SHA384\"") && c.contains("pqchunter:pem"), "{c}");
+    assert!(t.contains("\"dependsOn\": [\n        \"svc-1-ssh\",\n        \"svc-1-tls-1.3\",\n        \"svc-1-cert\"\n      ]"), "every item is linked to the one service\n{t}");
+    assert!(services_part(&t).contains("\"ssh://192.0.2.10:443\""), "the service stays SSH: the SSH script ran");
+}
+
+#[test]
 fn the_pem_warning_names_an_ipv6_place_in_brackets() {
     let pem = format!("{CERT}{}", fake_key_block("PRIVATE KEY"));
     let (s, _) = run(&scan(&[host("2001:db8::5", &port("8443", Some("name=\"https-alt\" method=\"table\" conf=\"3\""), &tls_cert(&[], &[], Some(&xml_pem(&pem)))))]));

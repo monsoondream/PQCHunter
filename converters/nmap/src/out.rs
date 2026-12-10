@@ -8,26 +8,79 @@ use std::process;
 
 /// Size of the one buffer the output goes through.
 const WRITE_BUF: usize = 64 * 1024;
+/// The longest file name most file systems take, in bytes.
+const NAME_MAX: usize = 255;
+/// The text when the side file cannot be made for lack of rights.
+const FOLDER_NOT_WRITABLE: &str = "its folder must be writable (the new file is made next to it, then renamed)";
 
 /// Writes `OUT` through its side file. `body` gets a 64 KiB buffered writer; its error is
 /// returned as it is. Any other failure is "cannot write OUT: <reason>". On any error the side
 /// file is removed and `OUT` is left exactly as it was. A read-only `OUT` is refused on every
-/// system, and an `OUT` that is not a plain file (a device or a pipe) is written straight.
+/// system. An `OUT` that is not a plain file (a device or a pipe), and on Unix any name under
+/// /dev/ or /proc/ (such as /dev/stdout), is written straight.
 /// pqchunter-cli has its own copy (`write_atomic` in crates/pqchunter-cli/src/main.rs).
 pub fn write_atomic<T>(out: &Path, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
+    if is_special(out) {
+        return write_straight(out, open_straight(out), body);
+    }
     let keep = match old_permissions(out).map_err(|e| cannot_write(out, &e))? {
-        Old::NotPlain => return write_straight(out, body),
+        Old::NotPlain => return write_straight(out, open_not_plain(out), body),
         Old::Keep(keep) => keep,
     };
-    let mut name = out.as_os_str().to_owned();
-    name.push(format!(".{}.part", process::id()));
-    let part = PathBuf::from(name);
+    let part = side_name(out);
     let file = create_side_file(&part, out)?;
-    let done = fill(&part, out, file, keep, body).and_then(|v| rename_into_place(&part, out).map(|()| v).map_err(|e| cannot_write(out, &e)));
+    let done = fill(out, file, keep, body).and_then(|v| rename_into_place(&part, out).map(|()| v).map_err(|e| cannot_write(out, &e)));
     if done.is_err() {
         let _ = fs::remove_file(&part);
     }
     done
+}
+
+/// Writes the output to stdout, straight and through the same buffer, for `-o -`.
+pub fn write_stdout<T>(body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
+    write_straight(Path::new("stdout"), stdout_file(), body)
+}
+
+/// A second handle on stdout, as a file, so stdout is written by the same code as a device.
+#[cfg(unix)]
+fn stdout_file() -> io::Result<fs::File> {
+    use std::os::fd::AsFd;
+    io::stdout().as_fd().try_clone_to_owned().map(fs::File::from)
+}
+
+/// A second handle on stdout, as a file, so stdout is written by the same code as a device.
+#[cfg(windows)]
+fn stdout_file() -> io::Result<fs::File> {
+    use std::os::windows::io::AsHandle;
+    io::stdout().as_handle().try_clone_to_owned().map(fs::File::from)
+}
+
+/// The side file's name: `OUT.<process id>.part`. When that name would be longer than a file
+/// name may be, the name of `OUT` is cut (on a letter boundary) to make room for the ending.
+fn side_name(out: &Path) -> PathBuf {
+    let end = format!(".{}.part", process::id());
+    let name = out.file_name().unwrap_or_default();
+    if name.len() + end.len() <= NAME_MAX {
+        let mut whole = out.as_os_str().to_owned();
+        whole.push(&end);
+        return PathBuf::from(whole);
+    }
+    let name = name.to_string_lossy();
+    let cut = (0..=NAME_MAX - end.len()).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+    out.with_file_name(format!("{}{end}", &name[..cut]))
+}
+
+/// True for a name under /dev/ or /proc/, such as /dev/stdout: it stands for something that
+/// is already open, and no side file can be made next to it.
+#[cfg(unix)]
+fn is_special(out: &Path) -> bool {
+    out.starts_with("/dev") || out.starts_with("/proc")
+}
+
+/// No such names outside Unix.
+#[cfg(not(unix))]
+fn is_special(_out: &Path) -> bool {
+    false
 }
 
 /// The one text for a file that cannot be written.
@@ -55,24 +108,28 @@ fn old_permissions(out: &Path) -> io::Result<Old> {
     }
 }
 
-/// Makes the side file. `create_new` fails when the name exists, even as a link, so a link planted
-/// there is never followed. A side file left by a stopped run has another process id and never blocks.
+/// Makes the side file, readable by its owner only until the old file's permissions are copied.
+/// `create_new` fails when the name exists, even as a link, so a link planted there is never
+/// followed. A side file left by a stopped run has another process id and never blocks.
 fn create_side_file(part: &Path, out: &Path) -> Result<fs::File, String> {
-    fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            format!("{} already exists; remove it", part.display())
-        } else {
-            cannot_write(out, &e)
-        }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(part).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => format!("{} already exists; remove it", part.display()),
+        io::ErrorKind::PermissionDenied => format!("cannot write {}: {FOLDER_NOT_WRITABLE}", out.display()),
+        _ => cannot_write(out, &e),
     })
 }
 
-/// Gives the side file the old file's permissions, runs `body` into it through the buffer, then
-/// syncs it to disk, so a crash after the rename cannot leave an empty file.
-fn fill<T>(part: &Path, out: &Path, file: fs::File, keep: Option<fs::Permissions>, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
+/// Gives the side file the old file's permissions (on the open file, never by name), runs `body`
+/// into it through the buffer, then syncs it to disk, so a crash after the rename cannot leave
+/// an empty file.
+fn fill<T>(out: &Path, file: fs::File, keep: Option<fs::Permissions>, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
     let fail = |e: io::Error| cannot_write(out, &e);
     if let Some(p) = keep {
-        fs::set_permissions(part, p).map_err(fail)?;
+        file.set_permissions(p).map_err(fail)?;
     }
     let mut w = BufWriter::with_capacity(WRITE_BUF, file);
     let v = body(&mut w)?;
@@ -81,20 +138,26 @@ fn fill<T>(part: &Path, out: &Path, file: fs::File, keep: Option<fs::Permissions
     Ok(v)
 }
 
-/// Writes straight into a file that is not a plain file, such as a device or a pipe.
-fn write_straight<T>(out: &Path, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
+/// Writes straight into `file`, opened from `out` without a side file.
+fn write_straight<T>(out: &Path, file: io::Result<fs::File>, body: impl FnOnce(&mut dyn Write) -> Result<T, String>) -> Result<T, String> {
     let fail = |e: io::Error| cannot_write(out, &e);
-    let file = open_not_plain(out).map_err(fail)?;
-    let mut w = BufWriter::with_capacity(WRITE_BUF, file);
+    let mut w = BufWriter::with_capacity(WRITE_BUF, file.map_err(fail)?);
     let v = body(&mut w)?;
     w.flush().map_err(fail)?;
     Ok(v)
 }
 
-/// Opens `OUT` for writing and checks the opened file, not the name: if the name was swapped for a
-/// plain file (or a link to one) after it was first checked, nothing is written into it.
+/// Opens `OUT` for writing as it is, without emptying it (a device or a pipe has nothing to
+/// empty, and /dev/stdout may stand for a file the shell has just emptied or appends to).
+fn open_straight(out: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().write(true).create(true).truncate(false).open(out)
+}
+
+/// Opens an `OUT` that was not a plain file, and checks the opened file, not the name: if the
+/// name was swapped for a plain file (or a link to one) after it was first checked, or is gone
+/// and was made anew, nothing is written into it.
 fn open_not_plain(out: &Path) -> io::Result<fs::File> {
-    let file = fs::OpenOptions::new().write(true).open(out)?;
+    let file = open_straight(out)?;
     if file.metadata()?.is_file() {
         return Err(io::Error::other("it changed while being written; run again"));
     }
@@ -387,6 +450,80 @@ mod tests {
         let out = Path::new("/dev/full");
         let err = write_atomic(out, put(b"small\n")).expect_err("/dev/full takes no bytes");
         assert!(err.starts_with("cannot write /dev/full: "), "{err}");
+    }
+
+    /// A new OUT is made private (0o600); an old OUT's permissions are kept.
+    #[cfg(unix)]
+    #[test]
+    fn the_side_file_is_private_and_takes_the_old_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = Dir::new("mode");
+        let out = d.0.join("r.cbom.json");
+        write_atomic(&out, |w| {
+            assert_eq!(mode(&part(&out)), 0o600, "the side file is private while it is written");
+            w.write_all(b"new\n").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(mode(&out), 0o600, "a new OUT stays private");
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&out, put(b"again\n")).unwrap();
+        assert_eq!(mode(&out), 0o644, "the old permissions are kept");
+    }
+
+    /// A name that vanished between the check and the open is made as a plain file, and the check
+    /// on the open file refuses it.
+    #[test]
+    fn a_not_plain_name_that_vanished_is_refused_on_the_open_file() {
+        let d = Dir::new("vanished");
+        let p = d.0.join("gone");
+        let err = open_not_plain(&p).expect_err("a plain file now").to_string();
+        assert_eq!(err, "it changed while being written; run again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("locked");
+        let out = d.old_out();
+        fs::set_permissions(&d.0, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root may write into any folder, so there is nothing to check.
+        let root = fs::File::create(d.0.join("probe")).is_ok();
+        let err = write_atomic(&out, put(b"new\n"));
+        fs::set_permissions(&d.0, fs::Permissions::from_mode(0o755)).unwrap();
+        if root {
+            return;
+        }
+        assert_eq!(err, Err(format!("cannot write {}: its folder must be writable (the new file is made next to it, then renamed)", out.display())));
+        assert_eq!(fs::read(&out).unwrap(), OLD);
+    }
+
+    #[test]
+    fn a_long_out_name_gets_a_side_file_name_that_fits() {
+        let d = Dir::new("long");
+        // 255 bytes, the most most file systems take: two-byte letters, so the cut must find a
+        // letter boundary.
+        let name = format!("{}a", "\u{e9}".repeat(127));
+        assert_eq!(name.len(), 255);
+        let out = d.0.join(&name);
+        write_atomic(&out, put(b"new\n")).expect("the side file name is cut to fit");
+        assert_eq!(fs::read(&out).unwrap(), b"new\n");
+        assert_eq!(d.names(), [name.as_str()], "no side file is left");
+        let side = side_name(&out);
+        let side = side.file_name().unwrap();
+        assert!(side.len() <= 255, "{}", side.len());
+        assert!(side.to_str().is_some(), "cut on a letter boundary");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_under_dev_and_proc_are_written_straight() {
+        assert!(is_special(Path::new("/dev/stdout")));
+        assert!(is_special(Path::new("/proc/self/fd/1")));
+        assert!(!is_special(Path::new("/devices/r.json")));
+        assert!(!is_special(Path::new("dev/r.json")));
+        assert!(!is_special(Path::new("/tmp/r.json")));
     }
 
     #[test]

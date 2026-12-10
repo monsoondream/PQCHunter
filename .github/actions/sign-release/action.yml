@@ -24,7 +24,7 @@ inputs:
     required: false
     default: "Install: see docs/guides/install.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
   publish:
-    description: "true creates the draft release; false signs and checks only (a dry run)."
+    description: "true also makes the provenance attestation and the draft release; false signs and checks only (a dry run, with no attestation)."
     required: true
 
 runs:
@@ -68,7 +68,9 @@ runs:
             --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
         done
+    # An attestation is public and permanent, so a dry run makes none.
     - name: Build provenance
+      if: inputs.publish == 'true'
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-path: dist/${{ inputs.pattern }}.tar.gz

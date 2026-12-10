@@ -4,7 +4,7 @@ use nmap_to_cbom::{Facts, Limits, convert};
 use pqchunter_cdx::read;
 
 /// Small limits, so the fuzzer reaches each of them with small inputs.
-pub const SMALL: Limits = Limits { event: 64 << 10, depth: 64, attributes: 32, warn_output: 16 << 20 };
+pub const SMALL: Limits = Limits { event: 64 << 10, depth: 64, attributes: 32, warn_output: 16 << 20, services: 100_000 };
 
 /// Converts `data`. A refusal is fine; a CBOM that is written must be ASCII, start with
 /// `bomFormat`, hold no private key, and read back in PQCHunter with every item linked to
