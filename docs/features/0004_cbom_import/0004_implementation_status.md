@@ -39,6 +39,12 @@ The first version of these four documents is committed on the branch as `0925079
 
 ## Changes from the plan
 
+### Step 22 planned again, statement first (2026-12-10)
+
+- A review of the proof text found: no Lean file in the repository; the proof was run only on a copy of the crate; T1 was too weak (PASS turning into FAIL would have passed); the headline claimed more than T1; the LLD still held the details step 1 had corrected.
+- Step 22 is now seven sub-steps (22a to 22g): plain words, the exact statement, making the real crate readable by Anneal, wrong versions, the proof, what the proof rests on, CI. One folder per rule: `verify/<rule-name>/`. T1 is now five equations.
+- Still skipped until the user OKs sub-step 22c (`serde` and `libc` optional in `pqchunter-core`).
+
 ### Final review fixes (converter) (2026-12-10)
 
 - A port where both the SSH and a TLS script ran now gets the SSH item and the TLS items; before, the TLS facts were dropped.

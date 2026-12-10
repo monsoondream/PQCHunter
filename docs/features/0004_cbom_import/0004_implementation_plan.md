@@ -352,14 +352,47 @@ diff "$BASE/fixtures.txt" "$out/fixtures.txt" && diff "$BASE/fixtures.cbom.cmp" 
 
 ## Step 22: formal proof of the seen rule with Anneal (optional; not a required check)
 
-- **Goal:** prove T1 (LLD 4.12) for `policy::seen`, the code that runs, in a setup the core file-scan proofs can join later.
+The statement comes first and is reviewed on its own; the proof comes after. Each rule has its own folder `verify/<rule-name>/`, named after the rule. Anneal fixes the two file names inside it (`Spec.lean`, `Proof.lean`). This step makes the first one, `verify/seen/`.
+
+- **Goal:** an exact, reviewed statement of what `policy::seen` returns, proven against the real `pqchunter-core`, with a record of what the proof rests on.
 - **LLD:** 4.12, 12.15, 16, decisions 56 to 58.
-- **Needs:** step 10 (`seen`), and step 1's Anneal check passed. If that check failed, this step is skipped and the status file says why.
-- **Files:** `verify/seen/Spec.lean`, `verify/seen/Proof.lean` (one folder per rule, named after the rule; Anneal fixes the two file names), `.github/workflows/verify.yml` (`ANNEAL_VERSION: "0.2.0-alpha.16"` in `env`; the one command; LLD 4.12 "CI"), three lines in `docs/guides/development.md`.
-- **Commands:** on Linux x86_64:
-  ```sh
-  cargo install --locked cargo-anneal@=0.2.0-alpha.16 && cargo anneal setup
-  cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --proof-dir verify/seen --select pqchunter_core::policy::seen --batch
-  ```
-  (the `--select` form as step 1 recorded); A (nothing else changes). Then check that a wrong rule is caught: change `seen` to return `Interim` for `Interim` on a scratch copy and see T1 fail (not committed).
-- **Done when:** T1 passes locally and in `verify.yml` on the pull request; the workflow has no `continue-on-error`, is path-filtered, sandboxed and read-only, and is not a required check; the Anneal version and run time are in the status file.
+- **Needs:** step 10 (`seen`). Sub-step 22c needs the user's OK, because it changes `pqchunter-core`'s Cargo features.
+- **Claim:** this step proves only that `seen` matches the table below. It does not prove that every TLS row from a scan passes through `seen`; that stays with the tests (LLD 12.15).
+
+**Folder**
+
+```
+verify/
+  seen/
+    README.md      the rule in plain words, the table below, what the proof rests on
+    Spec.lean      the statement (written and reviewed before the proof)
+    Proof.lean     the proof
+    wrong/         wrong versions of `seen`; each must make the proof fail
+    receipt.json   Anneal's receipt of the last passing run
+```
+
+**The statement** (all five cases, as equations, so only one function fits):
+
+| Input | `seen` gives |
+|---|---|
+| `Fail` | `Fail` |
+| `Interim` | `NotRated` |
+| `Pass` | `NotRated` |
+| `Info` | `Info` |
+| `NotRated` | `NotRated` |
+
+**Sub-steps**
+
+| # | What | Done when |
+|---|---|---|
+| 22a | **Plain words.** `verify/seen/README.md`: the rule, the table above, and what is not claimed. | The user has read it and agrees it says what is meant. |
+| 22b | **Formal statement.** `verify/seen/Spec.lean`: one theorem holding the five equations of the table, nothing weaker. No proof yet. | A reviewer who did not write it confirms each row of the table is in the theorem and nothing else is. |
+| 22c | **Make the real crate readable by Anneal** (needs the user's OK). Anneal reads only a crate with no required dependencies; optional ones that are off are ignored. In `pqchunter-core`: `serde` and `libc` become optional, behind features `serde` and `os` that are on by default; the `Serialize`/`Deserialize` derives become `cfg_attr(feature = "serde", ...)`; the one `libc` use in `walk.rs` is gated on `os`. | `cargo build -p pqchunter-core --no-default-features` passes; checks A, X and U pass; micro, slim and full sizes are unchanged to the byte (default features are the same as today). |
+| 22d | **Wrong versions.** `verify/seen/wrong/`: one file per wrong `seen`: PASS stays PASS; INTERIM stays INTERIM; PASS becomes FAIL; PASS becomes INFO; FAIL becomes NOT RATED; INFO becomes NOT RATED. `scripts/verify.sh seen` runs the proof on the real crate, then swaps each wrong version in on a scratch copy and expects the run to fail. | Written before the proof; listed in the README. |
+| 22e | **Proof.** `verify/seen/Proof.lean`, with no `sorry`. Command (inside `scripts/verify.sh`): `cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --no-default-features --proof-dir verify/seen --select policy::seen --receipt-out verify/seen/receipt.json`. | Exit 0 on the real crate; every wrong version gives exit 1. |
+| 22f | **What the proof rests on**, in the README: the Anneal version (`0.2.0-alpha.16`, alpha) and its profile (the experimental v2 for enums without data); the rustc version; the features the crate was built with (none) and why that is the same `seen` and `Verdict` source as the shipped build; the axioms the proof uses; that the proof names the enum's internal id, which can change with the compiler; the sandbox used. The receipt is committed. | A reader can rerun `scripts/verify.sh seen` and compare the receipt. |
+| 22g | **CI.** `.github/workflows/verify.yml` runs `scripts/verify.sh seen`: pull requests that touch `crates/pqchunter-core/**`, `verify/**`, the script or the workflow, and `workflow_dispatch`; `ubuntu-24.04`; not a required check; no `continue-on-error`; sandbox on; `permissions: contents: read`; actions pinned; `ANNEAL_VERSION` in `env`. Three lines in `docs/guides/development.md`. | The job is green on the pull request; a scratch pull request with a wrong `seen` is red. |
+
+- **Adding a rule later:** a new folder `verify/<rule-name>/` with the same files, made in the same order (22a, 22b, 22d, 22e, 22f), and one more name in verify.yml.
+- **If Anneal still cannot read the crate after 22c:** 22a, 22b and 22d are kept (they are useful on their own), 22e to 22g are skipped, and the status file says why.
+- **Rollback:** delete `verify/`, `scripts/verify.sh`, `verify.yml` and the three doc lines; revert 22c on its own if the features are not wanted (`seen` and its unit test stay).
