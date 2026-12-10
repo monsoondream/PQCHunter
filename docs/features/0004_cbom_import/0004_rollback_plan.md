@@ -70,7 +70,7 @@ git add -u && git commit -m "0004: revert steps 14 to 20 (<reason>)"
 
 **Remove only the bug fixes:** each of steps 2 to 6 is reverted on its own (table above); 4, 5 and 6 need 17 reverted first.
 
-**Remove only the proof:** revert step 22 alone; nothing else uses it. After a crate release with the `serde` feature, keep sub-step 22b and remove only `verify/`, the script and the workflow.
+**Remove only the proof** (its design and plan are in `0004_verification_lld.md`)**:** revert step 22 alone; nothing else uses it. After a crate release with the `serde` feature, keep sub-step 22b and remove only `verify/`, the script and the workflow.
 
 ## Roll back everything
 

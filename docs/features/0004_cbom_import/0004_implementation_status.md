@@ -59,6 +59,7 @@ The first version of these four documents is committed on the branch as `0925079
   - The proof is about the source as Anneal builds it (no optimisation), not the shipped binary; the unit test covers the shipped builds.
   - Sub-steps reordered: plain words, core changes, statement accepted by the tool and reviewed, proof, script and patches, CI. The CI sandbox on a GitHub runner was never tried; 22f tries it first.
   - A test with no catch-all arm will stop the build if `Verdict` gets a sixth value.
+- The design and plan of the proof were then moved, at the user's request, into their own document, `0004_verification_lld.md` (design, checks, sub-steps 22a to 22f). LLD 4.12 and 12.15 and plan step 22 are now short pointers to it.
 - Corrections to older notes in this file: certificate rows do not go through `Seen::push` (they are rated from their own bytes, and can read INTERIM or PASS on a `tls://` service); only TLS version, suite and group rows do. The note below about "two Lean files in `verify/`" and "no `scripts/verify.sh`" is replaced by this entry.
 
 ### Final review fixes (converter) (2026-12-10)
