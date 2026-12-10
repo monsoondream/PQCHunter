@@ -47,6 +47,12 @@ jobs:
       # The nmap converter is its own Cargo workspace, so the workspace runs above skip it.
       - name: Converter tests
         run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
+      # A stub stands in for nmap, so nothing is scanned.
+      - name: Scan script test
+        run: |
+          cargo build -p pqchunter-cli --locked
+          cargo build --locked --manifest-path converters/nmap/Cargo.toml
+          scripts/scan-test.sh converters/nmap/target/debug/nmap-to-cbom target/debug/pqchunter-cli
       - name: Converter clippy
         run: cargo clippy --locked --manifest-path converters/nmap/Cargo.toml --all-targets -- -D warnings
       # The converter's own fuzz crate, also only compiled here.

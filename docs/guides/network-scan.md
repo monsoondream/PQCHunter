@@ -114,6 +114,14 @@ What the nmap options do:
 
 `pqchunter-cli` prints the report on the screen and writes the rated CBOM to `rated.cdx.json`. Its exit code is the same as for any scan (see [usage](usage.md#exit-codes)). `--target` is only the name shown in the report; the global options (`--target`, `--output`, `--ca-path`, `--no-system-ca`) go before `all`.
 
+**One script for the three commands (Linux and macOS).** `scripts/scan.sh` in the source tree runs them in order, for people who do not want to type them:
+
+```sh
+scripts/scan.sh -d results 192.0.2.0/24 www.example.test
+```
+
+It writes `results/scan.xml`, `results/scan.cbom.json` and `results/rated.cdx.json`, shows the report, and exits with `pqchunter-cli`'s exit code (2 if nmap or the conversion failed; then nothing is rated). `-6` scans over IPv6. Targets are hosts or networks; anything that does not look like one, or starts with `-`, is refused before nmap runs. The three programs must be installed (section 1); `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs if they are not on `PATH`. The script is not in the release archives and there is none for Windows: use the three commands there.
+
 **Files and network results in one report.** `--path` can be given more than once, and other files can be named too:
 
 ```sh
