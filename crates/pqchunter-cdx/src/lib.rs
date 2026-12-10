@@ -574,6 +574,7 @@ mod tests {
             errors: vec![ScanError { path: "/etc/x".into(), message: "url https://u:TopSecret42@h".into() }],
             files_read: 0,
             read_files: Vec::new(),
+            alone: false,
         }
     }
 

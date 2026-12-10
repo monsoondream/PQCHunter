@@ -112,6 +112,11 @@ pub struct CollectorOutput {
     #[cfg(feature = "std")]
     #[serde(skip)]
     pub read_files: Vec<PathBuf>,
+    /// True when the file was read on its own, without the main file that includes it (an nginx
+    /// site file or snippet). A folder walk drops such a reading when a main file covers the file.
+    /// Not part of the report.
+    #[serde(skip)]
+    pub alone: bool,
 }
 
 impl CollectorOutput {

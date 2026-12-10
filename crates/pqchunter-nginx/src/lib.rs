@@ -22,6 +22,8 @@ const CERT_FILES: [(&str, &str); 3] = [
 ];
 /// Blocks where the rated settings may appear around `server` blocks.
 const TOP_BLOCKS: [&str; 3] = ["http", "stream", "mail"];
+/// Blocks that only a main nginx.conf has at its top. A file without one is a file another file includes.
+const MAIN_BLOCKS: [&str; 4] = ["http", "stream", "mail", "events"];
 const MAX_INCLUDE_DEPTH: usize = 16;
 /// Upper limit on files read for one configuration (stops include fan-out).
 const MAX_FILES: usize = 4096;
@@ -199,6 +201,8 @@ struct Config {
     blocks: Vec<Block>,
     /// False when a file could not be read or its braces do not match.
     complete: bool,
+    /// True when a `http`, `stream`, `mail` or `events` block is at the top: a main nginx.conf.
+    main: bool,
     /// Files being read right now (the include chain), to stop a file from including itself.
     open: Vec<PathBuf>,
 }
@@ -207,8 +211,9 @@ impl Config {
     fn read(main: &Path, root: Option<PathBuf>, out: &mut CollectorOutput) -> Self {
         let main = fs::canonicalize(main).unwrap_or_else(|_| main.to_path_buf());
         let prefix = main.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-        let mut cfg = Self { prefix, root, files: Vec::new(), stmts: Vec::new(), blocks: Vec::new(), complete: true, open: Vec::new() };
+        let mut cfg = Self { prefix, root, files: Vec::new(), stmts: Vec::new(), blocks: Vec::new(), complete: true, main: false, open: Vec::new() };
         cfg.parse_file(&main, None, 0, out);
+        cfg.main = cfg.blocks.iter().any(|b| b.parent.is_none() && MAIN_BLOCKS.contains(&b.name.as_str()));
         cfg
     }
 
@@ -343,12 +348,12 @@ fn command_target(s: &Stmt) -> Result<Option<&'static str>, ()> {
 
 /// Server blocks a statement applies to (empty when it applies nowhere).
 fn servers_of(cfg: &Config, s: &Stmt) -> Vec<usize> {
-    let Some(p) = s.parent else { return Vec::new() };
-    if cfg.blocks[p].name == "server" {
+    if let Some(p) = s.parent.filter(|&p| cfg.blocks[p].name == "server") {
         return vec![p];
     }
+    // A line outside any block (in a file another file includes) is inherited like a line in http.
     (0..cfg.blocks.len())
-        .filter(|&b| cfg.blocks[b].parent == Some(p) && cfg.blocks[b].name == "server" && !cfg.sets(&s.name, b))
+        .filter(|&b| cfg.blocks[b].parent == s.parent && cfg.blocks[b].name == "server" && !cfg.sets(&s.name, b))
         .collect()
 }
 
@@ -433,6 +438,10 @@ enum Scope {
     /// In `http`, `stream` or `mail` with no `server` block in the scanned files: the value every
     /// server in that block would get. The value is rated as written.
     Default,
+    /// Outside any block, in a file that another file includes. Used by this many server blocks
+    /// of the scanned files, and maybe by others in files that were not scanned, so it is never
+    /// called unused.
+    Included(usize),
     Unused(&'static str),
     Invalid(String),
 }
@@ -443,12 +452,15 @@ fn scope(cfg: &Config, s: &Stmt) -> Scope {
         return Scope::Invalid(format!("{} is set twice in the same block, so it is not known which value OpenSSL keeps.", s.name));
     }
     let Some(p) = s.parent else {
-        return Scope::Invalid(format!("{} is outside any block; nginx would not start.", s.name));
+        return if cfg.main {
+            Scope::Invalid(format!("{} is outside any block; nginx would not start.", s.name))
+        } else {
+            Scope::Included(servers_of(cfg, s).len())
+        };
     };
     let name = cfg.blocks[p].name.as_str();
-    let parent_name = cfg.block_name(cfg.blocks[p].parent);
-    if name == "server" && parent_name.is_some_and(|n| TOP_BLOCKS.contains(&n)) {
-        return Scope::Servers(1);
+    if name == "server" {
+        return server_scope(cfg, s, cfg.block_name(cfg.blocks[p].parent));
     }
     if TOP_BLOCKS.contains(&name) {
         if !(0..cfg.blocks.len()).any(|b| cfg.blocks[b].parent == Some(p) && cfg.blocks[b].name == "server") {
@@ -465,6 +477,29 @@ fn scope(cfg: &Config, s: &Stmt) -> Scope {
         };
     }
     Scope::Invalid(format!("{} is in a '{name}' block, where nginx does not allow it.", s.name))
+}
+
+/// The scope of a setting in a `server` block, by the block that holds the `server` block. At the
+/// top of a file that another file includes, the block is rated as nginx reads it there: one server.
+fn server_scope(cfg: &Config, s: &Stmt, holder: Option<&str>) -> Scope {
+    match holder {
+        Some(h) if TOP_BLOCKS.contains(&h) => Scope::Servers(1),
+        None if !cfg.main => Scope::Servers(1),
+        None => Scope::Invalid(format!("{}: its 'server' block is outside http, stream and mail; nginx would not start.", s.name)),
+        Some(h) => Scope::Invalid(format!("{}: its 'server' block is inside a '{h}' block, where nginx does not allow one.", s.name)),
+    }
+}
+
+/// The note for a row of a file scanned on its own, without the main file that includes it.
+fn alone_note(cfg: &Config, s: &Stmt) -> Option<&'static str> {
+    if cfg.main {
+        return None;
+    }
+    match s.parent {
+        None => Some(ALONE_SNIPPET),
+        Some(p) if cfg.blocks[p].parent.is_none() && cfg.blocks[p].name == "server" => Some(ALONE_SITE),
+        Some(_) => None,
+    }
 }
 
 fn tls_version(token: &str) -> Option<TlsVersion> {
@@ -501,36 +536,71 @@ fn rate(s: &Stmt, who: &str) -> RiskAssessment {
     }
 }
 
+/// The result for one line. A line that got a result in a file scanned on its own also gets the
+/// note saying what was assumed; a line that is not rated assumed nothing.
 fn assess(cfg: &Config, s: &Stmt) -> RiskAssessment {
+    let mut r = assess_in_scope(cfg, s);
+    if let Some(note) = alone_note(cfg, s).filter(|_| r.verdict != pqchunter_core::Verdict::NotRated) {
+        r.rationale.push_str(note);
+    }
+    r
+}
+
+fn assess_in_scope(cfg: &Config, s: &Stmt) -> RiskAssessment {
     match scope(cfg, s) {
         Scope::Invalid(why) => RiskAssessment::not_rated(&why),
         Scope::Unused(why) => RiskAssessment::info(why),
-        Scope::Servers(_) if !cfg.complete => RiskAssessment::not_rated(NOT_RATED_BROKEN),
-        Scope::Servers(n) if s.name == "ssl_conf_command" => rate(s, &used_by(n)),
-        Scope::Servers(_) if s.name == "ssl_ciphers" && tls12_off_everywhere(cfg, s) => RiskAssessment::info(
-            "not used: every server block that uses this line allows TLS 1.3 only, and this setting applies \
-             only to TLS 1.2 and older.",
-        ),
-        Scope::Servers(n) => command_effect(cfg, s).unwrap_or_else(|| rate(s, &used_by(n))),
-        Scope::Default if !cfg.complete => RiskAssessment::not_rated(NOT_RATED_BROKEN),
+        _ if !cfg.complete => RiskAssessment::not_rated(NOT_RATED_BROKEN),
+        Scope::Servers(n) => rate_used(cfg, s, n, true),
+        Scope::Included(0) => rate_default(cfg, s, "This setting allows", false),
+        Scope::Included(n) => rate_used(cfg, s, n, false),
         Scope::Default => {
-            let mut r = rate_default(cfg, s);
+            let mut r = rate_default(cfg, s, "This default setting allows", true);
             r.rationale.push_str(NO_SERVER);
             r
         }
     }
 }
 
+/// A line that `servers` server blocks of the scanned files use. `all_seen` says every server
+/// that can use the line was scanned; only then can a TLS 1.2 cipher list be called unused.
+fn rate_used(cfg: &Config, s: &Stmt, servers: usize, all_seen: bool) -> RiskAssessment {
+    if s.name == "ssl_conf_command" {
+        return rate(s, &used_by(servers));
+    }
+    if all_seen && s.name == "ssl_ciphers" && tls12_off_everywhere(cfg, s) {
+        return RiskAssessment::info(
+            "not used: every server block that uses this line allows TLS 1.3 only, and this setting applies \
+             only to TLS 1.2 and older.",
+        );
+    }
+    command_effect(cfg, s).unwrap_or_else(|| rate(s, &used_by(servers)))
+}
+
 fn used_by(servers: usize) -> String {
     format!("This setting ({servers} server block(s)) allows")
 }
+
+/// Added to a row of a file scanned on its own whose `server` block is at the top: a site file
+/// that the main nginx.conf includes.
+const ALONE_SITE: &str = " This file was scanned on its own, as a file that the main nginx.conf includes: the result \
+     assumes that no line in the main file changes how this setting is used (an ssl_conf_command line, or ssl_protocols \
+     for a cipher list). Scan the main nginx.conf for an exact result.";
+
+/// Added to a row of a setting outside any block in a file scanned on its own: a snippet that
+/// another file includes.
+const ALONE_SNIPPET: &str = " This file was scanned on its own, as a file that another nginx file includes: the value is \
+     rated as written, and which servers use it depends on the files that were not scanned. Scan the main nginx.conf for \
+     an exact result.";
 
 const NO_SERVER: &str = " No server block was found in the scanned files, so this is the default that every server \
      in this block would use.";
 
 /// A line in a block with no server: rated as written, unless an `ssl_conf_command` line in the
-/// same block changes it (or may change it), or it is a TLS 1.2 cipher list where only TLS 1.3 is allowed.
-fn rate_default(cfg: &Config, s: &Stmt) -> RiskAssessment {
+/// same block changes it (or may change it), or it is a TLS 1.2 cipher list where only TLS 1.3 is
+/// allowed. That last rule holds only when `all_seen`: every server that can use the line would
+/// get this block's protocols. A line outside any block may be used by servers that set their own.
+fn rate_default(cfg: &Config, s: &Stmt, who: &str, all_seen: bool) -> RiskAssessment {
     fn in_block<'c>(cfg: &'c Config, parent: Option<usize>, name: &'c str) -> impl Iterator<Item = &'c Stmt> + 'c {
         cfg.stmts.iter().filter(move |x| x.name == name && x.parent == parent)
     }
@@ -540,10 +610,10 @@ fn rate_default(cfg: &Config, s: &Stmt) -> RiskAssessment {
         return RiskAssessment::not_rated("an ssl_conf_command line in the same block changes or may change this setting.");
     }
     let only13 = in_block("ssl_protocols").any(|p| !p.args.is_empty() && p.args.iter().all(|a| a.eq_ignore_ascii_case("TLSv1.3")));
-    if s.name == "ssl_ciphers" && only13 && !changes("ssl_protocols") {
+    if all_seen && s.name == "ssl_ciphers" && only13 && !changes("ssl_protocols") {
         return RiskAssessment::info("not used: this block allows TLS 1.3 only, and this setting applies only to TLS 1.2 and older.");
     }
-    rate(s, "This default setting allows")
+    rate(s, who)
 }
 
 fn record(cfg: &Config, out: &mut CollectorOutput) {
@@ -612,6 +682,7 @@ impl Collector for NginxCollector {
     fn collect_from_path(&self, ctx: &ScanContext, path: &str) -> CollectorOutput {
         let mut out = CollectorOutput { collector_id: String::from(self.id()), program: String::from("nginx"), ..Default::default() };
         let cfg = Config::read(Path::new(path), ctx.root.clone(), &mut out);
+        out.alone = !cfg.main;
         record(&cfg, &mut out);
         out
     }
@@ -822,6 +893,102 @@ mod tests {
         let extra = dir.join("e.conf").to_string_lossy().into_owned();
         assert_eq!(errors(&over), vec![(extra, String::from("too many included files"))]);
         assert_eq!(verdicts(&over, "ssl_protocols"), vec![Verdict::NotRated]);
+    }
+
+    const SITE: &str = "server {\n listen 443 ssl;\n ssl_protocols TLSv1.2 TLSv1.3;\n \
+        ssl_ciphers 'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256';\n}\n";
+
+    #[test]
+    fn a_site_file_scanned_alone_is_rated_as_written_with_a_note() {
+        let alone = scan(&[("site.conf", SITE)]);
+        let inside = scan(&[("nginx.conf", &format!("http {{\n{SITE}}}\n"))]);
+        for name in ["ssl_protocols", "ssl_ciphers"] {
+            assert_eq!(verdicts(&alone, name), verdicts(&inside, name), "{name}");
+            let why = &rationales(&alone, name)[0];
+            assert!(why.ends_with(ALONE_SITE), "{why}");
+            // Apart from the note, the text is the one the main file gives.
+            assert_eq!(why.strip_suffix(ALONE_SITE), Some(rationales(&inside, name)[0].as_str()), "{name}");
+            assert!(!rationales(&inside, name)[0].contains("scanned on its own"), "{name}");
+        }
+        assert_eq!(verdicts(&alone, "ssl_protocols"), vec![Verdict::Interim]);
+        assert_eq!(verdicts(&alone, "ssl_ciphers"), vec![Verdict::Fail]);
+    }
+
+    #[test]
+    fn a_site_file_keeps_the_rules_between_its_own_lines() {
+        // TLS 1.3 only: the TLS 1.2 cipher list is not used, alone as inside http.
+        let only13 = scan(&[("site.conf", "server { ssl_protocols TLSv1.3; ssl_ciphers 'AES128-SHA'; }")]);
+        assert_eq!(verdicts(&only13, "ssl_protocols"), vec![Verdict::Pass]);
+        assert_eq!(verdicts(&only13, "ssl_ciphers"), vec![Verdict::Info]);
+        assert!(rationales(&only13, "ssl_ciphers")[0].contains("not used"));
+        // A line given twice is still not rated, and gets no note: nothing was assumed.
+        let twice = scan(&[("site.conf", "server { ssl_protocols TLSv1.3; ssl_protocols TLSv1.2; }")]);
+        assert_eq!(verdicts(&twice, "ssl_protocols"), vec![Verdict::NotRated, Verdict::NotRated]);
+        assert!(!rationales(&twice, "ssl_protocols")[0].contains("scanned on its own"));
+        // A file that could not be read whole is not rated.
+        let broken = scan(&[("site.conf", "server { ssl_protocols TLSv1.3; include missing/*.conf; include gone.conf; }")]);
+        assert_eq!(verdicts(&broken, "ssl_protocols"), vec![Verdict::NotRated]);
+    }
+
+    #[test]
+    fn a_snippet_scanned_alone_is_rated_as_written_with_a_note() {
+        let snippet = scan(&[("ssl-params.conf", "ssl_protocols TLSv1.3;\nssl_ciphers 'AES128-SHA';\n")]);
+        assert_eq!(verdicts(&snippet, "ssl_protocols"), vec![Verdict::Pass]);
+        assert!(rationales(&snippet, "ssl_protocols")[0].ends_with(ALONE_SNIPPET));
+        // Never "not used": a server in a file that was not scanned may allow TLS 1.2 and use the list.
+        assert_eq!(verdicts(&snippet, "ssl_ciphers"), vec![Verdict::Fail]);
+        assert!(rationales(&snippet, "ssl_ciphers")[0].ends_with(ALONE_SNIPPET));
+        let old = scan(&[("ssl-params.conf", "ssl_protocols TLSv1 TLSv1.2;\n")]);
+        assert_eq!(verdicts(&old, "ssl_protocols"), vec![Verdict::Fail]);
+    }
+
+    #[test]
+    fn a_line_outside_any_block_is_rated_for_the_server_blocks_beside_it() {
+        // The server keeps its own TLS 1.2 and inherits the cipher list, as it would inside http.
+        let text = "ssl_protocols TLSv1.3;\nssl_ciphers 'AES128-SHA';\nserver { listen 443 ssl; ssl_protocols TLSv1.2; }\n";
+        let alone = scan(&[("site.conf", text)]);
+        let inside = scan(&[("nginx.conf", &format!("events {{}}\nhttp {{\n{text}}}\n"))]);
+        assert_eq!(verdicts(&inside, "ssl_ciphers"), vec![Verdict::Fail]);
+        assert_eq!(verdicts(&alone, "ssl_ciphers"), vec![Verdict::Fail]);
+        assert!(rationales(&alone, "ssl_ciphers")[0].ends_with(ALONE_SNIPPET));
+        // A TLS 1.3-only server beside it does not make the list unused: other files may use it.
+        let only13 = scan(&[("site.conf", "ssl_ciphers 'AES128-SHA';\nserver { ssl_protocols TLSv1.3; }\n")]);
+        assert_eq!(verdicts(&only13, "ssl_ciphers"), vec![Verdict::Fail]);
+        // A command in the server changes the line outside it, as inside http.
+        let changed = "ssl_ciphers 'ECDHE-ECDSA-AES256-GCM-SHA384';\nserver { ssl_conf_command CipherString AES128-SHA; }\n";
+        let alone = scan(&[("site.conf", changed)]);
+        let inside = scan(&[("nginx.conf", &format!("http {{\n{changed}}}\n"))]);
+        assert_eq!(verdicts(&alone, "ssl_ciphers"), verdicts(&inside, "ssl_ciphers"));
+        assert!(!verdicts(&alone, "ssl_ciphers").contains(&Verdict::Interim), "the written list is not what is used");
+        let floor = "ssl_protocols TLSv1.3;\nserver { ssl_conf_command MinProtocol TLSv1; }\n";
+        assert_eq!(verdicts(&scan(&[("site.conf", floor)]), "ssl_protocols"), verdicts(&scan(&[("nginx.conf", &format!("http {{\n{floor}}}\n"))]), "ssl_protocols"));
+    }
+
+    #[test]
+    fn a_file_is_a_main_file_through_what_it_includes_and_site_files_fit_stream_and_mail() {
+        let (wrapped, _) = scan_in(&[("wrap.conf", "include main.conf;\nserver { ssl_protocols TLSv1.3; }\n"), ("main.conf", "events {}\n")]);
+        assert_eq!(verdicts(&wrapped, "ssl_protocols"), vec![Verdict::NotRated], "a server block beside a main file's blocks");
+        // A stream or mail site file looks the same and is rated the same way.
+        let stream = scan(&[("stream-site.conf", "server { listen 993 ssl; ssl_protocols TLSv1 TLSv1.2; }\n")]);
+        assert_eq!(verdicts(&stream, "ssl_protocols"), vec![Verdict::Fail]);
+        assert!(rationales(&stream, "ssl_protocols")[0].ends_with(ALONE_SITE));
+        // An INFO row from a file scanned alone carries the note too.
+        let info = scan(&[("site.conf", "server { ssl_protocols TLSv1.3; ssl_ciphers 'AES128-SHA'; }")]);
+        assert!(rationales(&info, "ssl_ciphers")[0].ends_with(ALONE_SITE));
+    }
+
+    #[test]
+    fn a_main_file_with_a_server_block_at_the_top_is_not_rated() {
+        for main in ["events {}\n", "http { }\n", "stream { }\n", "mail { }\n"] {
+            let out = scan(&[("nginx.conf", &format!("{main}server {{ ssl_protocols TLSv1.3; }}\n"))]);
+            assert_eq!(verdicts(&out, "ssl_protocols"), vec![Verdict::NotRated], "{main}");
+            let why = &rationales(&out, "ssl_protocols")[0];
+            assert!(why.contains("its 'server' block is outside http, stream and mail; nginx would not start."), "{why}");
+        }
+        let nested = scan(&[("site.conf", "location / { server { ssl_protocols TLSv1.3; } }")]);
+        assert_eq!(verdicts(&nested, "ssl_protocols"), vec![Verdict::NotRated]);
+        let why = &rationales(&nested, "ssl_protocols")[0];
+        assert!(why.contains("its 'server' block is inside a 'location' block, where nginx does not allow one."), "{why}");
     }
 
     #[test]

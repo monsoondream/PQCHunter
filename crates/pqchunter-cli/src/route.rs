@@ -150,7 +150,9 @@ fn drop_included(mut read: Vec<(PathBuf, CollectorOutput)>) -> Vec<CollectorOutp
             .map(|o| ((canonical(Path::new(&o.source_file)), o.line, o.directive.clone()), o.risk.verdict))
             .collect();
         let hides_something = mine.iter().any(|(k, v)| rated.get(k).is_none_or(|kept_v| v < kept_v));
-        if covered.contains(&canonical(&root)) && !hides_something {
+        // A file read on its own is a guess next to the reading of the file that includes it,
+        // so that reading always wins.
+        if covered.contains(&canonical(&root)) && (out.alone || !hides_something) {
             continue;
         }
         covered.extend(out.read_files.iter().map(|f| canonical(f)));
@@ -246,6 +248,39 @@ mod tests {
         let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].risk.verdict, pqchunter_core::Verdict::Pass);
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn a_site_file_with_no_main_file_is_rated_as_written_with_a_note() {
+        let t = Tree::new(&[("nginx/sites/one.conf", "server {\n listen 443 ssl;\n ssl_protocols TLSv1.2 TLSv1.3;\n}\n")]);
+        let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
+        let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].risk.verdict, pqchunter_core::Verdict::Interim);
+        assert!(rows[0].risk.rationale.contains("This file was scanned on its own"), "{}", rows[0].risk.rationale);
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn a_site_file_read_through_its_main_file_is_never_rated_again_on_its_own() {
+        // Alone, the cipher list would be FAIL; the main file allows TLS 1.3 only, so it is not used.
+        let t = Tree::new(&[
+            ("nginx/nginx.conf", "events {}\nhttp {\n ssl_protocols TLSv1.3;\n include sites/*;\n}\n"),
+            ("nginx/sites/one", "server {\n listen 443 ssl;\n ssl_ciphers AES128-SHA;\n}\n"),
+        ]);
+        let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
+        let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
+        assert!(rows.iter().all(|r| !r.risk.rationale.contains("scanned on its own")), "{rows:?}");
+        assert!(rows.iter().all(|r| r.risk.verdict != pqchunter_core::Verdict::Fail), "{rows:?}");
+        // The main file has a command that changes the site's line: no PASS row from the site alone.
+        let t = Tree::new(&[
+            ("nginx/nginx.conf", "events {}\nhttp {\n ssl_conf_command MinProtocol TLSv1;\n include sites/*;\n}\n"),
+            ("nginx/sites/one", "server {\n listen 443 ssl;\n ssl_protocols TLSv1.3;\n}\n"),
+        ]);
+        let out = walk_folder(&ctx(), &Readers::compiled(), &t.0);
+        let rows: Vec<_> = out.iter().flat_map(|o| o.config_observations.iter()).collect();
+        assert!(rows.iter().all(|r| r.risk.verdict != pqchunter_core::Verdict::Pass), "{rows:?}");
     }
 
     #[cfg(feature = "full")]
