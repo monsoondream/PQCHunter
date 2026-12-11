@@ -1,0 +1,13 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "services": [
+    { "bom-ref": "svc-2", "name": "https", "version": "nginx 1.28.3", "endpoints": ["tls://192.0.2.20:443"] }
+  ],
+  "components": [
+    { "type": "cryptographic-asset", "bom-ref": "svc-2-tls-1.2", "name": "TLS 1.2",
+      "cryptoProperties": { "assetType": "protocol",
+        "protocolProperties": { "type": "tls", "version": "1.2",
+          "cipherSuites": [
+            { "name": "TLS_ECDHE_ECDSA_WITH_AES_256

@@ -1,0 +1,3 @@
+# Cognitive complexity limit for the modules that turn on clippy::cognitive_complexity
+# (the lint is off by default, so other code is not affected).
+cognitive-complexity-threshold = 5

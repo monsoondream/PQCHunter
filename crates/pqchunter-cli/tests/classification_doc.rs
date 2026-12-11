@@ -3,7 +3,7 @@
 //! the BEGIN / END markers must equal the tables built here from the code. On a mismatch the
 //! expected block is written to `target/pqc-classification.json` so it can be pasted in.
 
-use pqchunter_core::policy::{Entry, Grade, Topic, GO_TLS12_SUITES, KEY_EXCHANGE, TLS12_CIPHERS, TLS13_SUITES};
+use pqchunter_core::policy::{Entry, Grade, GO_TLS12_SUITES, IANA_TLS12_SUITES, KEY_EXCHANGE, TLS12_CIPHERS, TLS13_SUITES};
 use pqchunter_core::{classify_oldest_tls, TlsVersion};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -18,13 +18,18 @@ fn grade(e: &Entry) -> String {
     }
 }
 
-fn table(topic: &Topic) -> Value {
+fn table(rows: &[Entry]) -> Value {
     let mut by_verdict: Map<String, Value> = Map::new();
-    for e in topic.table {
+    for e in rows {
         let list = by_verdict.entry(grade(e)).or_insert_with(|| json!([]));
         list.as_array_mut().unwrap().push(json!(e.name));
     }
     Value::Object(by_verdict)
+}
+
+/// The IANA rows after the Go rows they start with, so the guide lists every name once.
+fn iana_only() -> &'static [Entry] {
+    IANA_TLS12_SUITES.table.split_at(GO_TLS12_SUITES.table.len()).1
 }
 
 fn expected() -> Value {
@@ -43,13 +48,14 @@ fn expected() -> Value {
             "TLS 1.3": tls(TlsVersion::Tls13), "TLS 1.2": tls(TlsVersion::Tls12),
             "TLS 1.1": tls(TlsVersion::Tls11), "TLS 1.0": tls(TlsVersion::Tls10), "SSL 3": tls(TlsVersion::Ssl3)
         },
-        "key_exchange": table(&KEY_EXCHANGE),
-        "tls13_cipher_suites": table(&TLS13_SUITES),
-        "tls12_cipher_suites": table(&TLS12_CIPHERS),
-        "tls12_cipher_suites_go_names": table(&GO_TLS12_SUITES),
-        "ssh_ciphers": table(&pqchunter_configs::ssh::CIPHER_TOPIC),
-        "ssh_macs": table(&pqchunter_configs::ssh::MAC_TOPIC),
-        "ssh_signatures": table(&pqchunter_configs::ssh::SIGNATURE_TOPIC)
+        "key_exchange": table(KEY_EXCHANGE.table),
+        "tls13_cipher_suites": table(TLS13_SUITES.table),
+        "tls12_cipher_suites": table(TLS12_CIPHERS.table),
+        "tls12_cipher_suites_go_names": table(GO_TLS12_SUITES.table),
+        "tls12_cipher_suites_iana_names": table(iana_only()),
+        "ssh_ciphers": table(pqchunter_configs::ssh::CIPHER_TOPIC.table),
+        "ssh_macs": table(pqchunter_configs::ssh::MAC_TOPIC.table),
+        "ssh_signatures": table(pqchunter_configs::ssh::SIGNATURE_TOPIC.table)
     })
 }
 
@@ -65,6 +71,16 @@ fn guide_json_matches_the_code() {
     let block = doc[start..end].trim().trim_start_matches("```json").trim_end_matches("```").trim();
     let got: Value = serde_json::from_str(block).expect("the block is valid JSON");
     assert!(got == want, "the guide's JSON is out of date; the expected block is in target/pqc-classification.json");
+}
+
+#[test]
+fn guide_lists_every_tls12_name_once() {
+    let mut seen = std::collections::HashSet::new();
+    for e in TLS12_CIPHERS.table.iter().chain(GO_TLS12_SUITES.table).chain(iana_only()) {
+        assert!(seen.insert(e.name), "{} is listed twice", e.name);
+    }
+    assert_eq!(iana_only().len(), 148);
+    assert_eq!(iana_only().len() + GO_TLS12_SUITES.table.len(), IANA_TLS12_SUITES.table.len());
 }
 
 #[test]

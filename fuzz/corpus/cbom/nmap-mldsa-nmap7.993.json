@@ -1,0 +1,196 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_CCM",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_CCM",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-cert",
+      "name": "commonName=cnsa1-p384",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=cnsa1-p384",
+          "issuerName": "commonName=cnsa1-p384",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIBuzCCAUKgAwIBAgIURLS92igS9HOdrmqZ28hHx7ymFs0wCgYIKoZIzj0EAwMw\u000aFTETMBEGA1UEAwwKY25zYTEtcDM4NDAeFw0yNjEyMDgxNjI4NTRaFw0yNjEyMTAx\u000aNjI4NTRaMBUxEzARBgNVBAMMCmNuc2ExLXAzODQwdjAQBgcqhkjOPQIBBgUrgQQA\u000aIgNiAAQoHYw71qDNg/jMWKiqUYJUqHNoc2xX4fA7eBk/9tqOr7IR8tz1Eo/m2bKz\u000avlpZ9/ga6okint5U4La7x0afPh8/zhrlW25ZFyGkLHl5GO3OuC1A8OVRW2G3vdLT\u000a5qrp/8ajUzBRMB0GA1UdDgQWBBTquU+YITlwGjhnryblGHXqISxt1TAfBgNVHSME\u000aGDAWgBTquU+YITlwGjhnryblGHXqISxt1TAPBgNVHRMBAf8EBTADAQH/MAoGCCqG\u000aSM49BAMDA2cAMGQCMHoVMg4vP2f8DbKjimXORNLjOWEtOKLAwm8ZWikJ0M5DLgT9\u000aHYsuUpVVE4qiGs0NjQIwTbJhfp+3vVpz8Q0lY20/ZzzdKZoCO03MJMxBpKu5XIPV\u000as8pZsoASivYcxC7pQozV\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls",
+      "name": "TLS",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-cert",
+      "name": "commonName=cnsa2-mldsa87",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=cnsa2-mldsa87",
+          "issuerName": "commonName=cnsa2-mldsa87",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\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\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "bom-ref": "svc-1",
+      "name": "copy",
+      "endpoints": [
+        "tls://192.0.2.10:8445"
+      ]
+    },
+    {
+      "bom-ref": "svc-2",
+      "name": "tls",
+      "endpoints": [
+        "tls://192.0.2.10:8446"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "svc-1",
+      "dependsOn": [
+        "svc-1-tls-1.2",
+        "svc-1-cert"
+      ]
+    },
+    {
+      "ref": "svc-2",
+      "dependsOn": [
+        "svc-2-tls",
+        "svc-2-cert"
+      ]
+    }
+  ],
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "nmap",
+          "version": "7.993"
+        },
+        {
+          "type": "application",
+          "name": "nmap-to-cbom",
+          "version": "test"
+        }
+      ]
+    }
+  }
+}

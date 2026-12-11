@@ -10,11 +10,14 @@ readme = "README.md"
 
 [features]
 default = ["std"]
-std = []
+# The standard library, files, and the report model as JSON (serde). Every program built from this
+# workspace has it on. It is off only for the proof of `seen`, whose tool reads only a crate that
+# uses no other crate.
+std = ["dep:serde", "dep:libc"]
 
 [dependencies]
-serde = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # Only for opening files without blocking on pipes; already part of the build through other crates.
-libc = { version = "0.2", default-features = false }
+libc = { version = "0.2", default-features = false, optional = true }

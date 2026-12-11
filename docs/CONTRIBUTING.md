@@ -33,6 +33,7 @@ GitHub Actions runs the same checks on every pull request.
 - **Small and fast.** Add a dependency only when it is really needed.
 - **Plain comments.** Explain the reason in simple words.
 - **Scripts in `scripts/`, documents in `docs/`.**
+- **Converters in `converters/<tool>/`** (see [AGENTS.md](../AGENTS.md)). A changed converter also needs its own tests and lints: see [Converters](guides/development.md#converters).
 
 ## Rule packs
 

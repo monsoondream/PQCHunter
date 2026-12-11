@@ -94,6 +94,8 @@ cd /pq
 ./pqchunter-cli --output /out/system.json all --rules-dir /pq/rules/vendors >/out/system.txt 2>&1; echo "system exit: $?"
 ./pqchunter-cli --no-live-openssl --output /out/fixtures.json all --path /pq/fixtures --rules-dir /pq/rules/vendors >/out/fixtures.txt 2>&1; echo "fixtures exit: $?"
 ./pqchunter-cli --output /out/live.json openssl-live >/out/live.txt 2>&1; echo "live exit: $?"
+# Reports are written readable by their owner only (root here); the checks below run as the user.
+chmod -R a+rX /out
 '
 
 for image in "$@"; do

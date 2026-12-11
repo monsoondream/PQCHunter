@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Check pqchunter CBOM files against the official CycloneDX 1.6 JSON schema, plus rules the
-schema cannot express: every bom-ref is unique, every dependency ref exists, every message
-starts with its verdict label, and (optionally) no given secret text appears anywhere.
+"""Check pqchunter CBOM files against the official CycloneDX JSON schema of their specVersion
+(1.6 or 1.7), plus rules the schema cannot express: every bom-ref is unique, every dependency
+ref exists, every message starts with its verdict label, and (optionally) no given secret text
+appears anywhere.
 
 Usage: scripts/validate-cbom.py [--secret TEXT]... report.cdx.json...
 Needs: python3 -m pip install jsonschema
-The schema is downloaded once into $PQCHUNTER_SCHEMA_DIR (default ~/.cache/pqchunter/cdx-1.6);
-it is not stored in the repository.
+Each schema is downloaded once into one folder per version, cdx-<version>, under
+$PQCHUNTER_SCHEMA_DIR (default ~/.cache/pqchunter); it is not stored in the repository.
 """
 import argparse
 import json
@@ -15,33 +16,51 @@ import sys
 import urllib.request
 from pathlib import Path
 
-SCHEMA_BASE = "https://raw.githubusercontent.com/CycloneDX/specification/1.6/schema/"
-SCHEMA_FILES = ("bom-1.6.schema.json", "spdx.schema.json", "jsf-0.82.schema.json")
+SCHEMA_BASE = "https://raw.githubusercontent.com/CycloneDX/specification/{version}/schema/"
+# The schema files of each version read; the first one is the main schema.
+SCHEMA_FILES = {
+    "1.6": ("bom-1.6.schema.json", "spdx.schema.json", "jsf-0.82.schema.json"),
+    "1.7": ("bom-1.7.schema.json", "spdx.schema.json", "jsf-0.82.schema.json",
+            "cryptography-defs.schema.json"),
+}
 LABELS = {"pass", "interim", "fail", "info", "not-rated"}
 
 
-def schema_dir() -> Path:
-    default = Path.home() / ".cache" / "pqchunter" / "cdx-1.6"
-    path = Path(os.environ.get("PQCHUNTER_SCHEMA_DIR", default))
+def schema_dir(version: str) -> Path:
+    root = Path(os.environ.get("PQCHUNTER_SCHEMA_DIR", Path.home() / ".cache" / "pqchunter"))
+    path = root / f"cdx-{version}"
     path.mkdir(parents=True, exist_ok=True)
-    for name in SCHEMA_FILES:
+    for name in SCHEMA_FILES[version]:
         target = path / name
         if not target.exists():
-            with urllib.request.urlopen(SCHEMA_BASE + name, timeout=60) as resp:
+            with urllib.request.urlopen(SCHEMA_BASE.format(version=version) + name, timeout=60) as resp:
                 target.write_bytes(resp.read())
     return path
 
 
-def make_validator(path: Path):
+def make_validator(version: str):
     from jsonschema import Draft7Validator
     from referencing import Registry, Resource
 
-    docs = {name: json.loads((path / name).read_text()) for name in SCHEMA_FILES}
+    path = schema_dir(version)
+    names = SCHEMA_FILES[version]
+    docs = {name: json.loads((path / name).read_text()) for name in names}
     registry = Registry()
     for name, doc in docs.items():
         resource = Resource.from_contents(doc)
         registry = registry.with_resources([(name, resource), (doc.get("$id", name), resource)])
-    return Draft7Validator(docs["bom-1.6.schema.json"], registry=registry)
+    return Draft7Validator(docs[names[0]], registry=registry)
+
+
+def schema_problems(bom: dict, validators: dict) -> list:
+    """Schema errors for the file's specVersion; each version's validator is made once."""
+    version = bom.get("specVersion")
+    if version not in SCHEMA_FILES:
+        return [f"specVersion {str(version)[:20]!r} is not checked; only {', '.join(SCHEMA_FILES)}"]
+    if version not in validators:
+        validators[version] = make_validator(version)
+    return [f"schema: {'/'.join(map(str, e.absolute_path))}: {e.message[:160]}"
+            for e in validators[version].iter_errors(bom)]
 
 
 def extra_checks(bom: dict) -> list:
@@ -51,7 +70,7 @@ def extra_checks(bom: dict) -> list:
     dupes = {r for r in refs if refs.count(r) > 1}
     if dupes:
         problems.append(f"duplicate bom-ref: {sorted(dupes)[:5]}")
-    known = set(refs)
+    known = set(refs) | {s["bom-ref"] for s in bom.get("services", []) if "bom-ref" in s}
     for dep in bom.get("dependencies", []):
         for ref in [dep["ref"], *dep.get("provides", []), *dep.get("dependsOn", [])]:
             if ref not in known:
@@ -76,13 +95,12 @@ def main() -> int:
     parser.add_argument("reports", nargs="+")
     args = parser.parse_args()
 
-    validator = make_validator(schema_dir())
+    validators = {}
     failed = 0
     for report in args.reports:
         text = Path(report).read_text()
         bom = json.loads(text)
-        problems = [f"schema: {'/'.join(map(str, e.absolute_path))}: {e.message[:160]}"
-                    for e in validator.iter_errors(bom)]
+        problems = schema_problems(bom, validators)
         problems += extra_checks(bom)
         problems += [f"secret found in report: {s[:3]}..." for s in args.secret if s in text]
         status = "OK " if not problems else "BAD"

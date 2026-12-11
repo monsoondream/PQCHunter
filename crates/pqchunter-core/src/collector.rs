@@ -3,13 +3,15 @@ use crate::model::{
 };
 use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(feature = "std")]
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "std")]
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "std", serde(rename_all = "kebab-case"))]
 pub enum Capability {
     Binaries,
     Certificates,
@@ -19,7 +21,8 @@ pub enum Capability {
     RulePack,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct ScanContext {
     pub target_name: String,
     pub max_depth: usize,
@@ -42,7 +45,7 @@ pub struct ScanContext {
     pub root: Option<PathBuf>,
     /// The live OpenSSL check, when this scan may use it (it runs once, when first asked for).
     #[cfg(feature = "std")]
-    #[serde(skip)]
+    #[cfg_attr(feature = "std", serde(skip))]
     pub live_openssl: Option<std::sync::Arc<crate::live::LiveSource>>,
 }
 
@@ -91,12 +94,13 @@ impl Default for ScanContext {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
 pub struct CollectorOutput {
     pub collector_id: String,
     /// The program whose files or library this output describes, e.g. `nginx` or `OpenSSH server`;
     /// empty when it holds only errors. Used for the per-program summary.
-    #[serde(default)]
+    #[cfg_attr(feature = "std", serde(default))]
     pub program: String,
     pub crypto_findings: Vec<CryptoFinding>,
     pub config_observations: Vec<ConfigObservation>,
@@ -105,13 +109,18 @@ pub struct CollectorOutput {
     pub errors: Vec<ScanError>,
     /// Files this collector read and understood, even when they held nothing to rate. A file read
     /// this way was scanned: it is never reported as "not scanned".
-    #[serde(default)]
+    #[cfg_attr(feature = "std", serde(default))]
     pub files_read: usize,
     /// The files read (as given or found), so a folder walk does not read an included file again
     /// on its own. Not part of the report.
     #[cfg(feature = "std")]
-    #[serde(skip)]
+    #[cfg_attr(feature = "std", serde(skip))]
     pub read_files: Vec<PathBuf>,
+    /// True when the file was read on its own, without the main file that includes it (an nginx
+    /// site file or snippet). A folder walk drops such a reading when a main file covers the file.
+    /// Not part of the report.
+    #[cfg_attr(feature = "std", serde(skip))]
+    pub alone: bool,
 }
 
 impl CollectorOutput {

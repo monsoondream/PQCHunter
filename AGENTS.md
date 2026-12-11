@@ -6,7 +6,8 @@
 - Never put secrets or private keys in reports, fixtures or commits.
 - Code comments explain in plain words; no references to design documents or decision numbers.
 - Scripts in `scripts/`, docs in `docs/`.
-- Before committing: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and for the fuzz tests (a separate folder the workspace runs skip) `cargo check --manifest-path fuzz/Cargo.toml --bins` and `cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings`.
+- Converters live in `converters/<tool>/`: one small Rust program per tool (its own Cargo workspace, `publish = false`), with the tool's facts in its facts file. They copy facts only; verdicts, grades and fixes come only from PQCHunter's rules.
+- Before committing: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and for the fuzz tests (a separate folder the workspace runs skip) `cargo check --manifest-path fuzz/Cargo.toml --bins` and `cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings`. For a changed converter also `cargo test --manifest-path converters/<tool>/Cargo.toml` and `cargo clippy --manifest-path converters/<tool>/Cargo.toml --all-targets -- -D warnings`, and the same `check` and `clippy` lines for its `converters/<tool>/fuzz/Cargo.toml`.
 - Commits: plain message, no co-author or trailer lines.
 
 ## Planning and documentation

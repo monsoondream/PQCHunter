@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.993 scan initiated Tue Dec  8 16:28:59 2026 as: nmap -Pn -sT -p 8445,8446 -&#45;script ssl-enum-ciphers,ssl-cert -oX c.xml 192.0.2.10 -->
+<nmaprun scanner="nmap" args="nmap -Pn -sT -p 8445,8446 -&#45;script ssl-enum-ciphers,ssl-cert -oX c.xml 192.0.2.10" start="1796747339" startstr="Tue Dec  8 16:28:59 2026" version="7.993" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="2" services="8445-8446"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796747340" endtime="1796747340"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="tcp" portid="8445"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="copy" method="table" conf="3"/><script id="ssl-enum-ciphers" output="&#xa;  TLSv1.2: &#xa;    ciphers: &#xa;      TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_128_CCM (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_256_CCM (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384 (secp256r1) - A&#xa;      TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 (secp256r1) - A&#xa;    compressors: &#xa;      NULL&#xa;    cipher preference: client&#xa;    warnings: &#xa;      Key exchange (secp256r1) of lower strength than certificate key&#xa;  least strength: A"><table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_128_CCM</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_CCM</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256</elem>
+<elem key="kex_info">secp256r1</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">client</elem>
+<table key="warnings">
+<elem>Key exchange (secp256r1) of lower strength than certificate key</elem>
+</table>
+</table>
+<elem key="least strength">A</elem>
+</script><script id="ssl-cert" output="Subject: commonName=cnsa1-p384&#xa;Issuer: commonName=cnsa1-p384&#xa;Public Key type: ec&#xa;Public Key bits: 384&#xa;Signature Algorithm: ecdsa-with-SHA384&#xa;Not valid before: 2026-12-08T16:28:54&#xa;Not valid after:  2026-12-10T16:28:54&#xa;MD5:     cb7a 8516 6f30 084c 5435 61a8 3fc3 98ac&#xa;SHA-1:   6e98 3c39 9656 ff1b 742c 6f05 41d1 3f84 7c20 056e&#xa;SHA-256: 7458 9d4d f3fb 9d59 e536 3576 48ef 875d f30e 0549 96b0 4031 e38f 69c8 0767 1c65"><table key="subject">
+<elem key="commonName">cnsa1-p384</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">cnsa1-p384</elem>
+</table>
+<table key="pubkey">
+<elem key="type">ec</elem>
+<elem key="bits">384</elem>
+<table key="ecdhparams">
+<table key="curve_params">
+<elem key="ec_curve_type">namedcurve</elem>
+<elem key="curve">secp384r1</elem>
+</table>
+</table>
+</table>
+<table key="extensions">
+<table>
+<elem key="name">X509v3 Subject Key Identifier</elem>
+<elem key="value">EA:B9:4F:98:21:39:70:1A:38:67:AF:26:E5:18:75:EA:21:2C:6D:D5</elem>
+</table>
+<table>
+<elem key="name">X509v3 Authority Key Identifier</elem>
+<elem key="value">EA:B9:4F:98:21:39:70:1A:38:67:AF:26:E5:18:75:EA:21:2C:6D:D5</elem>
+</table>
+<table>
+<elem key="name">X509v3 Basic Constraints</elem>
+<elem key="value">CA:TRUE</elem>
+<elem key="critical">true</elem>
+</table>
+</table>
+<elem key="sig_algo">ecdsa-with-SHA384</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-08T16:28:54</elem>
+<elem key="notAfter">2026-12-10T16:28:54</elem>
+</table>
+<elem key="md5">cb7a85166f30084c543561a83fc398ac</elem>
+<elem key="sha1">6e983c399656ff1b742c6f0541d13f847c20056e</elem>
+<elem key="sha256">74589d4df3fb9d59e536357648ef875df30e054996b04031e38f69c807671c65</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIBuzCCAUKgAwIBAgIURLS92igS9HOdrmqZ28hHx7ymFs0wCgYIKoZIzj0EAwMw&#xa;FTETMBEGA1UEAwwKY25zYTEtcDM4NDAeFw0yNjEyMDgxNjI4NTRaFw0yNjEyMTAx&#xa;NjI4NTRaMBUxEzARBgNVBAMMCmNuc2ExLXAzODQwdjAQBgcqhkjOPQIBBgUrgQQA&#xa;IgNiAAQoHYw71qDNg/jMWKiqUYJUqHNoc2xX4fA7eBk/9tqOr7IR8tz1Eo/m2bKz&#xa;vlpZ9/ga6okint5U4La7x0afPh8/zhrlW25ZFyGkLHl5GO3OuC1A8OVRW2G3vdLT&#xa;5qrp/8ajUzBRMB0GA1UdDgQWBBTquU+YITlwGjhnryblGHXqISxt1TAfBgNVHSME&#xa;GDAWgBTquU+YITlwGjhnryblGHXqISxt1TAPBgNVHRMBAf8EBTADAQH/MAoGCCqG&#xa;SM49BAMDA2cAMGQCMHoVMg4vP2f8DbKjimXORNLjOWEtOKLAwm8ZWikJ0M5DLgT9&#xa;HYsuUpVVE4qiGs0NjQIwTbJhfp+3vVpz8Q0lY20/ZzzdKZoCO03MJMxBpKu5XIPV&#xa;s8pZsoASivYcxC7pQozV&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+<port protocol="tcp" portid="8446"><state state="open" reason="syn-ack" reason_ttl="0"/><script id="ssl-cert" output="Subject: commonName=cnsa2-mldsa87&#xa;Issuer: commonName=cnsa2-mldsa87&#xa;Public Key type: unknown&#xa;Public Key bits: 20736&#xa;Signature Algorithm: ML-DSA-87&#xa;Not valid before: 2026-12-08T16:28:54&#xa;Not valid after:  2026-12-10T16:28:54&#xa;MD5:     a53d ad8a dfd2 46ff 67d7 f28f d81c 5c85&#xa;SHA-1:   afda 138c 657f 8de8 9724 c8ea a694 ee2f 18da e207&#xa;SHA-256: c82b 3887 33fd 735b 4b55 eaf9 9c11 35e7 d3c6 c539 097f db55 bec0 b766 754e 3841"><table key="subject">
+<elem key="commonName">cnsa2-mldsa87</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">cnsa2-mldsa87</elem>
+</table>
+<table key="pubkey">
+<elem key="type">unknown</elem>
+<elem key="bits">20736</elem>
+</table>
+<table key="extensions">
+<table>
+<elem key="name">X509v3 Subject Key Identifier</elem>
+<elem key="value">F2:02:EC:71:FD:05:4B:90:7B:D7:36:AC:A2:AA:4B:00:46:5A:49:D2</elem>
+</table>
+<table>
+<elem key="name">X509v3 Authority Key Identifier</elem>
+<elem key="value">F2:02:EC:71:FD:05:4B:90:7B:D7:36:AC:A2:AA:4B:00:46:5A:49:D2</elem>
+</table>
+<table>
+<elem key="name">X509v3 Basic Constraints</elem>
+<elem key="value">CA:TRUE</elem>
+<elem key="critical">true</elem>
+</table>
+</table>
+<elem key="sig_algo">ML-DSA-87</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-08T16:28:54</elem>
+<elem key="notAfter">2026-12-10T16:28:54</elem>
+</table>
+<elem key="md5">a53dad8adfd246ff67d7f28fd81c5c85</elem>
+<elem key="sha1">afda138c657f8de89724c8eaa694ee2f18dae207</elem>
+<elem key="sha256">c82b388733fd735b4b55eaf99c1135e7d3c6c539097fdb55bec0b766754e3841</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIdMDCCCwegAwIBAgIUKz9yp+80r6keelAQ7ldiFnZfJF8wCwYJYIZIAWUDBAMT&#xa;MBgxFjAUBgNVBAMMDWNuc2EyLW1sZHNhODcwHhcNMjYxMjA4MTYyODU0WhcNMjYx&#xa;MjEwMTYyODU0WjAYMRYwFAYDVQQDDA1jbnNhMi1tbGRzYTg3MIIKMjALBglghkgB&#xa;ZQMEAxMDggohAHtlLfMv2xj3gzWgBHx4j6Gj1M1s+BuQBW0o9UI7pjw5yfRmIE4K&#xa;ApIdlCyNQ/cOfryHakCKD/pYJzv3V/PucFCDwDjXoYH9FWrKY0ox6Zw7JDqSh6wK&#xa;Zr3N2d1ax991fc/kAJOEJIhjbxwaegvLWThQC+CAvO6VoJmfXNJwyFrtflfKi05f&#xa;WSg4K67z2rskE6Jn97iQweLjB8qUBCx0O7sbIhEnL3UD9Ssq9kOCejBPHqpTfC2r&#xa;FBdzlhUsOEd6kqfIP5D2OKCL7/ICUp9EnRLeLxLGhStCEYpt4wClgxzt0D2jgxha&#xa;+JxJ1nxIoHH2FR1cSrQU8HDe+jEvW+h3BuiePkH65/kstJnN313LLdT6Z+RAKLIZ&#xa;qM3ksckg5b17pUZR9ll7q5MaU0gEPCzTyuDWAoKHLN9dqd0C2wADWvkE32b6WkA7&#xa;x6HC4aw1N9dpouks5N1jp+gy0tB+Q64VTHIj4kob1Cr0ZXiVFfPx95B6/gTxYBBQ&#xa;fIe/N17D4H7ddx23DIABt2/aLxwb0+QNHC8AlSR9Ix3A7By0WW+H+n2yTUnjd4qN&#xa;kx76xfqbp1t5Twc5GDByS+GB9lYNRWOpU51bIH7cnpJuiQS3IqFyQB5FaL8jQV/V&#xa;rihK8nUE4Tc8E2I4J/cHFNKNLzijmKbySEzJE6pTNgkiMMMXr6CDpr/oQcHmXr8I&#xa;H4Bm1LuaEkitp6kE4NwCLL95rjZKjFYEZbvTCk5ZV1FJnPXMVbK3N6ih9MC7QkIv&#xa;9CIlW7Zi049GeP2aFjol1F18zrnmbkA9PX9BeIvoP9kc5y9U9PZzbQiE2R6fK+Mu&#xa;sdjz5oVFWQ69vxvhfksZqGyEgN2zWlZNxsjB0IP1qr5xzq+l7Z7LGrXzzp587xHQ&#xa;BZf2I2YEYBduEXpKFzKQtpGoXLZmzW4UbsUdiS2R0UQH8A9guLMneCTzMSgd4Sum&#xa;tqULHVTEodY4t0YP6PEhNQ+ebs5QMXjntKyE1jv0F4nZC4+XyOMQmnZ+akC91LmQ&#xa;AuT//s8S6W51cZArGVn+X4BgEOApfdK45Mvu4NYuZI2t0LhjVyxDl85zDyRsci+3&#xa;q2POlweFbNHzeDEYWU01tUPmbN/n5jjztLM9ymHNuHlPknLfUOhiDqCs+QzZIql4&#xa;DAshVX569mHC92rK+tRVaLtZdUmblaScP+NHs9uB21LCHEb51RUY3+1xcKMPnt8A&#xa;Ks4hzGIGpDwS8EEY/I6EHob0TwOx4nyoxzpxT7SSviBTzmHsgeirWW5vY+7KvIiJ&#xa;7nbEcE1PIP6QeQXNrWJm6LQg3jS38eGIDW0Q2YlaqCsXZf2AptH2nPbg3PeDdctY&#xa;Ya9xlax3dx8lJRAWl5/dOgMTWMkHHlP5nN1DVmwZedoZDzlTv6prjBDkY+o/SwFN&#xa;ekTCL4BGISJg9cVy81LkhZUMfhX5JbfpgghdxX5PWG3dF56mwgr5mv4ESZyaU8qA&#xa;FqvxZgeAli1jmCeCbdnGeO2j8zRwe62mjhZ8zd2RcBgDKyvkdoj6AuVsuo9oO2WI&#xa;iDnxzeOIdbDY8PLAF1HV0JOSVMfhhJ/8ojDkb0EMgES42txiau2HMu/biblybUsZ&#xa;+rSC9/QL9sqkuGu0D6INex7vHyj0PjfOio8t9t9satv21fZ9MHarHNJoZ/cquwBn&#xa;Z0YT3TQXK37jVlChr8JjPLnJn77RlO53hX8QYrhe02KluK5tRgQM289NQtcXzAhY&#xa;Y6JVucr7mOHks68STV+tLNTEZCFdRAaLAli9hh+IlXSC6NPk3YiXjNhb38azB0DJ&#xa;0q51P2mndz9bVhr219KaFmFr6zx5O7CNKQZtGoWZ18RhetVT65Rj4dH4BnDyZGsV&#xa;H0ZA6xQDS/9uEJ/PAaymBw94hS1chEDh00D80u3AT6FI7qCKJcLF3nNp+f8pA5st&#xa;dhHr1SfblRlzs/ov3sucjk2FNiio8zDyJSD0D+X/Aiq3Izqdnm/4Lg9HGFjHS2+m&#xa;gOQ1u6aswBFNSh0zKgbGi72SmOfQcAUyQUldltX5dxu8/bn0J+/wK6Moj2+CTA8S&#xa;DmM1Lx1Z1qZODRWzUjUhrCngV6nFzw8BBmVZr5ltUNbzMdFgxrhT1gDE+U/bhD6J&#xa;xLBBhd/L3rRLhKzwUvNJg2r+XXx5QC8C/l1q+9MIFkvopl/LMgS+7log+BeCYQac&#xa;quvRvbYAAd+HycbQ81Loqr7drfE6MIqVVQPlpHV2s4HYYfo+he6OLCu0pDKus/cb&#xa;6pcMzyap56RRJ0wwTDmnVDajK4gubwuXLsaS1dfML9J9UwA5jULS0vhBorLnvBaa&#xa;gR8LDD+Vmbyimp/Kc8aGvj4bqhd/pO/2F5wJkSFGn1mXAMbZfL5gbI00M8lrQTJN&#xa;NPPjIXRF1zfzGkX2n8oWEStaqceIR8IEXwTk4Dyz+KpEAsrTLqChZXJDrRnYbTfF&#xa;12NKSFcjm+qpiY9LPSV3KC4qUZuZXo9zJgqEvvC+15pINuMmXyDfnLAYhsbPg8PD&#xa;T8BNhC1aXH2iISppnuPgPp3MfIH+6SCa3NDdIKhsCFQpupQYMODYwrdbFFDDF+pI&#xa;bGbBFsr/ABuN84Ir6YYfRTOZT84yzpzA5UXHowlIALnFod6PQny8JpZEuFdP4utQ&#xa;0PHuRkG4wzBoulWTa+Bghf5ncDd5pzPdDiRmScz3HbXX0vbStUU4ux0XvK4ailp9&#xa;7pT48WSh4TP/IvGrjgkw2JXRpSkzi/XpNXXnO26lZvdncQl+FwPryCnmo47ADt3Q&#xa;GMDhai18+Ln1Fdr929gBVmzE905nXQ3yRtY2Ry7BxcMQPuarbWaGfXAcyhvpJZnt&#xa;xsjuaVU4IwRNemhmmlvPPSHvVJ0HUCqx76I90SFOZn1nae3vn1B0dkHQ739nkM8A&#xa;LtsfV6mSprgFomy7f/ijc1VZbiBJQTeGGFMK4X5Hrc3K4zFY8zDf7lmnys+SyvyJ&#xa;x69qNNUmB/JokCxq7wK64n1IkqOxNN981tHWLkl/leKI0bflaBnX+ghWPq/M6rk8&#xa;ivZYsWtJ0s9wh/lJHjchM+18XuB1f3eupFG8lZiXGoDDUlH1qYdUdHdYxZSmNeyB&#xa;cKKt+PfNPKy0dQ6kfCVY6hNBkH/9kySBJUH5vRVQoX9k2C24KspIaO0JD0d4O3zv&#xa;ktz9DfzOH5RASazZVX3v/VKj2cxh3Ai1vnd9XhNIiNFzZ8pd5lm/DEUDwtUhbT/c&#xa;UBzlusrYn53L7GLRE6m2+TIF4YC7AlfE0L/yMXchFUrtH+IVXnAenaDuiGRa3LP/&#xa;dg8L+ZRp6vT+pAkznL6ZZf0WFuH3Pvs3c9lT2POKwDn87sbQpInylg1eV/2ZHax8&#xa;Kyd3jmza+sjmLO+bPenAU8kUWvNPQDdq9tPlEmDyAPJqkcOAQeNd4bKap/U8rDgj&#xa;mVicUhzwm2ACtIzlOwj0a2g5PPxe3lKnp4l0HyDRHEFMa6zJ4h3Y2C3XB9tpNyla&#xa;yKUhdiJ8iRWRsqNTMFEwHQYDVR0OBBYEFPIC7HH9BUuQe9c2rKKqSwBGWknSMB8G&#xa;A1UdIwQYMBaAFPIC7HH9BUuQe9c2rKKqSwBGWknSMA8GA1UdEwEB/wQFMAMBAf8w&#xa;CwYJYIZIAWUDBAMTA4ISFACQ3UgfvogN9K/24V1o0iSeS8vKk0mofNxzEPEMxlO8&#xa;Mdaz/0KznNhX7kTwEq1sZVLtlEb6cn1WubXFcWj2oTEoTjUXnSjHlnJs54SYIj42&#xa;8Vy/qZFChaaMDCLiBVG0YxYxkxE2W2jZ6R3FQYYW+85SQle5fZMpUSqAzxEbJXtj&#xa;zyltN+mShvHIH/xiywvwEkwCcB3RZdwNgXTPuNMfoI9TX6ewq1QMJrdwmAGrpNKv&#xa;T1BWyY7BygX5Ea/YxPiyOndVe5FGWZ5OinLuhwUWS6jjEI+5/lIypic4SxPIQjuy&#xa;CTc196CYBl3Kw2CPRExu/FHAdcG2JVyOFzhlwOSfG9IpAMSIyTlVANd9vXgxumZa&#xa;T68mN8Rx4TZOUTITHI1qKQrdTVUnV/1CMvEiO93BrWYHcrJtSEgmueOb7h/IyW0o&#xa;kZwz2aQsew6anbW0i15V/za2qNzVFWO2oMuC4XoLcdbfplE6GowwHuoFq1BKiS1e&#xa;ucMqsqCn7oMBsub5qVfioq1sauNmUrZ38k4Ky8cs2W6xdjD9Jo+azNNh0bW7nUpg&#xa;vTtjlSWwzPWmN2cTB/T6S7eqkSxJcUN1oqyhPb8z/If2t6pSdrp6qxyGIijP3Ajq&#xa;P1kyvJClJt/A78yBhyZIGrskYpGlocrxj3TkbO4zfhe4u/2RPeivsM/ND69+FxCQ&#xa;opM4NAJKxaZNkFvL/EbWHo17V8mbxEm9Ac4w6hBkpKx+fsaPwzgVTD91mJMNtGcd&#xa;nUZKo0/m2b/+7VN0y1Jm0iDy6YRtSAF6qkVdAUXCQgaCJnV5jX2DhKxbXykof5a8&#xa;GjVDBAemQPBu198A1lY60p8KF6CJZwwMBAUH33RauE85nr0xuxQw/hNZ+5YhDprm&#xa;KhPi1PmG+MvJbUZiuN3pJsp1qqHM40zU/QEwEedUirPOl70pq3DZhSS1cJjD2HHu&#xa;6U6O7sxpBirmLHh3ngem4Fd1qTFRK5knx7Ubf8FI1xqG9pcvvff1cRuT3q51sG9o&#xa;GLeXxhfzWXNMWTa2RJ5h7obwnLE5d+iakYqjFu87SdfR8BcdzTBzA+DmypzOeZsA&#xa;/q5NvNiNTC27DC0jTU4NjUukeCJGZvVNSloWo79kQAp6cWEYSNuTqMxkeTNyiGgf&#xa;LwvlnHp4PZrauuLcReb3PiUaKCd144gpX+vKKsRWbCa3/YdYEqulIU2SzUIS4Vx7&#xa;SXSUCZmXxq300RPN3/UWgE8U1EWjM/jU2kL4+Atly7Ybx2xYEJ4RbJyPovI5kGk7&#xa;BVCWbyWtKQamsSVleP3NnALuWJB6f70+XQuobPGJ9bSnXPnnAdhzYH4xMrFWfrfv&#xa;dHURVQwlWNiA3DJrdNp8v3ZmdoeljfnEomJfCA+OddnHfQlhk62F3JyJvLnOHYpj&#xa;A/Gzeh6TbEeP4e7rM6/xtk8xgwFnU8cejV0UXmGBrBlFusu3xMgkoijJh7RDucuq&#xa;dx4G0bvmfyF+5s6+ziz2AqsLWJhVV1wO15eA+WlnnyRc3ptl6UQOq7xEB2p+hVQS&#xa;GQiGyxy3vJHgwUUB6Ph+IcF5Fvvh7FVPpr5BRRDC/Yhux9BLXNUaJMVo80nrC+RO&#xa;YecY2xivX7Hj0CW4qD0BcdVjWzHJszUEO/cweWz1KpcQ7kZwSTQ5qgBbkCUbrR5t&#xa;UQWDmNOB9+uSQ/OrDQJ+Zgwnq7W1hsVvsIdtXhTvovHRCt3cMKZY95B/DIV7p/Qg&#xa;YDEu7YwEoHfSBJniBkvRpq30jXExQ1oL3VKTbhShUdMec4zIsZWnvYX6iZno1Apq&#xa;9+hV/mXpBqaE/aBmHTtN6LKFCux69QOFDqbJWEB7Xuro+FXYB0GFjYkEot3xfgeE&#xa;WsarsdF+u1MlatFgCdJYzxl/vZOP5MQZDRdg+7bssBmUdBPd1Qe/6ZLGxXSfDYgJ&#xa;o5WHmgks457QYYEhhrNXTno9f6zTeDD2fGYhzt0dpjFXg1Nw96wBEvHDsaNOxXCL&#xa;Txt4tNQB5c0mwx/OC9bVv9avUvU3GhQUM4gRKzlx/HdN1MNxRwlaRukGfllcVcql&#xa;K3/9hLJXeDy8lQqOWFohHll2mD5rrbjPn673wGkFPK+FJY7lgP4tf0VJ8sGG4WW8&#xa;9USlx35vun53ULcV2OAYSPHOi/rqqHEWW5lHgRd2vnKPu6Jow7s6lHOFqWr/QvaI&#xa;Shtg55oj2vYNzDe1NXqznkYpD/dMtImF4EU36uUc8dy7rnSLqtE7X+p37OpICCAa&#xa;6qOmNVG3akcgFeix4QKo01xMe/eN0NBUuTueSLHf3TK2H8JKNZ303+IY97DAp5Vt&#xa;9sBJFrH8j+ONbpfU6ntv99DhsGldsqp0houNPCtnma2gOVCS7sqZeESAyLLhtKDv&#xa;meZ8agHSGs/JxZQVpMvEindIFW9ZlKnhy2OlQxp3RMWUnxPnDkRPfB/srekEUXtJ&#xa;qt4vnjV2X2d1YNLRVtQn9X6r1e+ysHzAiHg+1/xy2KP/iCpVBC+C9s3GPvEXAgMF&#xa;IH8o+DvkdXIezlHCNht9ltgDzJX307dIPo2xsN7iHcwyDRvN0USc7VnIwk/YxM5t&#xa;EYj968xDxPjyNcwplfF1IYzuybGda9M0fF9YHIagTq9ialcThZxVmW3JkyQpEx2v&#xa;5BaG71NNaZgJfDOdPyONGMpU/tAx3ftuElUUZpWaAMF5HcxAhgp8/iH8YfhuOn9J&#xa;qAjlS87G6rYSqlL3qGxo0gMcpx7g+CcCEbS9rDQjKW8uqghuFn9kaeb5spUI8a0f&#xa;7MQvRBx0VR2jYe+8glUP9pyHUOvoFmzuRp0fi6Ugf48wpYlhrJsc0sXgBIINNlgs&#xa;HA/YZJl1+R5aDf83vNroVRb0fQtG+nYEQBSxiIXNOzlTfN9PIQ5FO1TVooGVswgo&#xa;pjtX3YV0NmjK3qtknnM+hRvV9wZYJw7nbOSIt6m0z+EFq5DK4lHRfuLVmLTuiumk&#xa;FBlBNfLvSq/Vy8VyiQriOaVMRGAaD5q1JBwOjZ5mVmqtx3dYw8IMJWog9p39bSmv&#xa;r6p8Q47tgUqiAKV8vA3Hznbef9y1DeWe5eBLVLZyqsjgx31u9D+ordbukT16U0c7&#xa;eVRvWTwbM43zDdg+ShO7R5KkvdNjOi2RGHJ8+aLRyU9g36fj1BcLMcP9n+DgDx8i&#xa;cpELUhI3R0L7QjO4sSuEUleo+AfrTGxeYH1dnYgDwvvYYxXUIEYSaHvhT6+0hyyg&#xa;IljaqQk+pO7in7rir18T5ixhCLfABj/6X2rYggZGvRa/SURrapuH5qCvk1Rz0alq&#xa;t4oZgHC5X/yK0chs2XaUNK1SNDeBPFQPpbqp0cBcfBn6/d8tPZSDYEkitBOoGWy1&#xa;bM/3495T5IIREw5VLoYWsbQc7TqKiELocntlTrAZJZtWXHRi0OUfm64r5DUVA9lS&#xa;cM/1MnmRBnYOlSzHsA+btFEyd3kU3BUkLrbZ4e5dkMzW60OF8yyj56EamYdKl8K7&#xa;6rMwgnKj63K+BupyaQNzfvhBry8yqla90lWjL7LadQ/Jocl2yAu85vBOb3XmCQAt&#xa;79RJJaWRYtdgJFxE45E9hzEnm9eJlCWvm+5sflg48BbxwFrKkbcRElAgV8L19cUz&#xa;9vOV8Jy0najYZxRVQeRsi6uYa3ncTRQy4GE8lDoyAky3QEP5DKPOPITor3buclp+&#xa;VPa1Kcs3oNmZatM6V4RxunCjuWFKfUmKGbohGlrM2Agp4eJ+v5W0rfHsUZjOwcKA&#xa;lBsKwVXOEMikAUEVbwRy+BiYHgAapirzz9jSB+JFTM+/9RqH5ZVMj8IX08kNumAT&#xa;7YFxkOUJma7cUx+Pm3UqPKOdH3x52CdGTL+YrqeHwKMSErBEOK6gU34kD76jokzz&#xa;GJCJVy2f1XWdQUU8Ea7lc1YkPvXCWm4P9xvMEt2+LuodYjFIiMOUw/jQ7S+OqIwL&#xa;gCUK9c2x+2VyfF2/T5zKYryLfVmaiLcEUfI+BxgJaJZtVSBCKIKfTTOjy73LTn1w&#xa;up6DGfqY6Pf8w7eT34V4MEMtg5WWTeHpyccsWtkMktZyw5ofHxFSyWHj22AWLygO&#xa;a6TMMjQaaYZVINnzNlt2hpaK7wckKqgYyT7eNQpp9uNLpNz9qlezDGW5/TvqIabo&#xa;iAJnf/o0Uo5q5CN79GcgDNHBtyHaKRwKdB/wvAd7oLpJaywn0AwUtQ2cQUnN2z0j&#xa;XnDgZ2cITZTwQCxrQCFrhpqFtLujHX2WIMDvhSPFdPfCbWXyixkfDiksWkVllJIC&#xa;t3KbeQ6AZ+vFkGx2Z56+A5V9f+6YpK4qfvslZIQ3/AZkIOL4335jWEcgknwH+liJ&#xa;iwKU4RtSYOoEziaNybko3nPs+T5Yk8zFap762+i2K88pEB/4nAHvlLMiV+HiMwbe&#xa;eOTL6Nt7z2+CT282aGUiEMOY0IX+xjRKitBp9YhxbzpuK/d/MN7BkSfmNpl/q+P4&#xa;GP9x1eTZMHDp1w8JWcdsj1Fwoi5/bukVmbpsdrYi+C5gSWtxZcA3lMcFTgtxmi6M&#xa;JYD211IJA9I1UP6RLAiR0+XM1VfM4O0aCVRel1XxIafoNOB7RgdicIbYcVYzfScx&#xa;975E4n79PiKgfuw3Pq9Ki3Gt2pl1TCTHiLBhLRsAfdLFSBbumipsq3qKgjFh2CA6&#xa;Ga4pNmoF9NaqzoJFX40zUnzw0hRomtnGCSOmOR6V8YtHeqgs22IMw3+zQ61AfGgZ&#xa;rfAH9TCh9JKAy4HuZplKzUidhaB7I0eRTBuuNH+ju6kkELRUkiKJwJCJ5eFJs70/&#xa;3FNkJuFXfOkMxGilTXV99Ih3wV115RX9Ir/rUF61kfzg9xtaADjWWvnwSAhE3KTr&#xa;0hBVtNAmLCqYux4OS6LluOkyMNZhLH05ow8Ux/EVjfTlVY8fgAYoCE4h+G+3FIdb&#xa;s9YY93PUSTdaSNd5TBxpTFUIVGrORwDPmZPo9fZ4qMpVW688EnZBjelWHdK7c9bU&#xa;xzvjlzGCjmKxZ1O+x7JtzxDRu7eQ397H8mQ3YZ3f60Nf7du2Q8B0g1gtSEGcYutZ&#xa;DiEy9EfpctSXPsA93ZXH34bDglT7lCGoRrwsS8RTxeaSCoc/0pnshah9jEA4cb0c&#xa;tdRBcqSe37vY553t4tABwo9ahWPjZTM15HOK21j+n605If3hQVDVdFiag6bsR3E7&#xa;/H+C0F+Gak1ivXTdm/nmo8Tgbuai4XvhxqF3etHY+7MGF6dhCDZ8VHML0SfDRYbF&#xa;nXJAh7GzwSTQsoeAux7JYLTPpBxREkr1/3UNcqf7mSG6CCauuWeKtC7hRoVyDj5K&#xa;q3Ub8M56tG81Ywp6IzdxuOS9da3G3yldpW48xoU9rwklKEiOvLZKKrFMN+sc43/J&#xa;vrzgZEONwteTlkHEAKxFQc3VM5TQ8oz4wJkF9JujZ7qXidW8STVGcOvK7YKmEUaz&#xa;p5uS5vHXdM0HKhL4lR3bx/F9EXoAI2wNBylSHYF1b8plPUXI/PxCZKM54W4Gd3HC&#xa;OLzTCCKbHapMYlfkd/SJOi9MI3aEOUXbKk/90Ry/3GgPGLEQhVxZugJEjnRMHqMK&#xa;ogW2stM72RTlH/ifG3s646lFqsCLZYrG/FddNmu4KlMWOVhdfrrRiv1GIHhz0ueP&#xa;f7hCisnknwhSEt8iI8RtFr/9BA+akP2RrhHeQI+n2uKaolMC1f/pdPdAx4wMgcZb&#xa;qHQAk8CMJh7WfhnmvxpEztUEPtDCSLa80bJDrPSSHwmZctPFGOgX9JgiVuLDBIdS&#xa;B3h3JdbzO+BDLK1eZBGQ/hj4+Jy6fvjPPteAvrKTLpjsK4WAnNCa3ELC4tdWJcvQ&#xa;N8nGGyvdAk8nZOIu6sHIcMeqjjVnPAkdReh84dOWLyAzM0WNeIelaMptNYSd3QnU&#xa;/ONhW7ZHX8j6Akw/QLIfOz0cUogVZfd+thln5zOe+lyXcQPRqPdIuVxOX6YOfLn/&#xa;cgkluwMljgjwvfL9oaRI/ZDePfh09pPdR/omM8IMjRIVvCLVq2P7nPjFE1z1vyzw&#xa;4yugLOGU0Mh1l6F5TsFs8gLi79+Kt5ALbHpdlsZR/ACzocnYoLOEdAtXQv3ptpvd&#xa;/BZfzUrmd1vUu0AsIT67/2dgKdVyBeT309qO2LSM9nhJ5HuZ5YZOoal4cirSoWFZ&#xa;AxwlM1yIj5Kqrfn7K3+IjpaltLjn6ExaanaPutvhICEoLnXY8vcWJjtPX3my0vUP&#xa;EFV9g5OdLkFqdYa8ASVror7M3ukAAAAAAAAAAAsVHSUuNTtD&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+</ports>
+<times srtt="27" rttvar="3756" to="100000"/>
+</host>
+<runstats><finished time="1796747340" timestr="Tue Dec  8 16:29:00 2026" summary="Nmap done at Tue Dec  8 16:29:00 2026; 1 IP address (1 host up) scanned in 0.59 seconds" elapsed="0.59" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

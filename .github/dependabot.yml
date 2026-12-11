@@ -1,15 +1,21 @@
 version: 2
 updates:
+  # The workflows, and the shared signing action, which holds its own pinned actions.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/sign-release
     schedule:
       interval: weekly
-  # The fuzz tests have their own Cargo.lock. Both lock files are updated in the same pull
-  # request, so CI's locked build of the fuzz tests keeps working after a version bump.
+  # The fuzz tests, the nmap converter and its fuzz tests have their own Cargo.lock files.
+  # A crate found in several lock files is updated in all of them in one pull request, so
+  # CI's locked builds keep working after a version bump.
   - package-ecosystem: cargo
     directories:
       - /
       - /fuzz
+      - /converters/nmap
+      - /converters/nmap/fuzz
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

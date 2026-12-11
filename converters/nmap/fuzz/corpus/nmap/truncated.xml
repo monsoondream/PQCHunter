@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 10:00:00 2026 as: nmap -Pn -sT -sV -p 22 -oX truncated.xml 192.0.2.10 192.0.2.11 -->
+<nmaprun scanner="nmap" args="nmap -Pn -sT -sV -p 22 -oX truncated.xml 192.0.2.10 192.0.2.11" start="1796810400" startstr="Wed Dec  9 10:00:00 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="22"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796810400" endtime="1796810401"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="1">
+<extrareasons reason="conn-refused" count="1" proto="tcp" ports="22"/>
+</extraports>
+</ports>
+<times srtt="120" rttvar="5000" to="100000"/>
+</host>

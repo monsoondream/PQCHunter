@@ -19,6 +19,8 @@ pqchunter-cli --output envoy.cdx.json rulepack /etc/envoy/envoy.yaml
 
 Without `--output`, the CBOM is printed to the screen.
 
+With `--output`, the report is first written to `OUT.<number>.part` next to `OUT` and renamed to `OUT` only when complete, so the folder must be writable and a failed run never leaves half a report. A new `OUT` is readable by you only (mode 600 on Linux and macOS); an existing `OUT` keeps its permissions. A device, a pipe, or `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and `/proc/self/fd/N` are written straight (at the end of what is there).
+
 ### Folders and files with any name
 
 ```sh
@@ -26,6 +28,7 @@ Without `--output`, the CBOM is printed to the screen.
 pqchunter-cli --output tree.cdx.json all --max-depth 12 --path /mnt/image/etc
 ```
 
+- **An nginx file scanned on its own.** Scan the main `nginx.conf` when you can: PQCHunter reads the files it includes, and the result is exact. A site file (a `server { }` block at the top, as in `sites-available`) or a snippet (settings outside any block) can also be scanned alone, for example `pqchunter-cli nginx /etc/nginx/sites-available/example`. It is then rated as written, and each row says so: the result assumes that no `ssl_conf_command` line in the main file changes the setting, and, for a cipher list in a server that does not set `ssl_protocols` itself, that the main file does not allow TLS 1.3 only. Settings the file does not have (they come from the main file or from nginx's defaults) are not reported, so a clean result for one site file does not mean the server is clean. A file that nginx does not load, such as a disabled site, is rated too. An `include` with a relative path is looked up next to the scanned file, not in nginx's own folder (`/etc/nginx`); when it is not found there, the file is NOT RATED as incomplete, which is the usual case for a Debian site file that includes `snippets/...`. In a folder scan, a site file that a scanned main file includes is reported once, through the main file.
 - **Files are recognised by their content, not their name.** A file is read as nginx, PostgreSQL, OpenSSH, OpenSSL, MySQL / MariaDB, Docker, Kubernetes or a certificate only when its whole start (up to 64 KiB) follows that program's rules and holds at least one setting only that program uses. `web1.conf`, `db.settings` or `server-options` are found like `nginx.conf`.
 - **A file that only partly fits** (lines of several programs pasted together, a damaged file) is listed as **not scanned**, with the reason. It is never rated, because no program would read it as it is.
 - **An included file is rated once**, as part of the file that includes it, because on its own it would lack the settings around it.
@@ -36,6 +39,16 @@ pqchunter-cli --output tree.cdx.json all --max-depth 12 --path /mnt/image/etc
 | `--max-depth <n>` | How deep to walk (default 4) |
 | `--jobs <n>` | Folders listed and files read at the same time (default: 2 × CPUs, 4 to 16). Raise it for slow network disks |
 | `--one-file-system` | Stay on the start folder's disk; do not go into other mounted disks |
+
+### Network scans (a CycloneDX file)
+
+```sh
+pqchunter-cli --target "network 192.0.2.0/24" --output rated.cdx.json all --path scan.cbom.json
+```
+
+A CycloneDX file named with `all --path` is read as a list of network services, for example one made from an nmap scan by the `nmap-to-cbom` converter. Every SSH and TLS item and certificate in it is rated with the same rules as configuration files, and each service gets its own line in the Programs list. TLS facts seen on the network are only ever FAIL or NOT RATED, because a scan cannot see everything a server accepts. `--path` can be given more than once, and CBOM files and other files can be scanned in one run.
+
+How to scan, which nmap command to run, what each verdict means for scanned facts, and the file format other tools can write: [network scan guide](network-scan.md).
 
 ### Live OpenSSL check
 
@@ -107,6 +120,12 @@ The findings are printed on stderr (the CBOM goes to stdout or `--output`). Each
     fix, interim (CNSA 1.0): ECDH P-384, or DH / RSA with at least a 3072-bit modulus (Table II; Actions 2 and 6).
 ```
 
+**Colour.** On a terminal the verdict words are in colour: FAIL red, NOT RATED and NOT SCANNED magenta, INTERIM yellow, PASS green. Only the words PQCHunter writes itself get colour (`[HIGH] FAIL`, the status in the program list, the word after `Result:`); text read from files never does. Colour is off when stderr goes to a file or a pipe (CI logs, `2> report.txt`), when `NO_COLOR` is set to any non-empty value (see no-color.org), or when `TERM=dumb`. Without colour the text is the same, byte for byte. On Windows 10 and later the console's colour mode is turned on for the run; an old console that refuses gets plain text.
+
+Text read from files (names, paths, certificate subjects) is shown with control characters and the 12 Unicode text-direction characters escaped (e.g. `\u{202e}`), so a file cannot fake a line or make a name read differently on screen.
+
+A finding that is the same at several places (same verdict, value, reason, advisory and fix; for example one web server scanned on two addresses) is shown once, with one `at:` line per place. The CBOM still holds one entry per place.
+
 A certificate file with more than 3 certificates is shown as counts (e.g. `29 x FAIL: RSA with SHA-256`). How each value is rated, with the full tables: [PQC-classification-method.md](PQC-classification-method.md).
 
 Each finding in the CBOM has these properties:
@@ -153,7 +172,7 @@ pqchunter-cli --ca-path /etc/pki/private-ca.pem certs server.pem  # a private CA
 
 **For CI pipelines:** treat exit code 4 as **not passed**. It means "a setting was found that this scan cannot rate exactly", and the `[CHECK]` lines on stderr say why and what to add. For certificates, the usual cause is a missing issuer: scan the chain file too, or add `--ca-path` (see above). If your gate is "CNSA 2.0 only", a NOT RATED certificate with a classical signature can be read as not compliant, because it cannot be PASS.
 
-INFO items never change the exit code. Paths that cannot be scanned (unreadable, not found, or not a program file for `binary`) do not stop the scan: they are listed in the report (`pqchunter:error_*`) and in the last line on stderr, e.g. `Result: PASS (exit code 0); 2 path(s) were not scanned`.
+INFO items never change the exit code. Paths that cannot be scanned do not stop the scan: each gets a `[CHECK] NOT SCANNED` note on stderr with the reason (no such file or folder, not a regular file such as a pipe or device, the file is empty, cannot be read, larger than 16 MiB, or a content no reader takes), is listed in the report (`pqchunter:error_*`), and is counted in the last line on stderr, e.g. `Result: PASS (exit code 0); 2 NOT SCANNED note(s), see pqchunter:error_* in the report`. One note can stand for many items, so the count is of notes, not paths.
 
 Order when several apply: 2 > 1 > 4 > 3 > 0.
 

@@ -50,14 +50,67 @@ impl Head {
     }
 }
 
-/// Reads the first `HEAD_BYTES` of a file with one open and one size check on the open file.
-/// None for a file that cannot be read, is empty, or is larger than `MAX_FILE_BYTES`.
+/// Why a file's first part was not read.
+#[derive(Debug)]
+pub enum Unread {
+    /// A folder, pipe, device or socket.
+    NotRegular,
+    Empty,
+    /// Larger than `MAX_FILE_BYTES`.
+    TooLarge,
+    /// The system refused to open or read it (missing, no right to read, ...).
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Unread {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// A plain I/O error, for callers that only pass the error on.
+impl From<Unread> for std::io::Error {
+    fn from(u: Unread) -> Self {
+        match u {
+            Unread::Io(e) => e,
+            _ => Self::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
+        }
+    }
+}
+
+/// The reason in words, as a "not scanned" note shows it.
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRegular => f.write_str("not a regular file (a pipe, device or socket), so it was not read"),
+            Self::Empty => f.write_str("the file is empty"),
+            Self::TooLarge => write!(f, "larger than {}, the most PQCHunter reads from one file; split it", size_text(MAX_FILE_BYTES)),
+            Self::Io(e) => io_reason(f, e),
+        }
+    }
+}
+
+/// A missing file, or the system's own read error.
+fn io_reason(f: &mut std::fmt::Formatter<'_>, e: &std::io::Error) -> std::fmt::Result {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        return f.write_str("no such file or folder");
+    }
+    write!(f, "cannot be read: {e}")
+}
+
+/// A size limit in words: whole MiB from 1 MiB up, else whole KiB.
+fn size_text(max: u64) -> String {
+    if max >= 1 << 20 {
+        format!("{} MiB", max >> 20)
+    } else {
+        format!("{} KiB", max >> 10)
+    }
+}
+
 /// Opens a path only if it is a regular file, and gives its size. On Unix the open does not wait,
-/// so a named pipe or a device found in a scanned folder cannot block the scan; the type check
-/// on the opened file then refuses it. (Elsewhere the type is checked before opening as well.)
-fn open_regular(path: &Path) -> std::io::Result<(fs::File, u64)> {
-    use std::io::{Error, ErrorKind};
-    let not_regular = || Error::new(ErrorKind::InvalidInput, "not a regular file");
+/// so a named pipe or a device cannot block the scan; the type check on the opened file then
+/// refuses it. (Elsewhere the type is checked before opening as well.)
+fn open_checked(path: &Path) -> Result<(fs::File, u64), Unread> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -67,26 +120,37 @@ fn open_regular(path: &Path) -> std::io::Result<(fs::File, u64)> {
     }
     #[cfg(not(unix))]
     if !fs::metadata(path)?.is_file() {
-        return Err(not_regular());
+        return Err(Unread::NotRegular);
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(not_regular());
+        return Err(Unread::NotRegular);
     }
     Ok((file, meta.len()))
 }
 
-pub fn read_head(path: &Path) -> Option<Head> {
+/// Reads the first `HEAD_BYTES` of a file with one open and one size check on the open file.
+/// An error says why: not a regular file, empty, larger than `MAX_FILE_BYTES`, or the system's
+/// own error.
+pub fn try_read_head(path: &Path) -> Result<Head, Unread> {
     use std::io::Read;
-    let (file, len) = open_regular(path).ok()?;
-    if len == 0 || len > MAX_FILE_BYTES {
-        return None;
+    let (file, len) = open_checked(path)?;
+    if len == 0 {
+        return Err(Unread::Empty);
+    }
+    if len > MAX_FILE_BYTES {
+        return Err(Unread::TooLarge);
     }
     let want = usize::try_from(len).map_or(HEAD_BYTES, |l| l.min(HEAD_BYTES));
     let mut bytes = Vec::with_capacity(want);
-    file.take(want as u64).read_to_end(&mut bytes).ok()?;
-    Some(Head { cut: len > bytes.len() as u64, bytes })
+    file.take(want as u64).read_to_end(&mut bytes)?;
+    Ok(Head { cut: len > bytes.len() as u64, bytes })
+}
+
+/// The first part of a file, or None when it cannot be read (see `try_read_head`).
+pub fn read_head(path: &Path) -> Option<Head> {
+    try_read_head(path).ok()
 }
 
 /// Reads a whole configuration or certificate file, but only a regular file of at most
@@ -99,10 +163,9 @@ pub fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
 /// Like `read_file`, with a smaller size limit `max` (in bytes) for files that are always small.
 pub fn read_file_at_most(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
-    let (file, len) = open_regular(path)?;
+    let (file, len) = open_checked(path)?;
     if len > max {
-        let limit = if max >= 1 << 20 { format!("{} MiB", max >> 20) } else { format!("{} KiB", max >> 10) };
-        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {limit}")));
+        return Err(Error::new(ErrorKind::InvalidInput, format!("larger than {}", size_text(max))));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
     // A file that grows while it is read is cut at the limit: what was read is what is used.
@@ -602,6 +665,12 @@ mod tests {
             fs::create_dir_all(f.parent().unwrap()).unwrap();
             fs::write(f, b"x").unwrap();
         }
+        /// A file of `len` bytes that takes no disk space (a sparse file).
+        fn sized(&self, name: &str, len: u64) -> PathBuf {
+            let p = self.0.join(name);
+            fs::File::create(&p).unwrap().set_len(len).unwrap();
+            p
+        }
     }
     impl Drop for Tree {
         fn drop(&mut self) {
@@ -774,5 +843,94 @@ mod tests {
         assert_eq!(par_map(&items[..1], 8, |i| i + 1), [1]);
         assert!(par_map(&items[..0], 8, |i| *i).is_empty());
         assert!(default_jobs() >= 4 && default_jobs() <= 16);
+    }
+
+    // ---- Why a file's first part was not read, kept so a "not scanned" note can say so ----
+
+    /// The name of the `Unread` value, or "head" for a file that was read.
+    fn kind(r: &Result<Head, Unread>) -> &'static str {
+        use std::io::ErrorKind;
+        match r {
+            Ok(_) => "head",
+            Err(Unread::NotRegular) => "not regular",
+            Err(Unread::Empty) => "empty",
+            Err(Unread::TooLarge) => "too large",
+            Err(Unread::Io(e)) if e.kind() == ErrorKind::NotFound => "not found",
+            Err(Unread::Io(e)) if e.kind() == ErrorKind::PermissionDenied => "denied",
+            Err(Unread::Io(_)) => "other io",
+        }
+    }
+
+    #[test]
+    fn each_reason_a_file_is_not_read_is_kept() {
+        let d = Tree::new("head-reasons");
+        let text = d.0.join("small.conf");
+        fs::write(&text, b"x").unwrap();
+        let Ok(head) = try_read_head(&text) else { panic!("a small text file is read") };
+        assert!(head.bytes == b"x" && !head.cut);
+        assert_eq!(kind(&try_read_head(&d.0.join("missing"))), "not found");
+        assert_eq!(kind(&try_read_head(&d.sized("empty", 0))), "empty");
+        // A folder is not a regular file on every system.
+        assert_eq!(kind(&try_read_head(&d.0)), "not regular");
+        // Exactly 16 MiB is still read (its first part); one byte more is too large.
+        let Ok(edge) = try_read_head(&d.sized("edge", MAX_FILE_BYTES)) else { panic!("16 MiB is read") };
+        assert!(edge.cut && edge.bytes.len() == HEAD_BYTES);
+        assert_eq!(kind(&try_read_head(&d.sized("over", MAX_FILE_BYTES + 1))), "too large");
+        assert_eq!(kind(&try_read_head(&d.sized("big", 17 << 20))), "too large");
+        // A name below a file is neither missing nor denied: some other read error.
+        assert_eq!(kind(&try_read_head(&text.join("below"))), if cfg!(unix) { "other io" } else { "not found" });
+    }
+
+    #[test]
+    fn read_head_is_the_head_or_nothing() {
+        let d = Tree::new("head-same");
+        let text = d.0.join("a.conf");
+        fs::write(&text, b"abc").unwrap();
+        for p in [text.clone(), d.0.join("missing"), d.sized("empty", 0), d.sized("big", 17 << 20), d.0.clone()] {
+            assert_eq!(read_head(&p).map(|h| h.bytes), try_read_head(&p).ok().map(|h| h.bytes), "{}", p.display());
+        }
+    }
+
+    #[test]
+    fn the_reasons_read_as_the_not_scanned_note_shows_them() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(Unread::TooLarge.to_string(), "larger than 16 MiB, the most PQCHunter reads from one file; split it");
+        assert_eq!(Unread::Io(Error::from(ErrorKind::NotFound)).to_string(), "no such file or folder");
+        assert_eq!(Unread::Io(Error::other("disk gone")).to_string(), "cannot be read: disk gone");
+        // As a plain I/O error, the system's own error is kept and anything else is "not a regular file".
+        assert_eq!(Error::from(Unread::Io(Error::other("disk gone"))).to_string(), "disk gone");
+        assert_eq!(Error::from(Unread::NotRegular).to_string(), "not a regular file");
+        assert_eq!(read_file_at_most(&std::env::current_exe().unwrap(), 2048).unwrap_err().to_string(), "larger than 2 KiB");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_not_regular_and_never_blocks() {
+        let d = Tree::new("head-fifo");
+        let p = d.0.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&p).status().unwrap().success(), "mkfifo");
+        // No one writes to the pipe: a blocking open would wait for ever, so read it on another
+        // thread and fail the test if it does not finish in time.
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(kind(&try_read_head(&p)));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("reading a pipe's head must not block");
+        assert_eq!(got, "not regular");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_read_right_is_an_io_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Tree::new("head-perm");
+        let p = d.0.join("locked.conf");
+        fs::write(&p, b"x").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root may read any file; then there is no error to see.
+        let root = fs::read(&p).is_ok();
+        let got = kind(&try_read_head(&p));
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(got, if root { "head" } else { "denied" });
     }
 }

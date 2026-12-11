@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Hand-made: every case the converter must map. Not a real scan. Addresses, names and the MAC are documentation values; the certificates are public test certificates; the private-key block is a fake. -->
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 10:00:00 2026 as: nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99 -->
+<nmaprun scanner="nmap" args="nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99" start="1796810400" startstr="Wed Dec  9 10:00:00 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1000" services="1-1000"/>
+<verbose level="1"/>
+<debugging level="0"/>
+<target specification="2001:db8::99" status="skipped" reason="invalid"/>
+<taskbegin task="Ping Scan" time="1796810400"/>
+<taskprogress task="Ping Scan" time="1796810401" percent="50.00" remaining="1" etc="1796810402"/>
+<taskend task="Ping Scan" time="1796810402" extrainfo="7 total hosts"/>
+<output type="interactive">Some hosts may be down &amp; 192.0.2.99 is only a hint</output>
+<hosthint><status state="up" reason="unknown-response" reason_ttl="0"/>
+<address addr="192.0.2.99" addrtype="ipv4"/>
+<hostnames>
+<hostname name="hint.example.test" type="user"/>
+</hostnames>
+</hosthint>
+<host starttime="1796810400" endtime="1796810410"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<address addr="00:00:5E:00:53:01" addrtype="mac" vendor="IANA documentation"/>
+<hostnames>
+<hostname name="www.example.test" type="user"/>
+<hostname name="ptr.example.test" type="PTR"/>
+</hostnames>
+<ports><extraports state="closed" count="990">
+<extrareasons reason="conn-refused" count="990" proto="tcp" ports="1-21,24,26-79"/>
+</extraports>
+<port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="9.9p1" extrainfo="Debian; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.9p1</cpe></service><script id="ssh-hostkey" output="&#xa;  256 test-only host key (ED25519)"><table>
+<elem key="type">ssh-ed25519</elem>
+<elem key="bits">256</elem>
+</table>
+</script><script id="ssh2-enum-algos" output="&#xa;  kex_algorithms: (4)&#xa;  ...">
+<table key="kex_algorithms">
+<elem>mlkem768x25519-sha256</elem>
+<elem>ecdh-sha2-nistp384</elem>
+<elem>ext-info-s</elem>
+<elem>kex-strict-s-v00@openssh.com</elem>
+</table>
+<table key="server_host_key_algorithms">
+<elem>ecdsa-sha2-nistp384</elem>
+<elem>ssh-ed25519</elem>
+</table>
+<table key="encryption_algorithms_client_to_server">
+<elem>aes256-gcm@openssh.com</elem>
+<elem>aes256-ctr</elem>
+</table>
+<table key="encryption_algorithms_server_to_client">
+<elem>aes256-gcm@openssh.com</elem>
+</table>
+<table key="mac_algorithms">
+<elem>hmac-sha2-512-etm@openssh.com</elem>
+<elem>hmac-sha2-256</elem>
+</table>
+<table key="compression_algorithms">
+<elem>none</elem>
+</table>
+</script></port>
+<port protocol="tcp" portid="23"><state state="closed" reason="conn-refused" reason_ttl="0"/><service name="telnet" method="table" conf="3"/></port>
+<port protocol="tcp" portid="25"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" product="Postfix smtpd" hostname="mail.example.test" method="probed" conf="10"><cpe>cpe:/a:postfix:postfix</cpe></service><script id="ssl-enum-ciphers" output="&#xa;  SSLv3: ...&#xa;  TLSv1.2: ...">
+<table key="SSLv3">
+<table key="ciphers">
+<table>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="name">TLS_RSA_WITH_AES_256_CBC_SHA</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">client</elem>
+<table key="warnings">
+<elem>CBC-mode cipher in SSLv3 (CVE-2014-3566)</elem>
+</table>
+</table>
+<table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp256r1</elem>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="kex_info">dh 2048</elem>
+<elem key="name">TLS_DHE_RSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">secp384r1</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">server</elem>
+</table>
+<table key="DTLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp256r1</elem>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+</table>
+<elem key="least strength">A</elem>
+</script><script id="ssl-cert" output="Subject: commonName=p384-root&#xa;Issuer: commonName=p384-root"><table key="subject">
+<elem key="commonName">p384-root</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">p384-root</elem>
+</table>
+<table key="pubkey">
+<elem key="type">ec</elem>
+<elem key="bits">384</elem>
+</table>
+<elem key="sig_algo">ecdsa-with-SHA384</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-04T20:14:57</elem>
+<elem key="notAfter">2036-12-01T20:14:57</elem>
+</table>
+<elem key="md5">00000000000000000000000000000000</elem>
+<elem key="sha1">0000000000000000000000000000000000000000</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIBujCCAUCgAwIBAgIUV7TsGGFfqZaPIYouWYDJIiFo4mQwCgYIKoZIzj0EAwMw&#xa;FDESMBAGA1UEAwwJcDM4NC1yb290MB4XDTI2MTIwNDIwMTQ1N1oXDTM2MTIwMTIw&#xa;MTQ1N1owFDESMBAGA1UEAwwJcDM4NC1yb290MHYwEAYHKoZIzj0CAQYFK4EEACID&#xa;YgAEUksp0S78kw0tq57q490sTkK28KVtvATAu1UnhqNmO60q49/yiU2xHsBgqqFW&#xa;0wk0FUfjp2gbeA2RQhZ+ekM/yfoqz0V2hYoQKKXi+rRi2Y7+jU7le7bNbiIqcUdW&#xa;DBSOo1MwUTAdBgNVHQ4EFgQUhl9zu/msMAQdpudRJKtDU7r6Ff8wHwYDVR0jBBgw&#xa;FoAUhl9zu/msMAQdpudRJKtDU7r6Ff8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO&#xa;PQQDAwNoADBlAjEA27nRfhSuY1C8mJ5iPF/nnNgyQ7pkISMEBMYspPCmkYn+N7zN&#xa;HqyHeKwb5ZRWhcQWAjBDy56Eltu7O7lRxi4Jr5+Nq7OCPmg2ccEcrSdy2bsa1nBu&#xa;MDQSqYpC7zuGboC4XMk=&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="nginx" version="1.26.0" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.26.0</cpe></service><script id="http-title" output="Site doesn&apos;t have a title (text/html)."><elem key="title">none</elem>
+</script></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="nginx" version="1.26.0" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.26.0</cpe></service><future-element kind="unknown to this converter"><nested>skipped</nested></future-element><script id="ssl-cert" output="Subject: commonName=ed25519&#xa;-&#45;&#45;&#45;&#45;BEGIN PRIVATE KEY-&#45;&#45;&#45;&#45;&#xa;Tk9UIEEgUkVBTCBLRVk=&#xa;-&#45;&#45;&#45;&#45;END PRIVATE KEY-&#45;&#45;&#45;&#45;"><table key="subject">
+<elem key="commonName">ed25519</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">ed25519</elem>
+</table>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIBODCB66ADAgECAhRr+/Ct94qUY5CpCuwKOFh6z///YjAFBgMrZXAwEjEQMA4G&#xa;A1UEAwwHZWQyNTUxOTAeFw0yNjEyMDQyMDE0NThaFw0zNjEyMDEyMDE0NThaMBIx&#xa;EDAOBgNVBAMMB2VkMjU1MTkwKjAFBgMrZXADIQBtOcvxki8QWB7HdKrQw6snLMlT&#xa;vQcsIKUehrWlWn89kaNTMFEwHQYDVR0OBBYEFFyOvhH7M9oUtuWbLq822ChEmRuS&#xa;MB8GA1UdIwQYMBaAFFyOvhH7M9oUtuWbLq822ChEmRuSMA8GA1UdEwEB/wQFMAMB&#xa;Af8wBQYDK2VwA0EALg+1o1vRcRJesS4MFSsZmpYuFvI39TLTZAqsa2vBXCqYqpWm&#xa;dWBiawkgnlQJJLuY2F2gYcQOHPlTzoPfr7zoDg==&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;-&#45;&#45;&#45;&#45;BEGIN PRIVATE KEY-&#45;&#45;&#45;&#45;&#xa;Tk9UIEEgUkVBTCBLRVk=&#xa;-&#45;&#45;&#45;&#45;END PRIVATE KEY-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script><script id="ssl-enum-ciphers" output="&#xa;  TLSv1.2: ...&#xa;  TLSv1.3: ...">
+<table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">ecdh_x25519</elem>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">client</elem>
+</table>
+<table key="TLSv1.3">
+<table key="ciphers">
+<table>
+<elem key="kex_info">X25519MLKEM768</elem>
+<elem key="name">TLS_AKE_WITH_AES_256_GCM_SHA384</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="kex_info">ecdh_x25519</elem>
+<elem key="name">TLS_AKE_WITH_AES_128_GCM_SHA256</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="kex_info">ecdh_x448</elem>
+<elem key="name">TLS_AKE_WITH_CHACHA20_POLY1305_SHA256</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="kex_info">secp384r1</elem>
+<elem key="name">TLS_AKE_WITH_NULL_SHA384</elem>
+<elem key="strength">F</elem>
+</table>
+<table>
+<elem key="kex_info">secp384r1</elem>
+<elem key="name">TLS_AKE_WITH_AES_256_GCM_SHA384-draft</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<elem key="cipher preference">client</elem>
+</table>
+<elem key="least strength">F</elem>
+</script></port>
+<port protocol="tcp" portid="8443"><state state="filtered" reason="no-response" reason_ttl="0"/><service name="https-alt" method="table" conf="3"/></port>
+<port protocol="tcp" portid="8444"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="https-alt" method="table" conf="3"/></port>
+<port protocol="tcp" portid="9443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="unknown" method="table" conf="3"/><script id="ssl-enum-ciphers" output="ERROR: Script execution failed (use -d to debug)"/><script id="ssl-cert" output="ERROR: Script execution failed (use -d to debug)"/></port>
+<port protocol="udp" portid="161"><state state="open" reason="udp-response" reason_ttl="64"/><service name="snmp" method="table" conf="3"/></port>
+</ports>
+<times srtt="120" rttvar="5000" to="100000"/>
+</host>
+<host starttime="1796810400" endtime="1796810410"><status state="up" reason="echo-reply" reason_ttl="64"/>
+<address addr="2001:db8::20" addrtype="ipv6"/>
+<hostnames>
+<hostname name="v6.example.test" type="user"/>
+</hostnames>
+<ports><port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ssh" product="OpenSSH" version="7.4" extrainfo="protocol 1.99" method="probed" conf="10"/></port>
+<port protocol="tcp" portid="636"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="ldaps" method="table" conf="3"/><script id="ssl-cert" output="Subject: commonName=p521&#xa;Issuer: commonName=p521"><table key="subject">
+<elem key="commonName">p521</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">p521</elem>
+</table>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIB+jCCAVygAwIBAgIUMKFEJYdtPY3lcnUiCxLfYBSjfTEwCgYIKoZIzj0EAwQw&#xa;DzENMAsGA1UEAwwEcDUyMTAeFw0yNjEyMDQyMDE0NTdaFw0zNjEyMDEyMDE0NTda&#xa;MA8xDTALBgNVBAMMBHA1MjEwgZswEAYHKoZIzj0CAQYFK4EEACMDgYYABAAhYnal&#xa;PXNMA+AaTYkyIJMmFpsQBNR6wcaT8zpResa76Bg2ixJsmy1wFxmhG4sghu2jQFCv&#xa;CiqgboFlNWusSCOJzwGDBTUjyZRHHw9yliDy3pa3H9wiJvfBqDLLqwJGeG0dGAqD&#xa;iLn8hokQFs4Ku5triCJaHKQQUNWLsH1A1otf1h45haNTMFEwHQYDVR0OBBYEFAwn&#xa;ODmXvl+QmvNIc4cJmtvpx1bIMB8GA1UdIwQYMBaAFAwnODmXvl+QmvNIc4cJmtvp&#xa;x1bIMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwQDgYsAMIGHAkEqvA8w7GRi&#xa;yoBo/YcdJb6aIGQlqrM1XMjltMs0NFlFJqtTSUX2i/MyHebfxJWhIby6X33p73ck&#xa;OM21mCAyh9SD5QJCAWULLDzs7n0dCAftOmwG4MYrQl5ZQ00nae8HyBeGOv/6VBhD&#xa;JbnSx4zo4vePbosY5PMtCl1pag+XRPiigC/cIWto&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+<port protocol="tcp" portid="8080"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http-proxy" method="table" conf="3"/></port>
+</ports>
+</host>
+<host starttime="1796810400" endtime="1796810410"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.21" addrtype="ipv4"/>
+<hostnames>
+<hostname name="multi.example.test" type="user"/>
+</hostnames>
+<ports><port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="https" method="table" conf="3"/><script id="ssl-enum-ciphers" output="&#xa;  TLSv1.3: ..."><table key="TLSv1.3">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp384r1</elem>
+<elem key="name">TLS_AKE_WITH_AES_256_GCM_SHA384</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<elem key="cipher preference">server</elem>
+</table>
+<elem key="least strength">A</elem>
+</script></port>
+</ports>
+</host>
+<host starttime="1796810400" endtime="1796810410"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.22" addrtype="ipv4"/>
+<hostnames>
+<hostname name="multi.example.test" type="user"/>
+</hostnames>
+<ports><port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="https" method="table" conf="3"/></port>
+</ports>
+</host>
+<host starttime="1796810400" endtime="1796812200" timedout="true"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.40" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+</host>
+<host><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="192.0.2.50" addrtype="ipv4"/>
+</host>
+<runstats><finished time="1796812200" timestr="Wed Dec  9 10:30:00 2026" summary="Nmap done at Wed Dec  9 10:30:00 2026; 7 IP addresses (5 hosts up) scanned in 1800.00 seconds" elapsed="1800.00" exit="success"/><hosts up="5" down="2" total="7"/>
+</runstats>
+</nmaprun>

@@ -1,0 +1,26 @@
+[package]
+name = "nmap-to-cbom"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"          # the same as the main workspace
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# Pinned exactly: a parser change must always be a reviewed change.
+quick-xml = { version = "=0.42.0", default-features = false }
+
+# Its own workspace: the main workspace checks and the 12 published crates do not see it.
+[workspace]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The parser optimized in test builds too, so the tests over large inputs run fast; release
+# builds are not changed.
+[profile.dev.package.quick-xml]
+opt-level = 2

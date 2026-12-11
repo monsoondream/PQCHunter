@@ -5,7 +5,7 @@
 //! exchange names are in the shared table in `pqchunter-core`.
 
 use pqchunter_core::advisory::{self as adv, Rule};
-use pqchunter_core::policy::{classify_list, Entry, Grade, Topic};
+use pqchunter_core::policy::{classify_list, known_names, unrated, Entry, Grade, Topic, Unrated};
 use pqchunter_core::{classify_key_exchange_groups, ListDialect, RiskAssessment, RiskCategory, Verdict};
 use pqchunter_rulepack::openssh;
 use pqchunter_rulepack::v2::Value;
@@ -163,19 +163,140 @@ pub const SIGNATURE_TOPIC: Topic =
 /// kind of value a keyword holds is in the OpenSSH rule pack.
 pub fn rate(keyword: &str, value: &str) -> Option<RiskAssessment> {
     let (_, setting) = openssh::active().setting(keyword)?;
-    let topic = match setting.value {
-        Value::SshProtocol => return Some(rate_protocol(value)),
-        Value::SshKeyExchange => return Some(classify_key_exchange_groups(value, ListDialect::OpenSsh)),
-        Value::SshCiphers => &CIPHER_TOPIC,
-        Value::SshMacs => &MAC_TOPIC,
-        Value::SshHostKeyAlgorithms | Value::SshSignatures => &SIGNATURE_TOPIC,
-        Value::NotRated => return Some(RiskAssessment::not_rated(setting.why.as_deref().unwrap_or_default())),
-        _ => return None,
-    };
+    match &setting.value {
+        Value::SshProtocol => Some(rate_protocol(value)),
+        Value::NotRated => Some(RiskAssessment::not_rated(setting.why.as_deref().unwrap_or_default())),
+        v => Some(rate_list(v, topic_of(v)?, value)),
+    }
+}
+
+/// An algorithm list rated against its table; every list but key exchange gets the rule pack's
+/// notes about its names.
+fn rate_list(kind: &Value, topic: &Topic, value: &str) -> RiskAssessment {
+    if matches!(kind, Value::SshKeyExchange) {
+        return classify_key_exchange_groups(value, ListDialect::OpenSsh);
+    }
     let mut risk = classify_list(value, ListDialect::OpenSsh, topic);
     let names: Vec<&str> = value.split(',').map(|n| n.trim().trim_start_matches(['+', '-', '^'])).collect();
     add_notes(&mut risk, &names);
-    Some(risk)
+    risk
+}
+
+/// The table a list kind is checked against; `None` for any other kind of value.
+fn topic_of(value: &Value) -> Option<&'static Topic> {
+    match value {
+        Value::SshKeyExchange => Some(&pqchunter_core::KEY_EXCHANGE),
+        Value::SshCiphers => Some(&CIPHER_TOPIC),
+        Value::SshMacs => Some(&MAC_TOPIC),
+        Value::SshHostKeyAlgorithms | Value::SshSignatures => Some(&SIGNATURE_TOPIC),
+        _ => None,
+    }
+}
+
+/// The four algorithm lists of an SSH server's KEXINIT message (RFC 4253 section 7.1), each
+/// with the sshd_config keyword it is rated like. Ciphers and MACs are sent once per direction.
+pub const KEXINIT_LISTS: [(&str, &str); 4] = [
+    ("kex_algorithms", "kexalgorithms"),
+    ("server_host_key_algorithms", "hostkeyalgorithms"),
+    ("encryption_algorithms", "ciphers"),
+    ("mac_algorithms", "macs"),
+];
+
+/// Positions of the key exchange, host key, cipher and MAC lists in `KEXINIT_LISTS`.
+pub const KEX_LIST: usize = 0;
+pub const HOST_KEY_LIST: usize = 1;
+pub const CIPHER_LIST: usize = 2;
+pub const MAC_LIST: usize = 3;
+
+/// The direction suffixes of the cipher and MAC field names.
+pub const DIRECTIONS: [&str; 2] = ["_client_to_server", "_server_to_client"];
+
+/// Names a server puts in its key exchange list to announce protocol extensions (RFC 8308
+/// ext-info, OpenSSH strict key exchange, Dropbear's first-guess flag); not key exchange methods.
+const KEXINIT_MARKERS: [&str; 5] = [
+    "ext-info-s",
+    "ext-info-c",
+    "kex-strict-s-v00@openssh.com",
+    "kex-strict-c-v00@openssh.com",
+    "kexguess2@matt.ucc.asn.au",
+];
+
+/// Ciphers with built-in integrity: with one of them OpenSSH uses no MAC (kex.c: "ignore mac
+/// for authenticated encryption").
+const AEAD_CIPHERS: [&str; 3] = ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"];
+
+const HOST_CERT_WHY: &str = "the server proves who it is with a host certificate; the key and signature \
+    of the CA that signed it are not in this list, so it is not rated.";
+
+const KEYWORD_NOT_RATED: &str = "the rule pack in use does not rate this keyword as an algorithm list, \
+    so this SSH list is not rated.";
+
+/// Which of `KEXINIT_LISTS` a field gives, and for which directions (bit 0 client to server, bit 1
+/// server to client; a field without a direction gives both). `None` for any other field, such as
+/// compression, languages, or a direction on the key exchange or host key list.
+pub fn kexinit_field(name: &str) -> Option<(usize, u8)> {
+    KEXINIT_LISTS.iter().enumerate().find_map(|(i, (field, _))| {
+        let rest = name.strip_prefix(field)?;
+        if rest.is_empty() {
+            return Some((i, 0b11));
+        }
+        // Only the cipher and MAC lists are sent once per direction.
+        let d = DIRECTIONS.iter().position(|s| *s == rest).filter(|_| i == CIPHER_LIST || i == MAC_LIST)?;
+        Some((i, 1 << d))
+    })
+}
+
+/// The names of a list a server sent, without blanks or empty entries.
+fn list_names(names: &str) -> impl Iterator<Item = &str> {
+    names.split(',').map(str::trim).filter(|n| !n.is_empty())
+}
+
+/// Rating of a whole list a server sent, like the same sshd_config keyword. Extension names are
+/// left out first. A server sends only names it supports, so a known FAIL decides even when other
+/// names are unknown; without a FAIL, an unknown name or a host certificate gives NOT RATED.
+/// NOT RATED when the rule pack in use does not rate the keyword.
+pub fn rate_kexinit(keyword: &str, names: &str) -> RiskAssessment {
+    let Some((kind, topic)) = list_kind(keyword) else {
+        return RiskAssessment::not_rated(KEYWORD_NOT_RATED);
+    };
+    let offered = list_names(names).filter(|n| !KEXINIT_MARKERS.contains(n));
+    let (known, unknown) = known_names(offered, ListDialect::OpenSsh, topic);
+    kexinit_verdict(keyword, names, rate_list(kind, topic, &known.join(",")), unknown)
+}
+
+/// The kind of value of a keyword and its table; `None` when the rule pack in use does not rate
+/// the keyword as an algorithm list.
+fn list_kind(keyword: &str) -> Option<(&'static Value, &'static Topic)> {
+    let (_, setting) = openssh::active().setting(keyword)?;
+    Some((&setting.value, topic_of(&setting.value)?))
+}
+
+/// The final verdict of a server list from the rating of its known names: a FAIL decides; else an
+/// unknown name, then a host certificate (on the host key list), gives NOT RATED.
+fn kexinit_verdict(keyword: &str, names: &str, risk: RiskAssessment, unknown: Option<&str>) -> RiskAssessment {
+    if risk.verdict == Verdict::Fail {
+        return risk;
+    }
+    if let Some(name) = unknown {
+        return unrated(Unrated::UnknownName(name));
+    }
+    let host_keys = keyword == KEXINIT_LISTS[HOST_KEY_LIST].1;
+    if host_keys && list_names(names).any(|n| n.contains("-cert")) {
+        return RiskAssessment::not_rated(HOST_CERT_WHY);
+    }
+    risk
+}
+
+/// Whether a MAC from the MAC list can be used with this cipher list (one direction):
+/// `Some(true)` when a known cipher without built-in integrity is offered, `Some(false)` when every
+/// cipher has it, `None` when unknown names leave it open or the list is empty.
+pub fn mac_used(ciphers: &str) -> Option<bool> {
+    let aead = |n: &str| AEAD_CIPHERS.contains(&n);
+    if list_names(ciphers).any(|n| !aead(n) && CIPHER_TOPIC.find(n, ListDialect::OpenSsh).is_some()) {
+        return Some(true);
+    }
+    let mut names = list_names(ciphers).peekable();
+    (names.peek().is_some() && names.all(aead)).then_some(false)
 }
 
 /// Adds the rule pack's notes about any of `names` (an algorithm list, or a host key type).
@@ -310,6 +431,292 @@ mod tests {
         ] {
             assert_eq!(v(k, "ecdsa-sha2-nistp384-cert-v01@openssh.com"), Verdict::Interim, "{k}");
         }
+    }
+
+    // The kex list nmap 7.94 saw on a real OpenSSH server, with the two extension names it sends.
+    const SEEN_KEX: &str = "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,\
+        curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
+        ext-info-s,kex-strict-s-v00@openssh.com";
+
+    const UNKNOWN_FOO: &str = "NOT RATED: 'foo' is not in the scanner's checked list of names, so this setting is \
+        not rated. If it is a real algorithm, please report it so it can be added from its standard.";
+
+    fn not_rated_text(why: &str) -> String {
+        format!("NOT RATED: {why}")
+    }
+
+    #[test]
+    fn kexinit_texts_are_exact() {
+        assert_eq!(
+            HOST_CERT_WHY,
+            "the server proves who it is with a host certificate; the key and signature of the CA that signed it \
+             are not in this list, so it is not rated."
+        );
+        assert_eq!(
+            KEYWORD_NOT_RATED,
+            "the rule pack in use does not rate this keyword as an algorithm list, so this SSH list is not rated."
+        );
+        assert_eq!(
+            RSA_WHY,
+            "RSA needs at least a 3072-bit key (Table II); the key size is not part of the algorithm name, so it is not rated."
+        );
+    }
+
+    #[test]
+    fn kexinit_lists_match_the_tables_and_the_rule_pack() {
+        // Every AEAD cipher is in the cipher table, and every list keyword is one the rule pack rates.
+        for c in AEAD_CIPHERS {
+            assert!(CIPHER_TOPIC.find(c, ListDialect::OpenSsh).is_some(), "{c}");
+        }
+        for (_, keyword) in KEXINIT_LISTS {
+            assert!(is_rated(keyword), "{keyword}");
+            assert!(rate(keyword, "x").is_some(), "{keyword}");
+        }
+        let positions = [KEX_LIST, HOST_KEY_LIST, CIPHER_LIST, MAC_LIST].map(|i| KEXINIT_LISTS[i].1);
+        assert_eq!(positions, ["kexalgorithms", "hostkeyalgorithms", "ciphers", "macs"]);
+    }
+
+    #[test]
+    fn kexinit_field_names() {
+        assert_eq!(kexinit_field("kex_algorithms"), Some((0, 0b11)));
+        assert_eq!(kexinit_field("server_host_key_algorithms"), Some((1, 0b11)));
+        assert_eq!(kexinit_field("encryption_algorithms"), Some((2, 0b11)));
+        assert_eq!(kexinit_field("mac_algorithms"), Some((3, 0b11)));
+        assert_eq!(kexinit_field("encryption_algorithms_client_to_server"), Some((2, 0b01)));
+        assert_eq!(kexinit_field("encryption_algorithms_server_to_client"), Some((2, 0b10)));
+        assert_eq!(kexinit_field("mac_algorithms_client_to_server"), Some((3, 0b01)));
+        assert_eq!(kexinit_field("mac_algorithms_server_to_client"), Some((3, 0b10)));
+        // Key exchange and host keys are one list each: a direction suffix makes an unknown field.
+        for name in [
+            "kex_algorithms_client_to_server",
+            "kex_algorithms_server_to_client",
+            "server_host_key_algorithms_client_to_server",
+            "server_host_key_algorithms_server_to_client",
+            "compression_algorithms",
+            "compression_algorithms_client_to_server",
+            "compression_algorithms_server_to_client",
+            "languages_client_to_server",
+            "languages_server_to_client",
+            "",
+            "encryption_algorithms_",
+            "encryption_algorithms_client_to_server_x",
+            "xencryption_algorithms",
+            "Encryption_Algorithms",
+            "mac_algorithms_both",
+            "ciphers",
+            "macs",
+        ] {
+            assert_eq!(kexinit_field(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn topic_of_each_value_kind() {
+        fn names(t: &Topic) -> Vec<&'static str> {
+            t.table.iter().map(|e| e.name).collect()
+        }
+        let pairs = [
+            (Value::SshKeyExchange, &pqchunter_core::KEY_EXCHANGE),
+            (Value::SshCiphers, &CIPHER_TOPIC),
+            (Value::SshMacs, &MAC_TOPIC),
+            (Value::SshHostKeyAlgorithms, &SIGNATURE_TOPIC),
+            (Value::SshSignatures, &SIGNATURE_TOPIC),
+        ];
+        for (value, want) in pairs {
+            let got = topic_of(&value).unwrap_or_else(|| panic!("{value:?}"));
+            assert_eq!(names(got), names(want), "{value:?}");
+            assert_eq!(got.advice.target, want.advice.target, "{value:?}");
+        }
+        for value in [
+            Value::PostfixProtocols,
+            Value::NotRated,
+            Value::SshProtocol,
+            Value::SshHostKey,
+            Value::SshHostCertificate,
+            Value::SshRevokedKeys,
+            Value::SshCaKeys,
+            Value::SshRequiredRsaSize,
+        ] {
+            assert!(topic_of(&value).is_none(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_list_of_known_names_rates_like_the_same_sshd_config_line() {
+        let cases = [
+            ("kexalgorithms", "ecdh-sha2-nistp384,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"),
+            ("kexalgorithms", "curve25519-sha256,ecdh-sha2-nistp384"),
+            ("kexalgorithms", "ecdh-sha2-nistp521"),
+            ("hostkeyalgorithms", "ecdsa-sha2-nistp384,ssh-mldsa87-p384"),
+            ("hostkeyalgorithms", "ecdsa-sha2-nistp384,rsa-sha2-512"),
+            ("hostkeyalgorithms", "ssh-ed25519,rsa-sha2-512,ecdsa-sha2-nistp256"),
+            ("ciphers", "aes256-gcm@openssh.com,aes256-ctr"),
+            ("ciphers", "aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes128-ctr"),
+            ("macs", "hmac-sha2-512-etm@openssh.com,hmac-sha2-512"),
+            ("macs", "hmac-sha2-512,hmac-sha1"),
+            ("macs", "hmac-sha2-512-96"),
+        ];
+        for (keyword, list) in cases {
+            assert_eq!(rate_kexinit(keyword, list), rate(keyword, list).unwrap(), "{keyword} {list}");
+        }
+    }
+
+    #[test]
+    fn the_seen_kex_list_fails_on_sntrup_with_the_markers_left_out() {
+        let r = rate_kexinit("kexalgorithms", SEEN_KEX);
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert!(r.rationale.contains("Decided by: sntrup761x25519-sha512."), "{}", r.rationale);
+        assert!(!r.rationale.contains("ext-info") && !r.rationale.contains("kex-strict"), "{}", r.rationale);
+        let without = SEEN_KEX.replace(",ext-info-s,kex-strict-s-v00@openssh.com", "");
+        assert_eq!(r, rate("kexalgorithms", &without).unwrap());
+        // A key exchange row gets no rule-pack notes, as in a file scan.
+        assert!(r.facts.is_empty());
+    }
+
+    #[test]
+    fn every_marker_is_left_out_of_a_kex_list() {
+        let base = rate("kexalgorithms", "ecdh-sha2-nistp384").unwrap();
+        assert_eq!(base.verdict, Verdict::Interim);
+        for m in KEXINIT_MARKERS {
+            for list in [format!("ecdh-sha2-nistp384,{m}"), format!("{m},ecdh-sha2-nistp384")] {
+                assert_eq!(rate_kexinit("kexalgorithms", &list), base, "{list}");
+            }
+        }
+        let all = format!("ecdh-sha2-nistp384,{}", KEXINIT_MARKERS.join(","));
+        assert_eq!(rate_kexinit("kexalgorithms", &all), base);
+        assert_eq!(rate_kexinit("kexalgorithms", "ecdh-sha2-nistp384,kexguess2@matt.ucc.asn.au"), base);
+        // In an sshd_config file the markers are wrong, so they stay unknown there.
+        for m in KEXINIT_MARKERS {
+            assert_eq!(v("kexalgorithms", m), Verdict::NotRated, "{m}");
+        }
+    }
+
+    #[test]
+    fn empty_lists() {
+        for (_, keyword) in KEXINIT_LISTS {
+            assert_eq!(rate_kexinit(keyword, ""), rate(keyword, "").unwrap(), "{keyword}");
+            assert_eq!(rate_kexinit(keyword, "").verdict, Verdict::NotRated, "{keyword}");
+        }
+        // A kex list of markers only is empty once they are left out.
+        let only = KEXINIT_MARKERS.join(",");
+        assert_eq!(rate_kexinit("kexalgorithms", &only), rate("kexalgorithms", "").unwrap());
+        assert_eq!(
+            rate_kexinit("kexalgorithms", &only).rationale,
+            "NOT RATED: no name could be read from this setting, so it is not rated."
+        );
+    }
+
+    #[test]
+    fn a_known_fail_decides_even_with_unknown_names() {
+        let r = rate_kexinit("hostkeyalgorithms", "foo,ssh-rsa");
+        assert_eq!(r.verdict, Verdict::Fail);
+        assert_eq!(r, rate("hostkeyalgorithms", "ssh-rsa").unwrap());
+        let r = rate_kexinit("kexalgorithms", "foo,curve25519-sha256,ecdh-sha2-nistp384,bar");
+        assert_eq!(r, rate("kexalgorithms", "curve25519-sha256,ecdh-sha2-nistp384").unwrap());
+        assert_eq!(r.verdict, Verdict::Fail);
+        let r = rate_kexinit("ciphers", "aes256-ctr,foo,aes128-ctr");
+        assert_eq!(r, rate("ciphers", "aes256-ctr,aes128-ctr").unwrap());
+        let r = rate_kexinit("macs", "hmac-sha1,foo");
+        assert_eq!(r, rate("macs", "hmac-sha1").unwrap());
+    }
+
+    #[test]
+    fn an_unknown_name_without_a_fail_is_not_rated() {
+        let unknown = rate("ciphers", "foo").unwrap();
+        assert_eq!(unknown.rationale, UNKNOWN_FOO);
+        for (keyword, list) in [
+            ("hostkeyalgorithms", "ecdsa-sha2-nistp384,foo"),
+            ("kexalgorithms", "ecdh-sha2-nistp384,foo,bar"),
+            ("kexalgorithms", "ecdh-sha2-nistp521,foo"),
+            ("ciphers", "aes256-ctr,foo"),
+            ("macs", "foo,hmac-sha2-512"),
+            ("macs", "hmac-sha2-512-96,foo"),
+            ("ciphers", "foo"),
+        ] {
+            let r = rate_kexinit(keyword, list);
+            assert_eq!(r.verdict, Verdict::NotRated, "{keyword} {list}");
+            assert_eq!(r.rationale, UNKNOWN_FOO, "{keyword} {list}");
+            assert_eq!(r, rate(keyword, "foo").unwrap(), "{keyword} {list}");
+        }
+        // The first unknown name is the one named.
+        let r = rate_kexinit("ciphers", "bar,aes256-ctr,foo");
+        assert!(r.rationale.starts_with("NOT RATED: 'bar' is not"), "{}", r.rationale);
+        // An unknown name is named even when a host certificate is listed too.
+        let r = rate_kexinit("hostkeyalgorithms", "ecdsa-sha2-nistp384-cert-v01@openssh.com,foo");
+        assert_eq!(r.rationale, UNKNOWN_FOO);
+    }
+
+    #[test]
+    fn host_key_certificates() {
+        let why = not_rated_text(HOST_CERT_WHY);
+        for list in [
+            "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp384,ecdsa-sha2-nistp384-cert-v01@openssh.com",
+            "ssh-mldsa87-p384-cert,ecdsa-sha2-nistp384",
+            "ecdsa-sha2-nistp384-cert-v01@openssh.com,rsa-sha2-512",
+            "ecdsa-sha2-nistp384-cert-v01@openssh.com,ext-info-s",
+        ] {
+            let r = rate_kexinit("hostkeyalgorithms", list);
+            assert_eq!(r.verdict, Verdict::NotRated, "{list}");
+            assert_eq!(r.rationale, why, "{list}");
+        }
+        // A FAIL decides even with a certificate.
+        for list in ["ssh-rsa-cert-v01@openssh.com", "ecdsa-sha2-nistp384-cert-v01@openssh.com,ssh-ed25519"] {
+            let r = rate_kexinit("hostkeyalgorithms", list);
+            assert_eq!(r.verdict, Verdict::Fail, "{list}");
+            assert_eq!(r, rate("hostkeyalgorithms", list).unwrap(), "{list}");
+        }
+        // Only the host key list is about the server's own certificate.
+        let r = rate_kexinit("casignaturealgorithms", "ecdsa-sha2-nistp384-cert-v01@openssh.com");
+        assert_eq!(r, rate("casignaturealgorithms", "ecdsa-sha2-nistp384-cert-v01@openssh.com").unwrap());
+        assert_eq!(r.verdict, Verdict::Interim);
+    }
+
+    #[test]
+    fn host_key_rows_keep_rule_pack_notes() {
+        let r = rate_kexinit("hostkeyalgorithms", "ecdsa-sha2-nistp384,ssh-mldsa87-p384,ext-info-s");
+        assert_eq!(r.verdict, Verdict::Interim);
+        assert!(r.rationale.contains("About ssh-mldsa87-p384"), "{}", r.rationale);
+        assert!(!r.facts.is_empty());
+        assert_eq!(r, rate("hostkeyalgorithms", "ecdsa-sha2-nistp384,ssh-mldsa87-p384").unwrap());
+    }
+
+    #[test]
+    fn a_keyword_the_rule_pack_does_not_rate_as_a_list() {
+        let why = not_rated_text(KEYWORD_NOT_RATED);
+        for keyword in ["nosuchkeyword", "port", "protocol", "hostkey", "requiredrsasize", "", "Ciphers"] {
+            let r = rate_kexinit(keyword, "aes256-ctr");
+            assert_eq!(r.verdict, Verdict::NotRated, "{keyword}");
+            assert_eq!(r.rationale, why, "{keyword}");
+        }
+    }
+
+    #[test]
+    fn both_directions_rate_alike() {
+        // The two cipher (or MAC) lists of one server are rated on their own, each like the keyword.
+        let to_server = rate_kexinit("ciphers", "aes256-gcm@openssh.com,aes256-ctr");
+        let to_client = rate_kexinit("ciphers", "aes256-gcm@openssh.com,aes128-ctr");
+        assert_eq!((to_server.verdict, to_client.verdict), (Verdict::Pass, Verdict::Fail));
+        let (i, both) = kexinit_field("encryption_algorithms").unwrap();
+        let (j, one) = kexinit_field("encryption_algorithms_client_to_server").unwrap();
+        let (k, other) = kexinit_field("encryption_algorithms_server_to_client").unwrap();
+        assert_eq!((i, j, k), (2, 2, 2));
+        assert_eq!(one | other, both);
+        assert_eq!(one & other, 0);
+        assert_eq!(KEXINIT_LISTS[i].1, "ciphers");
+    }
+
+    #[test]
+    fn macs_are_used_only_with_a_cipher_without_built_in_integrity() {
+        assert_eq!(mac_used("aes256-gcm@openssh.com"), Some(false));
+        assert_eq!(mac_used("aes256-gcm@openssh.com,aes128-gcm@openssh.com,chacha20-poly1305@openssh.com"), Some(false));
+        assert_eq!(mac_used("aes256-gcm@openssh.com,aes256-ctr"), Some(true));
+        assert_eq!(mac_used("aes256-ctr"), Some(true));
+        assert_eq!(mac_used("arcfour"), Some(true));
+        assert_eq!(mac_used("foo,aes256-ctr"), Some(true));
+        assert_eq!(mac_used("aes256-gcm@openssh.com,foo"), None);
+        assert_eq!(mac_used("foo"), None);
+        assert_eq!(mac_used(""), None);
     }
 
     #[test]

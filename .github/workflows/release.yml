@@ -9,6 +9,7 @@
 #   .sigstore.json   keyless cosign signature bundle (no long-lived key; logged publicly)
 #   a GitHub build provenance (SLSA) attestation: gh attestation verify ... --repo monsoondream/PQCHunter
 # The release is created as a draft: check it, then publish it on GitHub.
+# The checksum, signing, provenance and release steps are in .github/actions/sign-release.
 name: Release
 
 on:
@@ -86,35 +87,13 @@ jobs:
       id-token: write      # keyless signing (cosign) and attestations
       attestations: write  # build provenance
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # The signing steps live in a shared action (also used by converters.yml); a local
+      # action is read from the checkout, so the repository is checked out first.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sign-release
         with:
           pattern: pqchunter-*
-          path: dist
-          merge-multiple: true
-      - name: Checksums
-        working-directory: dist
-        run: |
-          for f in *.sha256; do sha256sum -c "$f"; done
-          sha256sum pqchunter-*.tar.gz > SHA256SUMS
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Sign with cosign (keyless)
-        working-directory: dist
-        run: |
-          for f in pqchunter-*.tar.gz; do
-            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
-            cosign verify-blob --bundle "$f.sigstore.json" \
-              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
-          done
-      - name: Build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/pqchunter-*.tar.gz
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "PQCHunter $GITHUB_REF_NAME" \
-            --notes "Install: see docs/guides/install.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
+          title: PQCHunter ${{ github.ref_name }}
+          publish: true

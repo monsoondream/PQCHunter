@@ -1,0 +1,1 @@
+{"bomFormat":"CycloneDX","specVersion":"1.7","services":[{"bom-ref":"C:\\x\u001b[31m","endpoints":["/etc/passwd"]}],"components":[{"type":"cryptographic-asset","bom-ref":"t","cryptoProperties":{"assetType":"protocol","protocolProperties":{"type":"tls","version":"1.3"}}}],"dependencies":[{"ref":"C:\\x\u001b[31m","dependsOn":["t"]}]}
