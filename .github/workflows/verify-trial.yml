@@ -1,0 +1,64 @@
+# One-off trial: does the proof of `seen` (scripts/verify.sh) run on a GitHub runner, and
+# with which sandbox? Runs only on pushes to the scratch branch try/verify-ci; the branch is
+# deleted after the trial and this file never goes to develop or main.
+#
+# Two jobs side by side:
+#   as-is  the runner as GitHub gives it;
+#   bwrap  with bubblewrap installed and unprivileged user namespaces allowed on this
+#          throwaway runner (Ubuntu 24.04 restricts them through AppArmor).
+# Each job writes the sandbox Anneal used as a notice, readable on the run's summary page.
+name: Verify trial
+
+on:
+  push:
+    branches: [try/verify-ci]
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.100.1"
+  ANNEAL_VERSION: "0.2.0-alpha.16"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Proof of seen (${{ matrix.setup }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [as-is, bwrap]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: Allow bubblewrap (bwrap only)
+        if: matrix.setup == 'bwrap'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: What the runner offers
+        run: |
+          echo "kernel: $(uname -r)"
+          echo "apparmor_restrict_unprivileged_userns: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo none)"
+          echo "unprivileged_userns_clone: $(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo none)"
+          echo "bwrap: $(command -v bwrap || echo none)"
+      - name: Install Anneal
+        run: cargo install --locked "cargo-anneal@=$ANNEAL_VERSION" && cargo anneal setup
+      - name: One proof run, to see the sandbox
+        run: |
+          r="$RUNNER_TEMP/receipt.json"
+          cargo anneal verify --manifest-path crates/pqchunter-core/Cargo.toml --no-default-features \
+            --proof-dir verify/seen --select "$(head -n 1 verify/seen/select)" --receipt-out "$r" || true
+          if [ -f "$r" ]; then
+            echo "::notice title=${{ matrix.setup }}::status=$(jq -r .status "$r") sandbox=$(jq -r '.elaboration_sandbox // "none"' "$r") phase=$(jq -r '.phase // "-"' "$r")"
+          else
+            echo "::notice title=${{ matrix.setup }}::no receipt (Anneal stopped before writing one)"
+          fi
+      - name: scripts/verify.sh seen
+        run: scripts/verify.sh seen
