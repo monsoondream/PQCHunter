@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 22:20:39 2026 as: nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -p 8445 -oX cnsa1-scan.xml 192.0.2.10 -->
+<nmaprun scanner="nmap" args="nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -p 8445 -oX cnsa1-scan.xml 192.0.2.10" start="1796835039" startstr="Wed Dec  9 22:20:39 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="8445"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<hosthint><status state="up" reason="unknown-response" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<host starttime="1796835039" endtime="1796835091"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><port protocol="tcp" portid="8445"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="OpenSSL s_server -www httpd" extrainfo="command line: s_server -www -accept 8445 -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384 -groups secp384r1 -cert cert.pem -key key.pem" tunnel="ssl" method="probed" conf="10"><cpe>cpe:/a:openssl:openssl</cpe></service><script id="http-trane-info" output="Problem with XML parsing of /evox/about"/><script id="ssl-cert" output="Subject: commonName=cnsa1-p384&#xa;Issuer: commonName=cnsa1-p384&#xa;Public Key type: ec&#xa;Public Key bits: 384&#xa;Signature Algorithm: ecdsa-with-SHA384&#xa;Not valid before: 2026-12-09T16:49:54&#xa;Not valid after:  2036-12-06T16:49:54&#xa;MD5:   4422:d896:5123:b08c:64c6:e080:9c7d:7022&#xa;SHA-1: 5a2f:64d8:9107:c032:6268:1c6e:2327:ece3:14ff:d00b"><table key="subject">
+<elem key="commonName">cnsa1-p384</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">cnsa1-p384</elem>
+</table>
+<table key="pubkey">
+<elem key="type">ec</elem>
+<elem key="bits">384</elem>
+<table key="ecdhparams">
+<table key="curve_params">
+<elem key="ec_curve_type">namedcurve</elem>
+<elem key="curve">secp384r1</elem>
+</table>
+</table>
+</table>
+<table key="extensions">
+<table>
+<elem key="name">X509v3 Subject Key Identifier</elem>
+<elem key="value">96:F0:F0:01:FD:33:96:E0:C6:C6:C1:93:99:10:5F:D9:A7:73:17:FB</elem>
+</table>
+<table>
+<elem key="name">X509v3 Authority Key Identifier</elem>
+<elem key="value">96:F0:F0:01:FD:33:96:E0:C6:C6:C1:93:99:10:5F:D9:A7:73:17:FB</elem>
+</table>
+<table>
+<elem key="name">X509v3 Basic Constraints</elem>
+<elem key="value">CA:TRUE</elem>
+<elem key="critical">true</elem>
+</table>
+</table>
+<elem key="sig_algo">ecdsa-with-SHA384</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-09T16:49:54</elem>
+<elem key="notAfter">2036-12-06T16:49:54</elem>
+</table>
+<elem key="md5">4422d8965123b08c64c6e0809c7d7022</elem>
+<elem key="sha1">5a2f64d89107c03262681c6e2327ece314ffd00b</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIBuzCCAUKgAwIBAgIUbM1q2SAtMo8NFr15+mhH21qWGwIwCgYIKoZIzj0EAwMw&#xa;FTETMBEGA1UEAwwKY25zYTEtcDM4NDAeFw0yNjEyMDkxNjQ5NTRaFw0zNjEyMDYx&#xa;NjQ5NTRaMBUxEzARBgNVBAMMCmNuc2ExLXAzODQwdjAQBgcqhkjOPQIBBgUrgQQA&#xa;IgNiAASEtqcM430U00h3GpwEXU11Crmis2yOUWnKwl/33gQlVpTTtT2oXxGnDa8+&#xa;bvLCopJHH08ojgaXT2xPVuBT2h/nOkE4JfgvC5e6eAIIczIJEb7TD86fmslHpxKD&#xa;B9GM+OyjUzBRMB0GA1UdDgQWBBSW8PAB/TOW4MbGwZOZEF/Zp3MX+zAfBgNVHSME&#xa;GDAWgBSW8PAB/TOW4MbGwZOZEF/Zp3MX+zAPBgNVHRMBAf8EBTADAQH/MAoGCCqG&#xa;SM49BAMDA2cAMGQCMHmoskHkP0aVoGrTS29PSIhQ3DJkgensBlAv2IRkDJaenoJs&#xa;HRvWpTLklL7xxiTNUgIwYloMtjiFVgOnD0mdXFPRGIGycjK5g2r9ClhtiuQKuWaL&#xa;n29WYhp+OOWFQWH6t8XW&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script><script id="ssl-enum-ciphers" output="&#xa;  TLSv1.2: &#xa;    ciphers: &#xa;      TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 (secp384r1) - A&#xa;    compressors: &#xa;      NULL&#xa;    cipher preference: indeterminate&#xa;    cipher preference error: Too few ciphers supported&#xa;  least strength: A"><table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp384r1</elem>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">indeterminate</elem>
+<elem key="cipher preference error">Too few ciphers supported</elem>
+</table>
+<elem key="least strength">A</elem>
+</script></port>
+</ports>
+<times srtt="82" rttvar="3768" to="100000"/>
+</host>
+<runstats><finished time="1796835091" timestr="Wed Dec  9 22:21:31 2026" summary="Nmap done at Wed Dec  9 22:21:31 2026; 1 IP address (1 host up) scanned in 52.47 seconds" elapsed="52.47" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

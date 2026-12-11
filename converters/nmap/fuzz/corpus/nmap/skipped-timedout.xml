@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 10:00:00 2026 as: nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99 -->
+<nmaprun scanner="nmap" args="nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99" start="1796810400" startstr="Wed Dec  9 10:00:00 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1000" services="1-1000"/>
+<verbose level="1"/>
+<debugging level="0"/>
+<target specification="2001:db8::99" status="skipped" reason="invalid"/>
+<host starttime="1796810400" endtime="1796812200" timedout="true"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.40" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+</host>
+<host><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="192.0.2.50" addrtype="ipv4"/>
+</host>
+<runstats><finished time="1796812200" timestr="Wed Dec  9 10:30:00 2026" summary="Nmap done at Wed Dec  9 10:30:00 2026; 7 IP addresses (5 hosts up) scanned in 1800.00 seconds" elapsed="1800.00" exit="success"/><hosts up="5" down="2" total="7"/>
+</runstats>
+</nmaprun>

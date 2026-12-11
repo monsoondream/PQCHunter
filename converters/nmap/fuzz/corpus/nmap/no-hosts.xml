@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 10:00:00 2026 as: nmap -Pn -sT -sV -p 22,443 -oX no-hosts.xml 192.0.2.10 -->
+<nmaprun scanner="nmap" args="nmap -Pn -sT -sV -p 22,443 -oX no-hosts.xml 192.0.2.10" start="1796810400" startstr="Wed Dec  9 10:00:00 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="2" services="22,443"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1796810400" endtime="1796810401"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="2">
+<extrareasons reason="conn-refused" count="2" proto="tcp" ports="22,443"/>
+</extraports>
+</ports>
+<times srtt="120" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1796810401" timestr="Wed Dec  9 10:00:01 2026" summary="Nmap done at Wed Dec  9 10:00:01 2026; 1 IP address (1 host up) scanned in 0.52 seconds" elapsed="0.52" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

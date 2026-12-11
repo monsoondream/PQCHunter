@@ -1,0 +1,464 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-1-ssh",
+      "name": "SSH 2.0",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "version": "2.0"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:ssh:kex_algorithms",
+          "value": "mlkem768x25519-sha256,ecdh-sha2-nistp384,ext-info-s,kex-strict-s-v00@openssh.com"
+        },
+        {
+          "name": "pqchunter:ssh:server_host_key_algorithms",
+          "value": "ecdsa-sha2-nistp384,ssh-ed25519"
+        },
+        {
+          "name": "pqchunter:ssh:encryption_algorithms_client_to_server",
+          "value": "aes256-gcm@openssh.com,aes256-ctr"
+        },
+        {
+          "name": "pqchunter:ssh:encryption_algorithms_server_to_client",
+          "value": "aes256-gcm@openssh.com"
+        },
+        {
+          "name": "pqchunter:ssh:mac_algorithms",
+          "value": "hmac-sha2-512-etm@openssh.com,hmac-sha2-256"
+        },
+        {
+          "name": "pqchunter:ssh:compression_algorithms",
+          "value": "none"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-SSLv3",
+      "name": "SSLv3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "SSLv3",
+          "cipherSuites": [
+            {
+              "name": "TLS_RSA_WITH_AES_256_CBC_SHA"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "secp256r1"
+              ]
+            },
+            {
+              "name": "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384"
+            },
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp384r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-2-cert",
+      "name": "commonName=p384-root",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=p384-root",
+          "issuerName": "commonName=p384-root",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIBujCCAUCgAwIBAgIUV7TsGGFfqZaPIYouWYDJIiFo4mQwCgYIKoZIzj0EAwMw\u000aFDESMBAGA1UEAwwJcDM4NC1yb290MB4XDTI2MTIwNDIwMTQ1N1oXDTM2MTIwMTIw\u000aMTQ1N1owFDESMBAGA1UEAwwJcDM4NC1yb290MHYwEAYHKoZIzj0CAQYFK4EEACID\u000aYgAEUksp0S78kw0tq57q490sTkK28KVtvATAu1UnhqNmO60q49/yiU2xHsBgqqFW\u000a0wk0FUfjp2gbeA2RQhZ+ekM/yfoqz0V2hYoQKKXi+rRi2Y7+jU7le7bNbiIqcUdW\u000aDBSOo1MwUTAdBgNVHQ4EFgQUhl9zu/msMAQdpudRJKtDU7r6Ff8wHwYDVR0jBBgw\u000aFoAUhl9zu/msMAQdpudRJKtDU7r6Ff8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO\u000aPQQDAwNoADBlAjEA27nRfhSuY1C8mJ5iPF/nnNgyQ7pkISMEBMYspPCmkYn+N7zN\u000aHqyHeKwb5ZRWhcQWAjBDy56Eltu7O7lRxi4Jr5+Nq7OCPmg2ccEcrSdy2bsa1nBu\u000aMDQSqYpC7zuGboC4XMk=\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-tls-1.2",
+      "name": "TLS 1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "x25519"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-tls-1.3",
+      "name": "TLS 1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "X25519MLKEM768"
+              ]
+            },
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "tlsGroups": [
+                "x25519"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "tlsGroups": [
+                "x448"
+              ]
+            },
+            {
+              "name": "TLS_SHA384_SHA384",
+              "tlsGroups": [
+                "secp384r1"
+              ]
+            },
+            {
+              "name": "TLS_AKE_WITH_AES_256_GCM_SHA384-draft",
+              "tlsGroups": [
+                "secp384r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-4-cert",
+      "name": "commonName=ed25519",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=ed25519",
+          "issuerName": "commonName=ed25519",
+          "certificateFormat": "X.509"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-5-tls",
+      "name": "TLS",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-6-tls",
+      "name": "TLS",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-7-ssh",
+      "name": "SSH 1.99",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "version": "1.99"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-8-tls",
+      "name": "TLS",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-8-cert",
+      "name": "commonName=p521",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "commonName=p521",
+          "issuerName": "commonName=p521",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        {
+          "name": "pqchunter:pem",
+          "value": "-----BEGIN CERTIFICATE-----\u000aMIIB+jCCAVygAwIBAgIUMKFEJYdtPY3lcnUiCxLfYBSjfTEwCgYIKoZIzj0EAwQw\u000aDzENMAsGA1UEAwwEcDUyMTAeFw0yNjEyMDQyMDE0NTdaFw0zNjEyMDEyMDE0NTda\u000aMA8xDTALBgNVBAMMBHA1MjEwgZswEAYHKoZIzj0CAQYFK4EEACMDgYYABAAhYnal\u000aPXNMA+AaTYkyIJMmFpsQBNR6wcaT8zpResa76Bg2ixJsmy1wFxmhG4sghu2jQFCv\u000aCiqgboFlNWusSCOJzwGDBTUjyZRHHw9yliDy3pa3H9wiJvfBqDLLqwJGeG0dGAqD\u000aiLn8hokQFs4Ku5triCJaHKQQUNWLsH1A1otf1h45haNTMFEwHQYDVR0OBBYEFAwn\u000aODmXvl+QmvNIc4cJmtvpx1bIMB8GA1UdIwQYMBaAFAwnODmXvl+QmvNIc4cJmtvp\u000ax1bIMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwQDgYsAMIGHAkEqvA8w7GRi\u000ayoBo/YcdJb6aIGQlqrM1XMjltMs0NFlFJqtTSUX2i/MyHebfxJWhIby6X33p73ck\u000aOM21mCAyh9SD5QJCAWULLDzs7n0dCAftOmwG4MYrQl5ZQ00nae8HyBeGOv/6VBhD\u000aJbnSx4zo4vePbosY5PMtCl1pag+XRPiigC/cIWto\u000a-----END CERTIFICATE-----\u000a"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-10-tls-1.3",
+      "name": "TLS 1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "tlsGroups": [
+                "secp384r1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "svc-11-tls",
+      "name": "TLS",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      }
+    }
+  ],
+  "services": [
+    {
+      "bom-ref": "svc-1",
+      "name": "ssh",
+      "version": "OpenSSH 9.9p1",
+      "endpoints": [
+        "ssh://192.0.2.10:22",
+        "ssh://www.example.test:22"
+      ]
+    },
+    {
+      "bom-ref": "svc-2",
+      "name": "smtp",
+      "version": "Postfix smtpd",
+      "endpoints": [
+        "tls://192.0.2.10:25",
+        "tls://www.example.test:25"
+      ]
+    },
+    {
+      "bom-ref": "svc-3",
+      "name": "http",
+      "version": "nginx 1.26.0",
+      "endpoints": [
+        "tcp://192.0.2.10:80",
+        "tcp://www.example.test:80"
+      ]
+    },
+    {
+      "bom-ref": "svc-4",
+      "name": "http",
+      "version": "nginx 1.26.0",
+      "endpoints": [
+        "tls://192.0.2.10:443",
+        "tls://www.example.test:443"
+      ]
+    },
+    {
+      "bom-ref": "svc-5",
+      "name": "https-alt",
+      "endpoints": [
+        "tls://192.0.2.10:8444",
+        "tls://www.example.test:8444"
+      ]
+    },
+    {
+      "bom-ref": "svc-6",
+      "name": "unknown",
+      "endpoints": [
+        "tls://192.0.2.10:9443",
+        "tls://www.example.test:9443"
+      ]
+    },
+    {
+      "bom-ref": "svc-7",
+      "name": "ssh",
+      "version": "OpenSSH 7.4",
+      "endpoints": [
+        "ssh://[2001:db8::20]:22",
+        "ssh://v6.example.test:22"
+      ]
+    },
+    {
+      "bom-ref": "svc-8",
+      "name": "ldaps",
+      "endpoints": [
+        "tls://[2001:db8::20]:636",
+        "tls://v6.example.test:636"
+      ]
+    },
+    {
+      "bom-ref": "svc-9",
+      "name": "http-proxy",
+      "endpoints": [
+        "tcp://[2001:db8::20]:8080",
+        "tcp://v6.example.test:8080"
+      ]
+    },
+    {
+      "bom-ref": "svc-10",
+      "name": "https",
+      "endpoints": [
+        "tls://192.0.2.21:443",
+        "tls://multi.example.test:443"
+      ]
+    },
+    {
+      "bom-ref": "svc-11",
+      "name": "https",
+      "endpoints": [
+        "tls://192.0.2.22:443",
+        "tls://multi.example.test:443"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "svc-1",
+      "dependsOn": [
+        "svc-1-ssh"
+      ]
+    },
+    {
+      "ref": "svc-2",
+      "dependsOn": [
+        "svc-2-tls-SSLv3",
+        "svc-2-tls-1.2",
+        "svc-2-cert"
+      ]
+    },
+    {
+      "ref": "svc-4",
+      "dependsOn": [
+        "svc-4-tls-1.2",
+        "svc-4-tls-1.3",
+        "svc-4-cert"
+      ]
+    },
+    {
+      "ref": "svc-5",
+      "dependsOn": [
+        "svc-5-tls"
+      ]
+    },
+    {
+      "ref": "svc-6",
+      "dependsOn": [
+        "svc-6-tls"
+      ]
+    },
+    {
+      "ref": "svc-7",
+      "dependsOn": [
+        "svc-7-ssh"
+      ]
+    },
+    {
+      "ref": "svc-8",
+      "dependsOn": [
+        "svc-8-tls",
+        "svc-8-cert"
+      ]
+    },
+    {
+      "ref": "svc-10",
+      "dependsOn": [
+        "svc-10-tls-1.3"
+      ]
+    },
+    {
+      "ref": "svc-11",
+      "dependsOn": [
+        "svc-11-tls"
+      ]
+    }
+  ],
+  "metadata": {
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "nmap",
+          "version": "7.94SVN"
+        },
+        {
+          "type": "application",
+          "name": "nmap-to-cbom",
+          "version": "test"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "pqchunter:scan:hosts_timed_out",
+        "value": "1"
+      },
+      {
+        "name": "pqchunter:scan:targets_skipped",
+        "value": "1"
+      }
+    ]
+  }
+}

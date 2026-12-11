@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/bin/../share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.94SVN scan initiated Wed Dec  9 10:00:00 2026 as: nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99 -->
+<nmaprun scanner="nmap" args="nmap -sV -n -&#45;resolve-all -&#45;script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -v -oX edge-cases.xml 192.0.2.0/27 multi.example.test 2001:db8::99" start="1796810400" startstr="Wed Dec  9 10:00:00 2026" version="7.94SVN" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1000" services="1-1000"/>
+<verbose level="1"/>
+<debugging level="0"/>
+<host starttime="1796810400" endtime="1796810410"><status state="up" reason="syn-ack" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<address addr="00:00:5E:00:53:01" addrtype="mac" vendor="IANA documentation"/>
+<hostnames>
+<hostname name="www.example.test" type="user"/>
+<hostname name="ptr.example.test" type="PTR"/>
+</hostnames>
+<ports>
+<port protocol="tcp" portid="25"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="smtp" product="Postfix smtpd" hostname="mail.example.test" method="probed" conf="10"><cpe>cpe:/a:postfix:postfix</cpe></service><script id="ssl-enum-ciphers" output="&#xa;  SSLv3: ...&#xa;  TLSv1.2: ...">
+<table key="SSLv3">
+<table key="ciphers">
+<table>
+<elem key="kex_info">rsa 2048</elem>
+<elem key="name">TLS_RSA_WITH_AES_256_CBC_SHA</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">client</elem>
+<table key="warnings">
+<elem>CBC-mode cipher in SSLv3 (CVE-2014-3566)</elem>
+</table>
+</table>
+<table key="TLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp256r1</elem>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="kex_info">dh 2048</elem>
+<elem key="name">TLS_DHE_RSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="strength">A</elem>
+</table>
+<table>
+<elem key="name">TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384</elem>
+<elem key="kex_info">secp384r1</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+<table key="compressors">
+<elem>NULL</elem>
+</table>
+<elem key="cipher preference">server</elem>
+</table>
+<table key="DTLSv1.2">
+<table key="ciphers">
+<table>
+<elem key="kex_info">secp256r1</elem>
+<elem key="name">TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA</elem>
+<elem key="strength">A</elem>
+</table>
+</table>
+</table>
+<elem key="least strength">A</elem>
+</script><script id="ssl-cert" output="Subject: commonName=p384-root&#xa;Issuer: commonName=p384-root"><table key="subject">
+<elem key="commonName">p384-root</elem>
+</table>
+<table key="issuer">
+<elem key="commonName">p384-root</elem>
+</table>
+<table key="pubkey">
+<elem key="type">ec</elem>
+<elem key="bits">384</elem>
+</table>
+<elem key="sig_algo">ecdsa-with-SHA384</elem>
+<table key="validity">
+<elem key="notBefore">2026-12-04T20:14:57</elem>
+<elem key="notAfter">2036-12-01T20:14:57</elem>
+</table>
+<elem key="md5">00000000000000000000000000000000</elem>
+<elem key="sha1">0000000000000000000000000000000000000000</elem>
+<elem key="pem">-&#45;&#45;&#45;&#45;BEGIN CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;MIIBujCCAUCgAwIBAgIUV7TsGGFfqZaPIYouWYDJIiFo4mQwCgYIKoZIzj0EAwMw&#xa;FDESMBAGA1UEAwwJcDM4NC1yb290MB4XDTI2MTIwNDIwMTQ1N1oXDTM2MTIwMTIw&#xa;MTQ1N1owFDESMBAGA1UEAwwJcDM4NC1yb290MHYwEAYHKoZIzj0CAQYFK4EEACID&#xa;YgAEUksp0S78kw0tq57q490sTkK28KVtvATAu1UnhqNmO60q49/yiU2xHsBgqqFW&#xa;0wk0FUfjp2gbeA2RQhZ+ekM/yfoqz0V2hYoQKKXi+rRi2Y7+jU7le7bNbiIqcUdW&#xa;DBSOo1MwUTAdBgNVHQ4EFgQUhl9zu/msMAQdpudRJKtDU7r6Ff8wHwYDVR0jBBgw&#xa;FoAUhl9zu/msMAQdpudRJKtDU7r6Ff8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjO&#xa;PQQDAwNoADBlAjEA27nRfhSuY1C8mJ5iPF/nnNgyQ7pkISMEBMYspPCmkYn+N7zN&#xa;HqyHeKwb5ZRWhcQWAjBDy56Eltu7O7lRxi4Jr5+Nq7OCPmg2ccEcrSdy2bsa1nBu&#xa;MDQSqYpC7zuGboC4XMk=&#xa;-&#45;&#45;&#45;&#45;END CERTIFICATE-&#45;&#45;&#45;&#45;&#xa;</elem>
+</script></port>
+</ports>
+</host>
+<runstats><finished time="1796812200" timestr="Wed Dec  9 10:30:00 2026" summary="Nmap done at Wed Dec  9 10:30:00 2026; 7 IP addresses (5 hosts up) scanned in 1800.00 seconds" elapsed="1800.00" exit="success"/><hosts up="5" down="2" total="7"/>
+</runstats>
+</nmaprun>

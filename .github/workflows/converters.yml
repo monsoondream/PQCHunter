@@ -1,0 +1,116 @@
+# Builds, size-checks, smoke-tests, signs and publishes the nmap-to-cbom converter.
+#
+# - A tag nmap-to-cbom-v<version> (version from converters/nmap/Cargo.toml) makes a draft
+#   release. release.yml runs on tags v*, which this tag does not match.
+# - A manual run (workflow_dispatch) is a dry run: the same build, checks and signing, but
+#   no provenance attestation and no release.
+# The tests run in ci.yml on every pull request.
+#
+# Signatures are checked against this file and the tag ref:
+#   https://github.com/<owner>/<repo>/.github/workflows/converters.yml@refs/tags/nmap-to-cbom-v...
+# so do not rename this file.
+name: Converters
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["nmap-to-cbom-v*"]
+
+permissions:
+  contents: read
+
+# One run per ref at a time; a running release is never cancelled half signed.
+concurrency:
+  group: converters-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version and tag check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the version (and, on a tag, check the tag names it)
+        id: v
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' converters/nmap/Cargo.toml | head -n 1)"
+          # Only a plain version goes on: it becomes part of file names.
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $version"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$GITHUB_REF_NAME" = "nmap-to-cbom-v$version" || { echo "tag $GITHUB_REF_NAME is not nmap-to-cbom-v$version"; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      # The same targets and runners as release.yml. Each runner has its target's CPU and
+      # system, so every target can run its own binary for the smoke conversion.
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pure Rust: no container and no C compiler beyond the runner's; Rust's musl targets
+      # bring their own C runtime.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustup target add "$TARGET"
+      # Build, size check (the budget is in the script), smoke conversion against the golden
+      # CBOM, and pack: the same script ci.yml runs for the musl build.
+      - name: Build, check and pack
+        run: scripts/build-converter.sh "$TARGET" "$VERSION" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nmap-to-cbom-${{ matrix.target }}
+          path: dist/nmap-to-cbom-*
+          if-no-files-found: error
+
+  # Signs on every run; makes the provenance attestation and the draft release only on a tag.
+  publish:
+    name: Sign and publish
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write      # create the release
+      id-token: write      # keyless signing (cosign) and attestations
+      attestations: write  # build provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/sign-release
+        with:
+          pattern: nmap-to-cbom-*
+          title: nmap-to-cbom v${{ needs.version.outputs.version }}
+          notes: "Converts nmap XML into a CBOM for pqchunter-cli all --path; see docs/guides/network-scan.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
+          publish: ${{ github.event_name == 'push' }}

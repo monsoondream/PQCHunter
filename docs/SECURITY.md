@@ -17,3 +17,5 @@ Tell us:
 - The scanner reading or loading files outside the folder or `--root` it was given.
 - The scanner loading a library from a scanned folder or image.
 - A crash or hang on a crafted file.
+- A converter (`converters/`) copying a private key or a verdict into its output, or crashing or hanging on a crafted input file.
+- A crafted CBOM making `pqchunter-cli` open a network path.

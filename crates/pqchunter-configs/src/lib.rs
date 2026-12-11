@@ -8,6 +8,8 @@
 //!   and each line is linked to the live check when the file is the installed library's own.
 //! - `ssh_config`, MySQL files: not rated (see the reasons below).
 
+#![forbid(unsafe_code)]
+
 mod identify;
 pub mod openssl_cnf;
 mod openssl_rate;

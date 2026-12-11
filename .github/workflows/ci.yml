@@ -1,5 +1,5 @@
 # Checks every pull request and every push to main: the same list AGENTS.md asks for
-# before a commit, plus tests on macOS and a build on Windows.
+# before a commit, plus tests on macOS and a build, lints and CLI unit tests on Windows.
 name: CI
 
 on:
@@ -44,6 +44,49 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+      # The nmap converter is its own Cargo workspace, so the workspace runs above skip it.
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
+      # A stub stands in for nmap, so nothing is scanned.
+      - name: Scan script test
+        run: |
+          cargo build -p pqchunter-cli --locked
+          cargo build --locked --manifest-path converters/nmap/Cargo.toml
+          scripts/scan-test.sh converters/nmap/target/debug/nmap-to-cbom target/debug/pqchunter-cli
+      - name: Converter clippy
+        run: cargo clippy --locked --manifest-path converters/nmap/Cargo.toml --all-targets -- -D warnings
+      # The converter's own fuzz crate, also only compiled here.
+      - name: Converter fuzz tests compile
+        run: cargo check --manifest-path converters/nmap/fuzz/Cargo.toml --bins --locked
+      - name: Converter fuzz tests clippy
+        run: cargo clippy --manifest-path converters/nmap/fuzz/Cargo.toml --bins --locked -- -D warnings
+      # The same build, size budget, smoke conversion and pack as the converter release.
+      - name: Converter size check (musl)
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          scripts/build-converter.sh x86_64-unknown-linux-musl "$(sed -n 's/^version = "\(.*\)"/\1/p' converters/nmap/Cargo.toml | head -n 1)" dist
+
+  # The two size gates build their own release binaries, so they run beside the tests and lints.
+  size:
+    name: Binary size (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      # Budgets: the size before the CBOM import code plus the growth it may add
+      # (micro 806,256 + 4 KiB, slim 2,566,712 + 100 KiB).
+      - name: Size check (micro build)
+        run: |
+          cargo build -p pqchunter-cli --profile release-micro --no-default-features --features micro --locked
+          scripts/size-check.sh target/release-micro/pqchunter-cli 810352
+      - name: Size check (slim build)
+        run: |
+          cargo build -p pqchunter-cli --release --no-default-features --features slim --locked
+          scripts/size-check.sh target/release/pqchunter-cli 2729224
 
   macos:
     name: Tests (macOS)
@@ -57,6 +100,8 @@ jobs:
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
 
   windows:
     name: Build (Windows)
@@ -67,9 +112,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Rust toolchain
-        run: rustup toolchain install "$env:RUST_VERSION" --profile minimal; rustup default "$env:RUST_VERSION"
+        run: rustup toolchain install "$env:RUST_VERSION" --profile minimal -c clippy; rustup default "$env:RUST_VERSION"
       - name: Build
         run: cargo build -p pqchunter-cli --locked
+      - name: Clippy
+        run: cargo clippy -p pqchunter-cli --locked -- -D warnings
+      - name: CLI unit tests
+        run: cargo test -p pqchunter-cli --locked --bin pqchunter-cli
+      - name: CBOM reader tests
+        run: cargo test -p pqchunter-cdx --locked
+      - name: CBOM import tests
+        run: cargo test -p pqchunter-cli --locked --test cbom_import --test nmap_contract
+      - name: Converter tests
+        run: cargo test --locked --manifest-path converters/nmap/Cargo.toml
 
   # Builds and packs every release target exactly as release.yml does, so a broken target
   # shows up on a normal push, not first at release time. Nothing is signed or published.
@@ -98,3 +153,7 @@ jobs:
       - name: Build and pack (with a smoke scan)
         shell: bash
         run: scripts/build-release.sh "${{ matrix.target }}" "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" dist
+      - name: Full build size (step summary only, not gated)
+        shell: bash
+        run: |
+          echo "- full ${{ matrix.target }}: $(tar -xzOf dist/*.tar.gz "pqchunter-cli${{ runner.os == 'Windows' && '.exe' || '' }}" | wc -c | tr -d ' ') bytes" >> "$GITHUB_STEP_SUMMARY"
