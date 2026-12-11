@@ -275,7 +275,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "pqchunter-binscan"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aho-corasick",
  "memmap2",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-cdx"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
  "serde",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-certs"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
  "x509-parser",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-configs"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
  "pqchunter-rulepack",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "libc",
  "serde",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-docker"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
  "serde_json",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-k8s"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-certs",
  "pqchunter-core",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-libssl"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "libc",
  "pqchunter-configs",
@@ -363,21 +363,21 @@ dependencies = [
 
 [[package]]
 name = "pqchunter-nginx"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
 ]
 
 [[package]]
 name = "pqchunter-postgres"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
 ]
 
 [[package]]
 name = "pqchunter-rulepack"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "pqchunter-core",
  "serde",
