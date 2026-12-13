@@ -20,6 +20,10 @@ failed=0
 # exits with $STUB_EXIT.
 cat > "$tmp/bin/nmap" <<STUB
 #!/bin/sh
+case "\$1" in
+    --version) echo "Nmap version 7.94SVN ( https://nmap.org )"; exit 0 ;;
+    --script-help) [ "\${STUB_SCRIPTS:-3}" = 3 ] && printf 'ssh2-enum-algos\nssl-enum-ciphers\nssl-cert\n'; exit 0 ;;
+esac
 printf '%s\n' "\$*" > "$tmp/args"
 while [ \$# -gt 0 ]; do
     [ "\$1" = -oX ] && cp "$sample" "\$2"
@@ -81,6 +85,83 @@ rm -f "$tmp/args"
 PATH="$tmp/empty" "$root/scripts/scan.sh" -d "$tmp/o5" 192.0.2.1 > /dev/null 2> "$tmp/err"
 expect "a missing nmap is exit 2" [ $? -eq 2 ]
 expect "a missing nmap is named" grep -q "nmap" "$tmp/err"
+
+# --- --setup. Nothing is installed or downloaded: curl is a stub that always fails, so the
+# newest versions are unknown, and PATH holds only the tools the script needs (a real nmap on
+# this machine must not be found). ---
+tools_path="$tmp/tools"
+mkdir "$tmp/tools"
+for tool in awk grep sed uname id dirname mktemp cat sh; do
+    ln -s "$(command -v "$tool")" "$tmp/tools/$tool"
+done
+printf '#!/bin/sh\nexit 22\n' > "$tmp/tools/curl"
+chmod +x "$tmp/tools/curl"
+
+# setup_run NAME WANTED_EXIT PATH [SHELL CODE]: --setup with that PATH, after running the code
+# (it sets or unsets environment variables).
+setup_run() {
+    name=$1 want=$2 path=$3
+    (
+        eval "${4:-:}"
+        PATH="$path" exec "$root/scripts/scan.sh" --setup
+    ) > "$tmp/out" 2> "$tmp/err"
+    got=$?
+    [ "$got" -eq "$want" ] && return 0
+    echo "FAIL $name: exit $got, wanted $want" >&2
+    sed 's/^/    /' "$tmp/out" "$tmp/err" >&2
+    failed=1
+}
+# Used through expect.
+# shellcheck disable=SC2317
+in_out() { grep -q -- "$1" "$tmp/out"; }
+# No ESC in the output. Used through expect.
+# shellcheck disable=SC2317
+plain() { ! grep -q "$(printf '\033')" "$tmp/out"; }
+
+setup_run "--setup with no nmap" 2 "$tools_path"
+expect "the missing nmap is a warning" in_out "warning: nmap is not in PATH"
+expect "an install hint is shown" in_out "Install it"
+expect "PATH is mentioned" in_out "add that folder to PATH"
+expect "the other tools are ok" in_out "pqchunter-cli  .*ok"
+expect "the unreadable release list is said" in_out "release list could not be read"
+expect "a pipe gets no colour" plain
+
+# With apt-get present, the command for it is shown (sudo only for a user who is not root).
+mkdir "$tmp/pm"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/pm/apt-get"
+chmod +x "$tmp/pm/apt-get"
+setup_run "--setup with apt-get and no nmap" 2 "$tmp/pm:$tools_path"
+if [ "$(id -u)" = 0 ]; then want_cmd="apt-get update && apt-get install nmap"; else want_cmd="sudo apt-get update && sudo apt-get install nmap"; fi
+expect "the apt-get command is shown" in_out "Install it:  $want_cmd\$"
+
+setup_run "--setup with nmap and its scripts" 0 "$tmp/bin:$tools_path"
+expect "all ok is Ready" in_out "Ready: a scan can run."
+expect "the nmap version is shown" in_out "7.94SVN"
+
+setup_run "--setup with nmap but no scripts" 2 "$tmp/bin:$tools_path" "STUB_SCRIPTS=0; export STUB_SCRIPTS"
+expect "the missing scripts are named" in_out "missing scripts a scan needs (0 of 3 found)"
+
+setup_run "--setup with no nmap-to-cbom" 2 "$tmp/bin:$tools_path" "unset NMAP_TO_CBOM"
+expect "a missing converter is said" in_out "nmap-to-cbom .*warning: not installed"
+expect "nothing is installed without a release" in_out "no release was found"
+
+setup_run "--setup with a named converter that is not there" 2 "$tmp/bin:$tools_path" "NMAP_TO_CBOM=/nonexistent/nmap-to-cbom"
+expect "the bad name is said" in_out "NMAP_TO_CBOM is set, but that program was not found"
+
+setup_run "--setup --yes" 0 "$tmp/bin:$tools_path"
+"$root/scripts/scan.sh" --setup bogus > /dev/null 2>&1
+expect "an unknown --setup option is exit 2" [ $? -eq 2 ]
+"$root/scripts/scan.sh" --setup --yes extra > /dev/null 2>&1
+expect "an extra --setup argument is exit 2" [ $? -eq 2 ]
+
+# Colour: yellow around the nmap warning on a terminal, none with NO_COLOR. Needs script(1).
+if command -v script > /dev/null 2>&1; then
+    script -qec "PATH='$tools_path' $root/scripts/scan.sh --setup" /dev/null > "$tmp/out" 2>&1
+    expect "the nmap warning is yellow on a terminal" grep -q "$(printf '\033')\[33mwarning: nmap is not in PATH" "$tmp/out"
+    expect "ok is green on a terminal" grep -q "$(printf '\033')\[32mok" "$tmp/out"
+    script -qec "PATH='$tools_path' NO_COLOR=1 $root/scripts/scan.sh --setup" /dev/null > "$tmp/out" 2>&1
+    expect "NO_COLOR gives no colour" plain
+fi
 
 [ "$failed" -eq 0 ] && echo "scan-test: all passed"
 exit "$failed"

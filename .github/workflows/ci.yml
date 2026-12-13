@@ -44,6 +44,9 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+      # The part install.sh and scan.sh share: both copies the same, and no network needed.
+      - name: Install script test
+        run: scripts/install-test.sh
       # The nmap converter is its own Cargo workspace, so the workspace runs above skip it.
       - name: Converter tests
         run: cargo test --locked --manifest-path converters/nmap/Cargo.toml

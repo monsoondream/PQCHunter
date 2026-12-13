@@ -113,4 +113,7 @@ jobs:
           pattern: nmap-to-cbom-*
           title: nmap-to-cbom v${{ needs.version.outputs.version }}
           notes: "Converts nmap XML into a CBOM for pqchunter-cli all --path; see docs/guides/network-scan.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
+          # The converter is released on its own; it must never become the "latest" release,
+          # which the Releases page shows for pqchunter-cli (install.sh ignores it anyway).
+          latest: false
           publish: ${{ github.event_name == 'push' }}

@@ -65,7 +65,7 @@ cargo clippy --locked --manifest-path converters/nmap/fuzz/Cargo.toml --bins -- 
   done
   ```
 - **Size.** The static Linux build must stay within 512 KiB: `cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-unknown-linux-musl`, then `scripts/size-check.sh converters/nmap/target/x86_64-unknown-linux-musl/release/nmap-to-cbom 524288`. CI runs the same check.
-- **Release.** The converter has its own version (`converters/nmap/Cargo.toml`) and its own workflow, `.github/workflows/converters.yml`. Pushing the tag `nmap-to-cbom-v<version>` (the version in `Cargo.toml`) builds, checks, signs and makes a draft release; running the workflow by hand does the same without a release.
+- **Release.** The converter has its own version (`converters/nmap/Cargo.toml`) and its own workflow, `.github/workflows/converters.yml`. Pushing the tag `nmap-to-cbom-v<version>` (the version in `Cargo.toml`) builds, checks, signs and makes a draft release; running the workflow by hand does the same without a release. **When you publish the draft, untick "Set as the latest release".** The workflow asks for that when it makes the draft, but GitHub's publish page has its own box; `pqchunter-cli`'s releases must stay the latest one. (`install.sh` also ignores any release that is not a plain `vX.Y.Z`, so a mistake here does not break installs.)
 
 ## Formal proofs
 
@@ -106,5 +106,7 @@ Rules that always apply:
 - Link external documents by URL only.
 - Ship sample files with expected verdicts.
 - Every rated verdict names the advisory lines it rests on (`pqchunter-core/src/advisory.rs`); a name the advisory does not decide is NOT RATED.
+
+**Scan helper** (`scripts/scan.sh`, shipped as `pqchunter-scan`): `scripts/scan-test.sh <nmap-to-cbom> <pqchunter-cli>` tests it with a stand-in for nmap (CI runs it), and `scripts/install-test.sh` tests the code that `install.sh` and `scan.sh` share, and fails when their two copies differ. `scripts/setup-check.sh` (Docker, by hand) runs `--setup` in Ubuntu, Alpine and Rocky with a stand-in for GitHub: it installs nmap with the command `--setup` shows, installs and updates `nmap-to-cbom`, answers the question on a terminal, and scans a local TLS server. If you change the shared part, change it in both scripts, between the marker lines ("Shared by install.sh and scan.sh").
 
 **Linux distributions** (Docker): `scripts/distro-check.sh <pqchunter-cli> <out-folder> [image]...` installs OpenSSL, OpenSSH, nginx, PostgreSQL, Postfix and Apache in each image (Ubuntu, Debian, Kali, CentOS Stream, Rocky Linux, RHEL UBI, Arch by default), then scans the whole system and the test fixtures and runs the live check. Build the binary against an old glibc first (for example inside `rockylinux/rockylinux:8`) so it runs on every image. Step by step: [Testing on many Linux distributions](multi-distribution-test.md).
