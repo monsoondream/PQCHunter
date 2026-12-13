@@ -23,6 +23,10 @@ inputs:
     description: Text of the draft release.
     required: false
     default: "Install: see docs/guides/install.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
+  latest:
+    description: "true lets the draft become GitHub's latest release when it is published; false does not. A program released on its own (the converter) must use false, or install.sh would look for the wrong archive."
+    required: false
+    default: "true"
   publish:
     description: "true also makes the provenance attestation and the draft release; false signs and checks only (a dry run, with no attestation)."
     required: true
@@ -36,9 +40,11 @@ runs:
       env:
         PATTERN: ${{ inputs.pattern }}
         PUBLISH: ${{ inputs.publish }}
+        LATEST: ${{ inputs.latest }}
       run: |
         case "$PATTERN" in '' | *[!A-Za-z0-9._*-]*) echo "bad pattern: $PATTERN"; exit 1 ;; esac
         case "$PUBLISH" in true | false) ;; *) echo "publish must be true or false, not: $PUBLISH"; exit 1 ;; esac
+        case "$LATEST" in true | false) ;; *) echo "latest must be true or false, not: $LATEST"; exit 1 ;; esac
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: ${{ inputs.pattern }}
@@ -81,8 +87,10 @@ runs:
         GH_TOKEN: ${{ github.token }}
         TITLE: ${{ inputs.title }}
         NOTES: ${{ inputs.notes }}
+        LATEST: ${{ inputs.latest }}
       run: |
         gh release create "$GITHUB_REF_NAME" dist/* \
           --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          --latest="$LATEST" \
           --title "$TITLE" \
           --notes "$NOTES"

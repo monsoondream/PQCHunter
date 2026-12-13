@@ -65,7 +65,7 @@ cargo clippy --locked --manifest-path converters/nmap/fuzz/Cargo.toml --bins -- 
   done
   ```
 - **Size.** The static Linux build must stay within 512 KiB: `cargo build --release --locked --manifest-path converters/nmap/Cargo.toml --target x86_64-unknown-linux-musl`, then `scripts/size-check.sh converters/nmap/target/x86_64-unknown-linux-musl/release/nmap-to-cbom 524288`. CI runs the same check.
-- **Release.** The converter has its own version (`converters/nmap/Cargo.toml`) and its own workflow, `.github/workflows/converters.yml`. Pushing the tag `nmap-to-cbom-v<version>` (the version in `Cargo.toml`) builds, checks, signs and makes a draft release; running the workflow by hand does the same without a release.
+- **Release.** The converter has its own version (`converters/nmap/Cargo.toml`) and its own workflow, `.github/workflows/converters.yml`. Pushing the tag `nmap-to-cbom-v<version>` (the version in `Cargo.toml`) builds, checks, signs and makes a draft release; running the workflow by hand does the same without a release. **When you publish the draft, untick "Set as the latest release".** The workflow asks for that when it makes the draft, but GitHub's publish page has its own box; `pqchunter-cli`'s releases must stay the latest one. (`install.sh` also ignores any release that is not a plain `vX.Y.Z`, so a mistake here does not break installs.)
 
 ## Formal proofs
 
