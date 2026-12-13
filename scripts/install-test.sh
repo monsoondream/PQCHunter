@@ -45,15 +45,18 @@ expect() {
 # shellcheck disable=SC2317
 fetch() { cat "$tmp/list.json"; }
 
+# A tag that starts with "pre-" is made a prerelease: "pre-v1.0.0" gives tag v1.0.0.
 list_many_lines() {
     for t in "$@"; do
-        printf '  {\n    "url": "x",\n    "tag_name": "%s",\n    "assets": [ { "name": "a" } ]\n  },\n' "$t"
+        pre=false
+        case $t in pre-*) pre=true t=${t#pre-} ;; esac
+        printf '  {\n    "url": "x",\n    "tag_name": "%s",\n    "draft": false,\n    "assets": [ { "name": "a" } ],\n    "prerelease": %s\n  },\n' "$t" "$pre"
     done
 }
 list_one_line() {
     printf '['
-    for t in "$@"; do printf '{"tag_name":"%s","assets":[]},' "$t"; done
-    printf '{"tag_name":"v0.0.0"}]'
+    for t in "$@"; do printf '{"tag_name":"%s","assets":[],"prerelease":false},' "$t"; done
+    printf '{"tag_name":"v0.0.0","prerelease":false}]'
 }
 newest() { release_tags | newest_tag "$1"; }
 
@@ -69,8 +72,8 @@ expect "the converter is found by its prefix" nmap-to-cbom-v1.0.0 "$(newest nmap
 list_many_lines v0.1.0-rc1 v0.0.9 v0.0.10 v0.0.2 > "$tmp/list.json"
 expect "a release candidate is skipped and 10 is above 9" v0.0.10 "$(newest '')"
 
-list_many_lines v0.0.4 v1.0.1 v1.0.0 v0.9.9 > "$tmp/list.json"
-expect "the highest wins, not the newest made" v1.0.1 "$(newest '')"
+list_many_lines pre-v9.0.0 v0.0.4 v1.0.1 v1.0.0 v0.9.9 > "$tmp/list.json"
+expect "a prerelease is skipped; the highest wins, not the newest made" v1.0.1 "$(newest '')"
 
 list_many_lines nmap-to-cbom-v1.0.0 > "$tmp/list.json"
 expect "no match gives nothing" "" "$(newest '')"

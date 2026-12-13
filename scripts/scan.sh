@@ -55,11 +55,13 @@ fetch() {
     curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 2 -o "$1" "$2"
 }
 
-# The names of the releases of this repository, newest first. Drafts are not in the list.
-# Tags are never used: a tag can exist before its release does.
+# The names of the releases of this repository that are not marked as prereleases. Drafts
+# are not in the list. Tags are never used: a tag can exist before its release does. Each
+# release has its "tag_name" before its "prerelease", so the two are read in pairs.
 release_tags() {
     fetch - "https://api.github.com/repos/${REPO}/releases?per_page=30" |
-        grep -o '"tag_name": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'
+        grep -oE '"(tag_name|prerelease)": *("[^"]*"|true|false)' |
+        awk -F'"' '/"tag_name"/ { tag = $4 } /"prerelease"/ && /false/ { print tag }'
 }
 
 # Reads tag names and prints the highest PREFIXvX.Y.Z, or nothing. A tag with anything
@@ -195,10 +197,16 @@ check_cli() {
     needs=$((needs + 1))
 }
 
-# The folder for nmap-to-cbom: where it is now, else beside pqchunter-cli, else the usual one.
+# The folder for nmap-to-cbom: where it is now, else beside pqchunter-cli when that folder can
+# be written, else the usual one.
 converter_dir() {
-    found=$(command -v "$convert" 2> /dev/null || command -v "$rate" 2> /dev/null)
+    found=$(command -v "$convert" 2> /dev/null)
     if [ -n "$found" ]; then
+        dirname "$found"
+        return
+    fi
+    found=$(command -v "$rate" 2> /dev/null)
+    if [ -n "$found" ] && [ -w "$(dirname "$found")" ]; then
         dirname "$found"
     elif is_root; then
         echo /usr/local/bin
@@ -241,7 +249,9 @@ install_converter() {
         return 1
     fi
     work=$(mktemp -d) || return 1
+    # The archive's file must be a plain file: a link would be followed by cp.
     if download_converter "$tag" "$target" "$work" \
+        && [ -f "$work/nmap-to-cbom" ] && [ ! -L "$work/nmap-to-cbom" ] \
         && mkdir -p "$dest" \
         && cp "$work/nmap-to-cbom" "$dest/.nmap-to-cbom.new" \
         && chmod 0755 "$dest/.nmap-to-cbom.new" \
@@ -250,7 +260,7 @@ install_converter() {
         log "Installed nmap-to-cbom $(bare "$tag") to $dest/nmap-to-cbom"
         return 0
     fi
-    rm -rf "$work"
+    rm -rf "$work" "$dest/.nmap-to-cbom.new"
     problem "nmap-to-cbom was not installed"
     return 1
 }
@@ -270,34 +280,46 @@ offer_converter() {
     return 1
 }
 
+# converter_state: named, current, offline, old or missing.
+converter_state() {
+    if [ -n "${NMAP_TO_CBOM:-}" ]; then
+        echo named
+    elif [ -n "$conv_ver" ] && { [ -z "$conv_new" ] || ! version_lt "$conv_ver" "$(bare "$conv_new")"; }; then
+        echo current
+    elif [ -z "$conv_new" ]; then
+        echo offline
+    elif [ -n "$conv_ver" ]; then
+        echo old
+    else
+        echo missing
+    fi
+}
+
 check_converter() {
     conv_ver=$(version_of "$convert" 2)
     row nmap-to-cbom "$conv_ver" "$conv_new"
-    if [ -n "${NMAP_TO_CBOM:-}" ]; then
-        # The user named the program: it is checked, never replaced.
-        if [ -n "$conv_ver" ]; then good "ok (named by NMAP_TO_CBOM, left alone)"; else
-            flag "NMAP_TO_CBOM is set, but that program was not found"
-            needs=$((needs + 1))
-        fi
-        return
-    fi
-    if [ -n "$conv_ver" ] && { [ -z "$conv_new" ] || ! version_lt "$conv_ver" "$(bare "$conv_new")"; }; then
-        good
-        return
-    fi
-    if [ -z "$conv_new" ]; then
-        flag "not installed, and no release was found (no network, or none made yet)"
-        needs=$((needs + 1))
-        return
-    fi
-    if [ -n "$conv_ver" ]; then
-        flag "older than the newest release"
-        offer_converter "$conv_new"
-        return 0
-    fi
-    flag "not installed"
-    needs=$((needs + 1))
-    ! offer_converter "$conv_new" || needs=$((needs - 1))
+    case $(converter_state) in
+        current) good ;;
+        old)
+            flag "older than the newest release"
+            offer_converter "$conv_new" || true
+            ;;
+        missing)
+            flag "not installed"
+            offer_converter "$conv_new" || needs=$((needs + 1))
+            ;;
+        offline)
+            flag "not installed, and no release was found (no network, or none made yet)"
+            [ -n "$conv_ver" ] || needs=$((needs + 1))
+            ;;
+        named)
+            # The user named the program: it is checked, never replaced.
+            if [ -n "$conv_ver" ]; then good "ok (named by NMAP_TO_CBOM, left alone)"; else
+                flag "NMAP_TO_CBOM is set, but that program was not found"
+                needs=$((needs + 1))
+            fi
+            ;;
+    esac
 }
 
 # nmap_command: the install command of this system's package manager, or nothing.

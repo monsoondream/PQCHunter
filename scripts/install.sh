@@ -56,11 +56,13 @@ fetch() {
     curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 2 -o "$1" "$2"
 }
 
-# The names of the releases of this repository, newest first. Drafts are not in the list.
-# Tags are never used: a tag can exist before its release does.
+# The names of the releases of this repository that are not marked as prereleases. Drafts
+# are not in the list. Tags are never used: a tag can exist before its release does. Each
+# release has its "tag_name" before its "prerelease", so the two are read in pairs.
 release_tags() {
     fetch - "https://api.github.com/repos/${REPO}/releases?per_page=30" |
-        grep -o '"tag_name": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'
+        grep -oE '"(tag_name|prerelease)": *("[^"]*"|true|false)' |
+        awk -F'"' '/"tag_name"/ { tag = $4 } /"prerelease"/ && /false/ { print tag }'
 }
 
 # Reads tag names and prints the highest PREFIXvX.Y.Z, or nothing. A tag with anything

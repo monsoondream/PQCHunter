@@ -24,7 +24,7 @@ inputs:
     required: false
     default: "Install: see docs/guides/install.md. Each archive has a .sha256 checksum, a cosign signature (.sigstore.json) and a build provenance attestation."
   latest:
-    description: "true lets the draft become GitHub's latest release when it is published; false does not. A program released on its own (the converter) must use false, or install.sh would look for the wrong archive."
+    description: "true lets the draft become GitHub's latest release when it is published; false does not. A program released on its own (the converter) must use false, so the Releases page keeps showing pqchunter-cli."
     required: false
     default: "true"
   publish:

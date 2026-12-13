@@ -26,7 +26,7 @@ cp "$root/converters/nmap/target/$target/release/nmap-to-cbom" "$work/stage/"
 archive="$tag-$target.tar.gz"
 tar -C "$work/stage" -czf "$work/dl/$tag/$archive" nmap-to-cbom
 (cd "$work/dl/$tag" && sha256sum "$archive" > "$archive.sha256")
-printf '[\n  {"tag_name": "%s"},\n  {"tag_name": "v0.0.3"}\n]\n' "$tag" > "$work/api.json"
+printf '[\n  {"tag_name": "%s", "prerelease": false},\n  {"tag_name": "v0.0.3", "prerelease": false}\n]\n' "$tag" > "$work/api.json"
 printf '#!/bin/sh\necho "PQCHunter 0.0.3 - stand-in"\nexit 0\n' > "$work/stubs/pqchunter-cli"
 cat > "$work/stubs/curl" <<'STUB'
 #!/bin/sh
