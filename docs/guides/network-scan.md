@@ -32,7 +32,7 @@ Contents:
 pqchunter-scan --setup
 ```
 
-It checks that `pqchunter-cli`, `nmap-to-cbom` and `nmap` are on your `PATH` and shows a line for each. A problem is a yellow `warning:`. It installs or updates `nmap-to-cbom` after asking (`--setup --yes` does not ask; the checksum and the signature are checked first). It never installs `pqchunter-cli` or `nmap`: for those it prints the command to run. The exit code is 0 when a scan can run and 2 when something is still missing. If a program is installed in a folder that is not on your `PATH`, add the folder to `PATH`; `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs.
+It checks that `pqchunter-cli`, `nmap-to-cbom` and `nmap` are on your `PATH` and shows a line for each. A problem is a yellow `warning:`. It installs or updates `nmap-to-cbom` after asking (`--setup --yes` does not ask; the checksum is always checked, and the signature too when [cosign](https://docs.sigstore.dev/) is installed). It never installs `pqchunter-cli` or `nmap`: for those it prints the command to run. The exit code is 0 when a scan can run and 2 when something is still missing. If a program is installed in a folder that is not on your `PATH`, add the folder to `PATH`; `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs.
 
 The sections below are the same steps by hand (and the way on Windows).
 

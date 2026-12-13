@@ -33,7 +33,7 @@ need() {
     command -v "$1" > /dev/null 2>&1 || die "$1 was not found; run: $name --setup"
 }
 
-# --- Shared with scan.sh. scripts/install-test.sh fails when the two copies differ. ---
+# --- Shared by install.sh and scan.sh. scripts/install-test.sh fails when the copies differ. ---
 REPO="${PQCHUNTER_REPO:-monsoondream/PQCHunter}"
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
@@ -56,12 +56,15 @@ fetch() {
 }
 
 # The names of the releases of this repository that are not marked as prereleases. Drafts
-# are not in the list. Tags are never used: a tag can exist before its release does. Each
-# release has its "tag_name" before its "prerelease", so the two are read in pairs.
+# are not in the list. Tags are never used: a tag can exist before its release does. A
+# release's "tag_name" and "prerelease" are read as a pair, whichever comes first.
 release_tags() {
     fetch - "https://api.github.com/repos/${REPO}/releases?per_page=30" |
         grep -oE '"(tag_name|prerelease)": *("[^"]*"|true|false)' |
-        awk -F'"' '/"tag_name"/ { tag = $4 } /"prerelease"/ && /false/ { print tag }'
+        awk -F'"' '
+            /"tag_name"/ { tag = $4 }
+            /"prerelease"/ { pre = ($0 ~ /false/) ? "false" : "true" }
+            tag != "" && pre != "" { if (pre == "false") print tag; tag = ""; pre = "" }'
 }
 
 # Reads tag names and prints the highest PREFIXvX.Y.Z, or nothing. A tag with anything
@@ -114,7 +117,7 @@ signature_check() {
     fi
     log "Signature checked with cosign."
 }
-# --- End of the part shared with scan.sh. ---
+# --- End of the shared part. ---
 
 # ---- --setup ----
 
@@ -346,7 +349,9 @@ check_nmap() {
         needs=$((needs + 1))
         return
     fi
-    found=$(nmap --script-help "ssh2-enum-algos,ssl-enum-ciphers,ssl-cert" 2> /dev/null | grep -cE '^(ssh2-enum-algos|ssl-enum-ciphers|ssl-cert)$')
+    # Each of the three names counted once, even if nmap lists a name twice.
+    found=$(nmap --script-help "ssh2-enum-algos,ssl-enum-ciphers,ssl-cert" 2> /dev/null |
+        awk '/^(ssh2-enum-algos|ssl-enum-ciphers|ssl-cert)$/ && !seen[$0]++ { n++ } END { print n + 0 }')
     if [ "${found:-0}" -ne 3 ]; then
         flag "nmap is missing scripts a scan needs (${found:-0} of 3 found)"
         hint "Install your system's nmap scripts package (Alpine: apk add nmap-scripts)."
@@ -358,8 +363,10 @@ check_nmap() {
 
 setup() {
     yes=0
-    case "${1:-}" in '') ;; --yes) yes=1 ;; *) usage ;; esac
-    [ $# -le 1 ] || usage
+    if [ $# -gt 0 ]; then
+        if [ "$1" != --yes ] || [ $# -ne 1 ]; then usage; fi
+        yes=1
+    fi
     command -v curl > /dev/null 2>&1 || die "curl is required for --setup"
     tags=$(release_tags)
     cli_new=$(printf '%s\n' "$tags" | newest_tag "")

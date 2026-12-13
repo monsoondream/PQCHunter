@@ -24,15 +24,15 @@ git checkout HEAD -- docs/features/0005_scan_setup/0005_implementation_status.md
 git add -u && git commit -m "0005: revert step N (<reason>)"
 ```
 
-Undo later steps first:
+Undo later steps first. Steps 3 and 4 (and the check script of step 7) are one commit, `ed03c44`, so they are undone together:
 
-| Step | Undo these first | Check after |
-|---|---|---|
-| 1 newest-release fix | 3, 4, 5 (they use the shared block) | `install.sh` in a container installs the newest `v` release; CI passes |
-| 3 `--setup` report | 4, 5 | `scripts/scan-test.sh` passes |
-| 4 converter install | none | `--setup` reports only |
-| 5 ship `pqchunter-scan` | none | the archive holds `pqchunter-cli`, the rule packs, LICENSE, NOTICE and README.md only |
-| 6, 7 docs and check script | none | |
+| Commit | Steps | Undo these first | Check after |
+|---|---|---|---|
+| `d2bcac0` | 8 review fixes | none | the review fixes are gone; the tests still pass |
+| `ed28b71` | 6 docs | none | |
+| `fd355b3` | 5 ship `pqchunter-scan` | 8 (it edits `install.sh` and `scan.sh`) | the archive holds `pqchunter-cli`, the rule packs, LICENSE, NOTICE and README.md only |
+| `ed03c44` | 3, 4 `--setup` and 7 `setup-check.sh` | 8, 5, 6 | `scan.sh` is the plain scan again; `scripts/scan-test.sh` passes |
+| `eee2cc8` | 1 newest-release fix and `install-test.sh` | 8, 5, 3 and 4 (they use the shared block), then 6 | `install.sh` in a container installs the newest `v` release; CI passes |
 
 ## Undo outside the code
 

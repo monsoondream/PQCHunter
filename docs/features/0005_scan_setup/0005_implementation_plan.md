@@ -113,8 +113,8 @@ Today `install.sh` asks GitHub for its "latest" release. The converter is releas
 - **Read the release list,** never tags. A tag can exist before its release does: `v0.0.3` did, on 2026-12-11, while signing failed.
 - **Accept only `vX.Y.Z` (or `nmap-to-cbom-vX.Y.Z`),** so a future `-rc` tag is never picked.
 - **Take the highest version, not the newest-made one.**
-- **Robust to how GitHub formats the list:** the JSON is split at commas before it is read, so it works whether GitHub sends it on many lines or on one.
-- **Mark converter releases as not "latest" when they are created,** via a `latest` input to the shared signing action that `converters.yml` sets to false. The release steps in `development.md` also say to untick "Set as the latest release" when publishing a converter draft: I couldn't test whether GitHub keeps the setting from creation.
+- **Prereleases are skipped.** Each release has its `tag_name` before its `prerelease`, so the two are read in pairs (`grep -o`, then `awk`). It works whether GitHub sends the list on many lines or on one.
+- **Mark converter releases as not "latest" when they are created,** via a `latest` input to the shared signing action that `converters.yml` sets to false. GitHub may drop that setting for a draft, so the release steps in `development.md` also say to untick "Set as the latest release" when publishing a converter draft. `install.sh` does not depend on either: it ignores "latest".
 
 `install.sh` is downloaded from `main`, so this fix works once it is on `main`. It must be there before the first converter release is published.
 

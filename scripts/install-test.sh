@@ -15,7 +15,7 @@ fail() {
 }
 
 # --- 1. The copies are the same ---
-shared_of() { sed -n '/^# --- Shared with scan.sh/,/^# --- End of the part/p' "$root/scripts/$1"; }
+shared_of() { sed -n '/^# --- Shared by install.sh and scan.sh/,/^# --- End of the shared part/p' "$root/scripts/$1"; }
 copies=0
 for f in install.sh scan.sh; do
     shared_of "$f" > "$tmp/$f.shared"
@@ -74,6 +74,10 @@ expect "a release candidate is skipped and 10 is above 9" v0.0.10 "$(newest '')"
 
 list_many_lines pre-v9.0.0 v0.0.4 v1.0.1 v1.0.0 v0.9.9 > "$tmp/list.json"
 expect "a prerelease is skipped; the highest wins, not the newest made" v1.0.1 "$(newest '')"
+
+# prerelease before tag_name in each release
+printf '[{"prerelease":false,"tag_name":"v2.0.0"},{"prerelease":true,"tag_name":"v3.0.0"},{"prerelease":false,"tag_name":"v1.0.0"}]' > "$tmp/list.json"
+expect "the field order does not matter" v2.0.0 "$(newest '')"
 
 list_many_lines nmap-to-cbom-v1.0.0 > "$tmp/list.json"
 expect "no match gives nothing" "" "$(newest '')"

@@ -34,7 +34,7 @@ die() { printf 'pqchunter install: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required"; }
 is_root() { [ "$(id -u)" = "0" ]; }
 
-# --- Shared with scan.sh. scripts/install-test.sh fails when the two copies differ. ---
+# --- Shared by install.sh and scan.sh. scripts/install-test.sh fails when the copies differ. ---
 REPO="${PQCHUNTER_REPO:-monsoondream/PQCHunter}"
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
@@ -57,12 +57,15 @@ fetch() {
 }
 
 # The names of the releases of this repository that are not marked as prereleases. Drafts
-# are not in the list. Tags are never used: a tag can exist before its release does. Each
-# release has its "tag_name" before its "prerelease", so the two are read in pairs.
+# are not in the list. Tags are never used: a tag can exist before its release does. A
+# release's "tag_name" and "prerelease" are read as a pair, whichever comes first.
 release_tags() {
     fetch - "https://api.github.com/repos/${REPO}/releases?per_page=30" |
         grep -oE '"(tag_name|prerelease)": *("[^"]*"|true|false)' |
-        awk -F'"' '/"tag_name"/ { tag = $4 } /"prerelease"/ && /false/ { print tag }'
+        awk -F'"' '
+            /"tag_name"/ { tag = $4 }
+            /"prerelease"/ { pre = ($0 ~ /false/) ? "false" : "true" }
+            tag != "" && pre != "" { if (pre == "false") print tag; tag = ""; pre = "" }'
 }
 
 # Reads tag names and prints the highest PREFIXvX.Y.Z, or nothing. A tag with anything
@@ -115,7 +118,7 @@ signature_check() {
     fi
     log "Signature checked with cosign."
 }
-# --- End of the part shared with scan.sh. ---
+# --- End of the shared part. ---
 
 # The glibc version (e.g. 2.35), or nothing on musl and other C libraries. getconf answers
 # only on glibc; ldd is trusted only when it names glibc (musl's ldd says "musl libc").
