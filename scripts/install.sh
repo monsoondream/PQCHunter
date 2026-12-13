@@ -24,6 +24,7 @@
 set -eu
 
 BIN="pqchunter-cli"
+SCAN="pqchunter-scan"
 # The gnu builds are made on glibc 2.28 (Rocky Linux 8); older glibc cannot run them.
 GLIBC_MIN="2.28"
 
@@ -197,14 +198,21 @@ main() {
     # release removed must not stay behind and keep being loaded.
     cp "$BIN" "${prefix}/.${BIN}.new"
     chmod 0755 "${prefix}/.${BIN}.new"
+    # The scan helper is in the archives of releases after 0.0.3 (not in the Windows ones).
+    if [ -f "$SCAN" ]; then
+        cp "$SCAN" "${prefix}/.${SCAN}.new"
+        chmod 0755 "${prefix}/.${SCAN}.new"
+    fi
     rm -rf "${data}/.rules.new" "${data}/.rules.old"
     cp -R rules "${data}/.rules.new"
     mv -f "${prefix}/.${BIN}.new" "${prefix}/${BIN}"
+    if [ -f "$SCAN" ]; then mv -f "${prefix}/.${SCAN}.new" "${prefix}/${SCAN}"; fi
     [ ! -d "${data}/rules" ] || mv "${data}/rules" "${data}/.rules.old"
     mv "${data}/.rules.new" "${data}/rules"
     rm -rf "${data}/.rules.old"
 
     log "Installed ${BIN} ${version} (${target}) to ${prefix}/${BIN}"
+    if [ -f "$SCAN" ]; then log "Installed ${SCAN} to ${prefix}/${SCAN} (network scans: ${SCAN} --setup)"; fi
     log "Rule packs: ${data}/rules"
     case ":${PATH}:" in *":${prefix}:"*) ;; *) log "Add ${prefix} to your PATH." ;; esac
     log "Next: ${BIN} --output host.cdx.json all"

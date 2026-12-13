@@ -5,7 +5,8 @@
 #   e.g. scripts/build-release.sh x86_64-unknown-linux-gnu v0.0.1 dist
 #
 # Output in out-dir (default: dist):
-#   pqchunter-<tag>-<target>.tar.gz          pqchunter-cli (.exe on Windows), rules/, LICENSE, NOTICE, README.md
+#   pqchunter-<tag>-<target>.tar.gz          pqchunter-cli (.exe on Windows), rules/, LICENSE, NOTICE, README.md,
+#                                            and pqchunter-scan (scripts/scan.sh; not on Windows)
 #   pqchunter-<tag>-<target>.tar.gz.sha256   checksum line that `sha256sum -c` accepts
 #
 # Builds use the committed files only: the script stops if the working tree has changes.
@@ -147,8 +148,14 @@ pack() {
     mv "$OUT/.pqchunter-cli.$TARGET" "$STAGE/pqchunter-cli$exe"
     # The rule packs live in the rule-pack crate; the archive keeps them at the top as rules/.
     cp -R crates/pqchunter-rulepack/rules LICENSE NOTICE README.md "$STAGE/"
+    local files=("pqchunter-cli$exe" rules LICENSE NOTICE README.md)
+    # The scan helper is a shell script, so there is none for Windows.
+    if [[ -z "$exe" ]]; then
+        install -m 0755 scripts/scan.sh "$STAGE/pqchunter-scan"
+        files+=(pqchunter-scan)
+    fi
     if can_run; then smoke "$STAGE/pqchunter-cli$exe"; fi
-    tar -C "$STAGE" -czf "$OUT/$name.tar.gz" "pqchunter-cli$exe" rules LICENSE NOTICE README.md
+    tar -C "$STAGE" -czf "$OUT/$name.tar.gz" "${files[@]}"
     (cd "$OUT" && sha256 "$name.tar.gz" > "$name.tar.gz.sha256")
     echo "packed: $OUT/$name.tar.gz"
 }
