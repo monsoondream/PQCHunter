@@ -26,13 +26,25 @@ Contents:
 
 ## 1. Install
 
+**Linux and macOS, the short way.** Install `pqchunter-cli` ([install guide](install.md); releases after 0.0.3 also install `pqchunter-scan`), then run:
+
+```sh
+pqchunter-scan --setup
+```
+
+It checks that `pqchunter-cli`, `nmap-to-cbom` and `nmap` are on your `PATH` and shows a line for each. A problem is a yellow `warning:`. It installs or updates `nmap-to-cbom` after asking (`--setup --yes` does not ask; the checksum and the signature are checked first). It never installs `pqchunter-cli` or `nmap`: for those it prints the command to run. The exit code is 0 when a scan can run and 2 when something is still missing. If a program is installed in a folder that is not on your `PATH`, add the folder to `PATH`; `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs.
+
+The sections below are the same steps by hand (and the way on Windows).
+
 ### nmap
 
 | System | Command |
 |---|---|
-| Debian, Ubuntu | `sudo apt install nmap` |
+| Debian, Ubuntu | `sudo apt-get update && sudo apt-get install nmap` (without `update`, a fresh system may not find the package) |
 | Fedora, RHEL, Rocky | `sudo dnf install nmap` |
-| Alpine | check the package names with `apk search nmap`: the scripts may be in a separate package |
+| SUSE | `sudo zypper install nmap` |
+| Alpine | `sudo apk add nmap nmap-scripts` (`nmap` alone has none of the three scripts) |
+| Arch | `sudo pacman -Syu nmap` (a plain `pacman -S nmap` fails on a fresh system, and `-Sy` alone is a partial upgrade, which Arch warns against) |
 | macOS | `brew install nmap` |
 | Windows | the installer from [nmap.org](https://nmap.org/download.html), which includes Npcap; see [Windows](#windows) |
 
@@ -79,7 +91,7 @@ cosign verify-blob \
 
 `Verified OK` means the archive was built by the converter's release workflow for that tag and has not been changed since. The build provenance can also be checked with `gh attestation verify nmap-to-cbom-v<version>-<target>.tar.gz --repo monsoondream/PQCHunter --signer-workflow monsoondream/PQCHunter/.github/workflows/converters.yml --source-ref refs/tags/nmap-to-cbom-v<version>`.
 
-Unpack it and put `nmap-to-cbom` in a folder on your `PATH` (Linux and macOS; `~/.local/bin` is where the installer puts `pqchunter-cli` for a normal user):
+On Linux and macOS, `pqchunter-scan --setup` does all of the following for you. By hand: unpack it and put `nmap-to-cbom` in a folder on your `PATH` (Linux and macOS; `~/.local/bin` is where the installer puts `pqchunter-cli` for a normal user):
 
 ```sh
 tar -xzf nmap-to-cbom-v<version>-<target>.tar.gz
@@ -114,13 +126,13 @@ What the nmap options do:
 
 `pqchunter-cli` prints the report on the screen and writes the rated CBOM to `rated.cdx.json`. Its exit code is the same as for any scan (see [usage](usage.md#exit-codes)). `--target` is only the name shown in the report; the global options (`--target`, `--output`, `--ca-path`, `--no-system-ca`) go before `all`.
 
-**One script for the three commands (Linux and macOS).** `scripts/scan.sh` in the source tree runs them in order, for people who do not want to type them:
+**One script for the three commands (Linux and macOS).** `pqchunter-scan` (in the source tree: `scripts/scan.sh`) runs them in order, for people who do not want to type them:
 
 ```sh
-scripts/scan.sh -d results 192.0.2.0/24 www.example.test
+pqchunter-scan -d results 192.0.2.0/24 www.example.test
 ```
 
-It writes `results/scan.xml`, `results/scan.cbom.json` and `results/rated.cdx.json`, shows the report, and exits with `pqchunter-cli`'s exit code (2 if nmap or the conversion failed; then nothing is rated). `-6` scans over IPv6. Targets are hosts or networks; anything that does not look like one, or starts with `-`, is refused before nmap runs. The three programs must be installed (section 1); `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs if they are not on `PATH`. The script is not in the release archives and there is none for Windows: use the three commands there.
+It writes `results/scan.xml`, `results/scan.cbom.json` and `results/rated.cdx.json`, shows the report, and exits with `pqchunter-cli`'s exit code (2 if nmap or the conversion failed; then nothing is rated). `-6` scans over IPv6. Targets are hosts or networks; anything that does not look like one, or starts with `-`, is refused before nmap runs. The three programs must be installed (section 1): a missing one stops the scan with "run: pqchunter-scan --setup", and a scan never installs anything. `NMAP_TO_CBOM` and `PQCHUNTER` can name the two PQCHunter programs if they are not on `PATH`. The script is in the release archives for Linux and macOS (releases after 0.0.3), not in the Windows one: use the three commands there.
 
 **Files and network results in one report.** `--path` can be given more than once, and other files can be named too:
 

@@ -17,14 +17,14 @@ The script:
 
 2. Downloads the archive and its `.sha256` file, and **always** checks the SHA-256 checksum.
 3. Checks the cosign signature when cosign is installed (section 3). If cosign is installed and the release has no signature, it stops.
-4. Installs `pqchunter-cli`. As root it goes to `/usr/local/bin`; otherwise to `~/.local/bin`.
+4. Installs `pqchunter-cli`, and `pqchunter-scan` (the helper for network scans) when the release has it. As root they go to `/usr/local/bin`; otherwise to `~/.local/bin`. The script installs only PQCHunter: for a [network scan](network-scan.md), run `pqchunter-scan --setup` afterwards; it checks `nmap` and `nmap-to-cbom`, and installs `nmap-to-cbom` after asking.
 5. Installs the rule packs. As root they go to `/usr/local/share/pqchunter/rules`; otherwise to `~/.local/share/pqchunter/rules`. The folder is replaced as a whole, so a pack that a newer release removed does not stay behind.
 
 Options (environment variables):
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `PQCHUNTER_VERSION` | Release tag to install, e.g. `v0.0.1` | latest |
+| `PQCHUNTER_VERSION` | Release tag to install, e.g. `v0.0.1` | the newest release with a plain `vX.Y.Z` tag (other releases in the repository, such as the converter's, are ignored) |
 | `PQCHUNTER_TARGET` | Build to install instead of the detected one, e.g. `x86_64-unknown-linux-musl` | detected |
 | `PQCHUNTER_REQUIRE_COSIGN` | Set to `1` to refuse to install unless cosign checks the signature | off |
 | `PQCHUNTER_PREFIX` | Folder for the binary | `/usr/local/bin` (root) or `~/.local/bin` |
@@ -58,7 +58,7 @@ sh install.sh
    - Windows (PowerShell): run `Get-FileHash pqchunter-<version>-x86_64-pc-windows-msvc.tar.gz -Algorithm SHA256` and compare the hash with the `.sha256` file.
 3. Unpack with `tar -xzf pqchunter-<version>-<target>.tar.gz`. `tar` is built into Windows 10 and later.
 
-The archive holds `pqchunter-cli` (`pqchunter-cli.exe` on Windows), a copy of the rule packs in `rules/` (the same packs are also built into the program), `LICENSE`, `NOTICE` and `README.md`.
+The archive holds `pqchunter-cli` (`pqchunter-cli.exe` on Windows), `pqchunter-scan` (Linux and macOS archives of releases after 0.0.3), a copy of the rule packs in `rules/` (the same packs are also built into the program), `LICENSE`, `NOTICE` and `README.md`.
 
 **gnu or static?** Use the gnu build where it runs. The static build cannot ask the system's OpenSSL library anything, so besides having no live check, OpenSSL lists that only the library can expand (for example a cipher string like `kEECDH:kRSA`) are NOT RATED instead of rated. Everything else is the same: on 18 test systems, every other finding and verdict matched between the two builds.
 
