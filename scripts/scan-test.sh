@@ -88,6 +88,24 @@ expect "the nmap message is in the file" grep -qx "stub-warning" "$tmp/err"
 check "-6 scans over IPv6" 1 -6 -d "$tmp/o3" 2001:db8::1
 expect "nmap gets -6 first" grep -q '^-6 -sV ' "$tmp/args"
 
+# -p PORTS: passed to nmap as one -p argument; anything that is not a port list is refused
+# before nmap runs.
+check "-p passes the ports" 1 -p 22,443,8000-8100 -d "$tmp/o3p" 192.0.2.1
+expect "nmap gets -p with the ports" grep -q '^-p22,443,8000-8100 -sV ' "$tmp/args"
+expect "the ports are named" grep -q "scanning 192.0.2.1 on ports 22,443,8000-8100 (only scan" "$tmp/err"
+check "-p - means every port" 1 -p - -d "$tmp/o3p" 192.0.2.1
+expect "nmap gets 1-65535" grep -q '^-p1-65535 -sV ' "$tmp/args"
+check "-6 and -p together" 1 -6 -p 443 -d "$tmp/o3p" 2001:db8::1
+expect "nmap gets -6 then -p" grep -q '^-6 -p443 -sV ' "$tmp/args"
+# The $(id) value is meant literally: it must be refused, never run.
+# shellcheck disable=SC2016
+for bad in '' 0 65536 '22,,443' ',22' '22,' '80-22' '22-' '-22' '1-2-3' 'T:22' 'U:53' ' 22' '22 443' '22;id' '$(id)' '22-443,a' '1e3'; do
+    rm -f "$tmp/args"
+    check "-p '$bad' is refused" 2 -p "$bad" -d "$tmp/o3q" 192.0.2.1
+    expect "nmap is not run for -p '$bad'" not_run
+done
+expect "a bad port list is named" grep -q "not a port list" "$tmp/err"
+
 STUB_EXIT=1 check "a failed nmap run is exit 2" 2 -d "$tmp/o4" 192.0.2.1
 expect "nothing is rated after a failed scan" [ ! -e "$tmp/o4/rated.cdx.json" ]
 

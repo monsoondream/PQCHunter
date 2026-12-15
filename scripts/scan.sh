@@ -3,10 +3,12 @@
 # It runs the three commands of docs/guides/network-scan.md, one after the other.
 # Only scan networks you are allowed to scan.
 #
-# Usage: scan.sh [-6] [-d DIR] TARGET...
+# Usage: scan.sh [-6] [-p PORTS] [-d DIR] TARGET...
 #        scan.sh --setup [--yes]
 #   TARGET   an IP address, a CIDR range, a host name or a domain (nmap's target form)
 #   -6       scan over IPv6
+#   -p PORTS scan these TCP ports instead of nmap's 1000 most common: numbers and ranges
+#            like 22,443,8000-8100, or - for all 65535 (slow)
 #   -d DIR   where the three files go (default: the current folder); made if missing
 #   --setup  checks that a scan can run: pqchunter-cli, nmap-to-cbom and nmap, each found on
 #            PATH. It installs or updates nmap-to-cbom after asking (--yes does not ask). It
@@ -19,7 +21,7 @@
 # The programs are found on PATH; NMAP_TO_CBOM and PQCHUNTER can name them instead.
 name=${0##*/}
 usage() {
-    echo "usage: $name [-6] [-d DIR] TARGET...   (only scan networks you are allowed to scan)" >&2
+    echo "usage: $name [-6] [-p PORTS] [-d DIR] TARGET...   (only scan networks you are allowed to scan)" >&2
     echo "       $name --setup [--yes]" >&2
     exit 2
 }
@@ -393,16 +395,37 @@ if [ "${1:-}" = --setup ]; then
     setup "$@"
 fi
 
-six='' dir=.
-while getopts 6d: opt; do
+# valid_ports PORTS: 1 to 65535, in numbers and upward ranges separated by commas, or - for all.
+# Nothing else is accepted, so the value can go to nmap as it is.
+valid_ports() {
+    awk -v p="$1" 'BEGIN {
+        if (p == "-") exit 0
+        if (p == "" || p ~ /[^0-9,-]/) exit 1
+        n = split(p, item, ",")
+        for (i = 1; i <= n; i++) {
+            m = split(item[i], r, "-")
+            if (m < 1 || m > 2) exit 1
+            for (j = 1; j <= m; j++) if (r[j] !~ /^[0-9]+$/ || r[j] + 0 < 1 || r[j] + 0 > 65535) exit 1
+            if (m == 2 && r[1] + 0 > r[2] + 0) exit 1
+        }
+    }'
+}
+
+six='' dir=. ports='' port_option=''
+while getopts 6d:p: opt; do
     case $opt in
         6) six=-6 ;;
         d) dir=$OPTARG ;;
+        p) ports=$OPTARG port_option=1 ;;
         *) usage ;;
     esac
 done
 shift $((OPTIND - 1))
 [ $# -gt 0 ] || usage
+if [ -n "$port_option" ]; then
+    valid_ports "$ports" || die "not a port list: '$ports' (use numbers and ranges from 1 to 65535, like 22,443,8000-8100, or - for all)"
+    [ "$ports" != - ] || ports=1-65535
+fi
 # A target is given to nmap as it is, so it must look like a target: letters, digits and
 # . : / , _ - only, and never start with -, which nmap would read as an option.
 for target in "$@"; do
@@ -451,7 +474,7 @@ show_nmap_messages() {
     errs=
 }
 
-echo "$name: scanning $* (only scan networks you are allowed to scan)" >&2
+echo "$name: scanning $*${ports:+ on ports $ports} (only scan networks you are allowed to scan)" >&2
 if [ -t 2 ] && [ "${TERM:-}" != dumb ] && errs=$(mktemp); then
     show_elapsed &
     ticker=$!
@@ -463,7 +486,7 @@ fi
 run_nmap() {
     # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
     # shellcheck disable=SC2086
-    nmap $six -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null
+    nmap $six ${ports:+-p"$ports"} -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null
 }
 if [ -n "$errs" ]; then run_nmap "$@" 2> "$errs"; else run_nmap "$@"; fi || { hide_elapsed; show_nmap_messages; die "nmap failed; nothing was rated"; }
 hide_elapsed

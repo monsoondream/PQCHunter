@@ -11,7 +11,7 @@ git show --stat <commit>                              # what one step changed
 
 ## Undo
 
-The feature is one small change to `scripts/scan.sh`, its tests and one sentence of docs. Undo it as a whole, newest commit first:
+The feature is a small change to `scripts/scan.sh` (the status line and the `-p` option), its tests and two sentences of docs. The `-p` option can be undone on its own by reverting its commit (`0006 step 5d`). Undo it as a whole, newest commit first:
 
 ```sh
 git revert --no-commit <step 3 commit> <step 2 commit> <step 1 commit>

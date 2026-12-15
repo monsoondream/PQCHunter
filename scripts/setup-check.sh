@@ -5,7 +5,8 @@
 #   - no terminal and no --yes installs nothing; on a terminal "n" installs nothing, "y" does;
 #   - on Ubuntu, a real scan of a local TLS server gives a CBOM;
 #   - a scan on a terminal shows the elapsed-time line while nmap runs and erases it, and a scan
-#     that is not on a terminal shows no such line (Ubuntu, Debian, Alpine, Rocky).
+#     that is not on a terminal shows no such line (Ubuntu, Debian, Alpine, Rocky);
+#   - -p takes a good port list and refuses a bad one with each image's awk.
 # GitHub is stood in for by a curl stub that serves a release of the converter built here, so
 # nothing is downloaded from GitHub and nothing is published. The package managers do use the
 # network. The test key of the TLS server is made inside the container and thrown away with it.
@@ -152,6 +153,17 @@ for image in ubuntu:24.04 debian:12-slim alpine:3.21 rockylinux/rockylinux:9; do
     ! grep -q "elapsed" "$work/line.file" || { echo "FAIL a status line in a file"; failed=1; }
     ! grep -q "$(printf '\r')" "$work/line.file" || { echo "FAIL a carriage return in a file"; failed=1; }
     grep -q "wrote /tmp/r/scan.cbom.json" "$work/line.file" || { echo "FAIL the scan did not finish in a file"; failed=1; }
+    # -p with this image's awk: a good list is used, a bad one is refused before nmap runs.
+    ports="cp /fake/scanstubs/* /usr/local/bin/; sh /s/scan.sh -p 22,443,8000-8100 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?; sh /s/scan.sh -p 80-22 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?"
+    docker run --rm -v "$root/scripts:/s:ro" -v "$work:/fake:ro" -v "$root/converters/nmap/tests/data:/data:ro" "$image" sh -c "$ports" > "$work/ports" 2>&1
+    if ! grep -q "on ports 22,443,8000-8100" "$work/ports" || ! grep -q "^rc=0" "$work/ports"; then
+        echo "FAIL a good port list"
+        failed=1
+    fi
+    if ! grep -q "not a port list: '80-22'" "$work/ports" || ! grep -q "^rc=2" "$work/ports"; then
+        echo "FAIL a bad port list"
+        failed=1
+    fi
 done
 
 [ "$failed" -eq 0 ] && echo "setup-check: all passed"

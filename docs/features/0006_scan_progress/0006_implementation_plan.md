@@ -1,4 +1,4 @@
-# 0006 Scan progress: implementation plan
+# 0006 Scan progress and port choice: implementation plan
 
 Date: 2026-12-15. Branch: `feature/0006-scan-progress` (from `develop` 26ced34).
 
@@ -123,7 +123,23 @@ No Rust code changes, so the binary sizes and the workspace tests are not affect
 - **A terminal narrower than 47 columns** wraps the line, and each second adds a line. Normal terminals are 80 or wider.
 - **No percent and no time left,** by design (section 3).
 
-## 9. Open points for the user
+## 9. Added: choosing the ports (`-p`)
+
+Added on 2026-12-15 at the user's request, in this feature. Before, `pqchunter-scan` always scanned nmap's 1000 most common ports, and an extra nmap option could not be passed (anything that starts with `-` is refused as a target, so it cannot be read as an option).
+
+```
+pqchunter-scan -p 22,443,8000-8100 192.0.2.0/24
+pqchunter-scan -p - host.example.test        # all 65535 ports; slow
+```
+
+- **Accepted:** TCP port numbers from 1 to 65535 and upward ranges, separated by commas, or `-` for all (sent to nmap as `1-65535`). SSH and TLS run over TCP, so nmap's `T:`/`U:` prefixes are not accepted.
+- **Refused before nmap runs**, exit 2, with "not a port list": an empty value, 0 or over 65535, a range that runs down (`80-22`), an open range (`22-`), an empty item (`22,,443`), any other character (a space, `;`, `$(...)`, a letter).
+- **Passed as one argument,** `-p<ports>`, after `-6` and before the guide's flags. Without `-p` the nmap command is exactly the guide's, as before.
+- **Shown** in the first line: `scanning 192.0.2.1 on ports 22,443 (only scan ...)`.
+- **Checked:** `scan-test.sh` (the value reaches nmap; `-p -`; `-6` with `-p`; 18 bad values refused and nmap not run); the same values under dash, bash and BusyBox sh and with mawk and BusyBox awk; the container check runs a good and a bad list with each image's own awk (mawk on Ubuntu and Debian, BusyBox on Alpine, gawk on Rocky); a real nmap scan of loopback with `-p 22,8443-8444` scanned exactly those 3 ports, and `-p -` all 65535.
+- **Not done:** `--top-ports`, `-F`, or passing any other nmap option through, which would open the target check to option injection.
+
+## 10. Open points for the user
 
 - **A.** The wording: `nmap is scanning, 2m 15s elapsed` (the unit is written out: `0:14` could be taken for a ratio or a distance).
 - **B.** Once a second. Every 5 seconds would be calmer but looks stuck for the first seconds.
