@@ -29,6 +29,7 @@ When nmap ends, that line is erased. The converter's line and the report follow,
 - **One line, never more.** It is rewritten in place (`\r` and "erase line") and erased at the end. It is 46 characters for a scan under ten minutes, so it doesn't wrap on a normal terminal.
 - **Only on a terminal.** The test: the messages (stderr) go to a terminal, and `TERM` isn't `dumb`. Logs and cron mail never see it.
 - **stderr only,** like every other message of the script. Whatever reads the script's files or exit code sees no change.
+- **nmap's own messages never share the line.** On a terminal, what nmap writes to stderr (an unresolved name, a warning) is kept in a temporary file while the line shows, and written right after the line is erased, in the same order as before. In a pipe or file nothing is kept: nmap writes straight to stderr as today.
 - **The scan is not touched:** the nmap command and its flags stay as they are (still tested equal to the guide's), and so do `scan.xml`, the CBOM, the report and the exit codes.
 - **It shows only while there is something to wait for.** The first status appears after one second, so a scan that fails at once (a bad target) never flashes it. The converter and the rating take well under a second and already print their own lines, so they get no status.
 - **Ctrl-C leaves a clean screen.** The line is erased, the helper that draws it is stopped, and the script ends by the interrupt signal itself, as today (exit status 130 in a shell), so a calling script still sees an interrupt.
@@ -43,29 +44,28 @@ About 20 lines in `scripts/scan.sh`, in the scan part only (`--setup` and the pa
 # in place every second and erased when nmap ends, so nothing of it stays on the screen. It
 # stops by itself when this script is gone.
 show_elapsed() {
+    trap 'rm -f "$errs"; exit 0' HUP      # a closed terminal ends the helper and its file
     start=$(date +%s)
     while sleep 1 && kill -0 $$ 2> /dev/null; do
         t=$(($(date +%s 2> /dev/null) - start))
         [ "$t" -ge 0 ] || t=0
         printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
     done
+    rm -f "$errs"                          # the script was killed: its message file goes too
 }
-ticker=
-hide_elapsed() {
-    [ -n "$ticker" ] || return 0
-    kill "$ticker" 2> /dev/null
-    wait "$ticker" 2> /dev/null
-    printf '\r\033[K' >&2
-    ticker=
-    trap - INT
+hide_elapsed() {                           # kill the helper, erase the line, drop the Ctrl-C trap
+    ...
+}
+show_nmap_messages() {                     # write nmap's kept messages to stderr, remove the file
+    ...
 }
 ```
 
 Around the nmap call:
 
 1. If the messages go to a terminal and `TERM` isn't `dumb`: start `show_elapsed` in the background, keep its process id, and set a trap for Ctrl-C that calls `hide_elapsed` and then ends the script by the same signal.
-2. Run nmap exactly as today.
-3. If the helper was started: `hide_elapsed`, and remove the traps.
+2. Run nmap exactly as today; on a terminal its stderr goes to a temporary file (`mktemp`; if that fails there is no status line at all).
+3. `hide_elapsed`, then `show_nmap_messages` (also when nmap failed, before the error message).
 
 Details that matter:
 - A background job of a script ignores Ctrl-C, so without the trap the helper would keep drawing after the script is gone. The trap stops it; the `kill -0 $$` check is the second safety.
@@ -118,7 +118,6 @@ No Rust code changes, so the binary sizes and the workspace tests are not affect
 
 ## 8. Known limits
 
-- **A message from nmap itself** (it writes warnings to the same stream) lands after the status text on the same line, once. Nothing is lost, and the next second's status starts on a new line.
 - **A scan put in the background with the messages still on the terminal** keeps drawing there. Redirecting the messages (`2> scan.log`) turns the status off.
 - **A terminal narrower than 47 columns** wraps the line, and each second adds a line. Normal terminals are 80 or wider.
 - **No percent and no time left,** by design (section 3).

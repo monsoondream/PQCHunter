@@ -420,14 +420,19 @@ mkdir -p "$dir" || die "cannot make the folder $dir"
 # in place every second and erased when nmap ends, so nothing of it stays on the screen. It
 # stops by itself when this script is gone.
 show_elapsed() {
+    # A closed terminal ends this helper too; it takes the message file with it.
+    trap 'rm -f "$errs"; exit 0' HUP
     start=$(date +%s)
     while sleep 1 && kill -0 $$ 2> /dev/null; do
         t=$(($(date +%s 2> /dev/null) - start))
         [ "$t" -ge 0 ] || t=0
         printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
     done
+    # The script was ended by a signal that is not trapped: its message file stays no longer.
+    rm -f "$errs"
 }
 ticker=
+errs=
 hide_elapsed() {
     [ -n "$ticker" ] || return 0
     kill "$ticker" 2> /dev/null
@@ -436,20 +441,31 @@ hide_elapsed() {
     ticker=
     trap - INT
 }
+# nmap's own messages (an unresolved name, a warning) are kept while the line is shown and
+# written after it is erased, so they never end up on the same line.
+show_nmap_messages() {
+    [ -n "$errs" ] || return 0
+    cat "$errs" >&2
+    rm -f "$errs"
+    errs=
+}
 
 echo "$name: scanning $* (only scan networks you are allowed to scan)" >&2
-if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
+if [ -t 2 ] && [ "${TERM:-}" != dumb ] && errs=$(mktemp); then
     show_elapsed &
     ticker=$!
     # Ctrl-C: erase the line, then end by the same signal, so a caller still sees an interrupt.
     # A kill of this script is not trapped (a trap would wait for nmap to end); the helper then
     # stops by itself within a second.
-    trap 'hide_elapsed; kill -INT $$' INT
+    trap 'hide_elapsed; rm -f "$errs"; kill -INT $$' INT
 fi
-# The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
-# shellcheck disable=SC2086
-nmap $six -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null \
-    || { hide_elapsed; die "nmap failed; nothing was rated"; }
+run_nmap() {
+    # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
+    # shellcheck disable=SC2086
+    nmap $six -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null
+}
+if [ -n "$errs" ]; then run_nmap "$@" 2> "$errs"; else run_nmap "$@"; fi || { hide_elapsed; show_nmap_messages; die "nmap failed; nothing was rated"; }
 hide_elapsed
+show_nmap_messages
 "$convert" -o "$dir/scan.cbom.json" "$dir/scan.xml" || die "the scan could not be converted; nothing was rated"
 "$rate" --target "network $*" --output "$dir/rated.cdx.json" all --path "$dir/scan.cbom.json"

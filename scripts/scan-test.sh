@@ -17,7 +17,7 @@ sample="$root/converters/nmap/tests/data/ubuntu-scan-nmap7.94.xml"
 failed=0
 
 # The stub writes its arguments to $tmp/args, waits $STUB_SLEEP seconds, copies the sample to
-# the file after -oX, and exits with $STUB_EXIT.
+# the file after -oX, and exits with $STUB_EXIT. It says $STUB_WARN on stderr when that is set.
 cat > "$tmp/bin/nmap" <<STUB
 #!/bin/sh
 case "\$1" in
@@ -26,6 +26,7 @@ case "\$1" in
 esac
 printf '%s\n' "\$*" > "$tmp/args"
 sleep "\${STUB_SLEEP:-0}"
+[ -z "\${STUB_WARN:-}" ] || echo "\$STUB_WARN" >&2
 while [ \$# -gt 0 ]; do
     [ "\$1" = -oX ] && cp "$sample" "\$2"
     shift
@@ -81,6 +82,8 @@ expect "the report is shown" grep -q "Result: FAIL" "$tmp/err"
 # The flags are the ones of the guide's command, so the two cannot drift apart.
 guide=$(grep -m1 '^nmap -sV .* -oX scan.xml 192.0.2.0/24 www.example.test$' "$root/docs/guides/network-scan.md" | sed 's/^nmap //; s/"//g; s| -oX scan.xml | -oX '"$tmp/o2/scan.xml"' |')
 expect "nmap gets the guide's command" [ "$(cat "$tmp/args")" = "$guide" ]
+STUB_WARN=stub-warning check "an nmap message reaches a file as before" 1 -d "$tmp/o2b" 192.0.2.1
+expect "the nmap message is in the file" grep -qx "stub-warning" "$tmp/err"
 
 check "-6 scans over IPv6" 1 -6 -d "$tmp/o3" 2001:db8::1
 expect "nmap gets -6 first" grep -q '^-6 -sV ' "$tmp/args"
@@ -116,6 +119,11 @@ if script -qec true /dev/null > /dev/null 2>&1; then
     expect "the line is erased after nmap" on_screen "elapsed$(printf '\r\033')\[K"
     expect "the report still follows" on_screen "exit code 1"
     expect "no helper is left running" helper_gone
+    # nmap's own message must not share a line with the status text.
+    tty_scan "a scan on a terminal with an nmap message" 1 "STUB_SLEEP=2 STUB_WARN=stub-warning"
+    expect "the nmap message is shown" on_screen "stub-warning"
+    expect "the nmap message is not on the status line" [ -z "$(grep -c 'elapsedstub-warning' "$tmp/tty" | grep -v '^0$')" ]
+    expect "the status line is erased before the message" on_screen "elapsed$(printf '\r\033')\[K"
     tty_scan "TERM=dumb on a terminal" 1 "TERM=dumb STUB_SLEEP=2"
     expect "no status line with TERM=dumb" [ -z "$(grep -c 'nmap is scanning' "$tmp/tty" | grep -v '^0$')" ]
     tty_scan "a scan that fails at once" 2 "STUB_EXIT=1"
