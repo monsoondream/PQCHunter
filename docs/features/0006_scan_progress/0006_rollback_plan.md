@@ -11,18 +11,16 @@ git show --stat <commit>                              # what one step changed
 
 ## Undo
 
-The feature is a small change to `scripts/scan.sh` (the status line and the `-p` option), its tests and two sentences of docs. The `-p` option can be undone on its own by reverting its commit (`0006 step 5d`). Undo it as a whole, newest commit first:
+The steps build on each other in `scripts/scan.sh` and its tests, so undo the feature as a whole. Revert every commit of the feature in one go, newest first:
 
 ```sh
-git revert --no-commit <step 3 commit> <step 2 commit> <step 1 commit>
-git commit -m "0006: revert the scan status line (<reason>)"
+git revert --no-commit $(git log --format=%H 26ced34..HEAD -- scripts docs/guides .gitignore)
+git commit -m "0006: revert the scan status line and -p (<reason>)"
 ```
 
-| Step | Undo these first | Check after |
-|---|---|---|
-| 3 docs | none | |
-| 2 tests | none | `scripts/scan-test.sh` passes |
-| 1 the status line | 2 (its tests expect the line) | `scripts/scan-test.sh` passes; a scan on a terminal shows no status line |
+After that, `scripts/scan.sh`, `scripts/scan-test.sh`, `scripts/setup-check.sh`, `docs/guides/network-scan.md` and `.gitignore` are as in 26ced34; check with `git diff 26ced34 -- scripts docs/guides .gitignore` (no output), then run `scripts/scan-test.sh` and `scripts/install-test.sh`. The feature folder `docs/features/0006_scan_progress/` stays as the record.
+
+**Only `-p`:** it was added last, but later commits (the review fixes) changed the same lines, so a plain revert of its commit conflicts. Take it out by hand instead: in `scripts/scan.sh` remove `valid_ports`, the `p` case of `getopts`, the port check after it, `${ports:+...}` in the "scanning" line and in the nmap command, and the usage lines; in `scripts/scan-test.sh` remove the `-p` cases; in `scripts/setup-check.sh` the port check; in `network-scan.md` the `-p` sentence.
 
 ## After a release
 
@@ -31,4 +29,4 @@ git commit -m "0006: revert the scan status line (<reason>)"
 - **For one run:** send the messages to a file (`pqchunter-scan ... 2> scan.log`) or set `TERM=dumb`. Both turn the status line off.
 - **For good:** revert as above and ship the next release. `install.sh` replaces `pqchunter-scan` with the new one.
 
-Nothing else can need undoing: the feature writes no file, installs nothing and changes neither the nmap command nor the results.
+Nothing else can need undoing: the feature installs nothing and changes no result. Its only file is a temporary file for nmap's messages on a terminal, which it removes; without `-p` the nmap command is the same as before.

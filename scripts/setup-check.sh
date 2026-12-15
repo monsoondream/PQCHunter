@@ -54,6 +54,7 @@ mkdir -p "$work/scanstubs"
 cp "$work/stage/nmap-to-cbom" "$work/stubs/pqchunter-cli" "$work/scanstubs/"
 cat > "$work/scanstubs/nmap" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" > /tmp/nmap-args
 sleep 2
 while [ $# -gt 0 ]; do
     [ "$1" = -oX ] && cp /data/ubuntu-scan-nmap7.94.xml "$2"
@@ -154,9 +155,10 @@ for image in ubuntu:24.04 debian:12-slim alpine:3.21 rockylinux/rockylinux:9; do
     ! grep -q "$(printf '\r')" "$work/line.file" || { echo "FAIL a carriage return in a file"; failed=1; }
     grep -q "wrote /tmp/r/scan.cbom.json" "$work/line.file" || { echo "FAIL the scan did not finish in a file"; failed=1; }
     # -p with this image's awk: a good list is used, a bad one is refused before nmap runs.
-    ports="cp /fake/scanstubs/* /usr/local/bin/; sh /s/scan.sh -p 22,443,8000-8100 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?; sh /s/scan.sh -p 80-22 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?"
+    ports="cp /fake/scanstubs/* /usr/local/bin/; sh /s/scan.sh -p 22,443,8000-8100 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?; cat /tmp/nmap-args; sh /s/scan.sh -p 80-22 -d /tmp/r 192.0.2.1 2>&1; echo rc=\$?"
     docker run --rm -v "$root/scripts:/s:ro" -v "$work:/fake:ro" -v "$root/converters/nmap/tests/data:/data:ro" "$image" sh -c "$ports" > "$work/ports" 2>&1
-    if ! grep -q "on ports 22,443,8000-8100" "$work/ports" || ! grep -q "^rc=0" "$work/ports"; then
+    if ! grep -q "on ports 22,443,8000-8100" "$work/ports" || ! grep -q "^rc=0" "$work/ports" \
+        || ! grep -q "^-p22,443,8000-8100 -sV " "$work/ports"; then
         echo "FAIL a good port list"
         failed=1
     fi

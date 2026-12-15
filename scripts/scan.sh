@@ -28,7 +28,7 @@ usage() {
 log() { printf '%s\n' "$*"; }
 warn() { printf '%s: warning: %s\n' "$name" "$*" >&2; }
 die() {
-    echo "$name: $1" >&2
+    printf '%s: %s\n' "$name" "$1" >&2
     exit 2
 }
 # need PROGRAM: stops when the program cannot be run.
@@ -396,19 +396,18 @@ if [ "${1:-}" = --setup ]; then
 fi
 
 # valid_ports PORTS: 1 to 65535, in numbers and upward ranges separated by commas, or - for all.
-# Nothing else is accepted, so the value can go to nmap as it is.
+# Nothing else is accepted, so the value can go to nmap as it is. The value is read by awk as
+# input, never as a program variable, so a backslash in it is never turned into another character.
 valid_ports() {
-    awk -v p="$1" 'BEGIN {
-        if (p == "-") exit 0
-        if (p == "" || p ~ /[^0-9,-]/) exit 1
-        n = split(p, item, ",")
-        for (i = 1; i <= n; i++) {
-            m = split(item[i], r, "-")
-            if (m < 1 || m > 2) exit 1
-            for (j = 1; j <= m; j++) if (r[j] !~ /^[0-9]+$/ || r[j] + 0 < 1 || r[j] + 0 > 65535) exit 1
-            if (m == 2 && r[1] + 0 > r[2] + 0) exit 1
+    case $1 in -) return 0 ;; '' | *[!0-9,-]*) return 1 ;; esac
+    printf '%s\n' "$1" | awk -F, '
+        function port(x) { return x ~ /^[0-9]+$/ && x + 0 >= 1 && x + 0 <= 65535 }
+        function item(x,    r, m) {
+            m = split(x, r, "-")
+            if (m == 1) return port(r[1])
+            return m == 2 && port(r[1]) && port(r[2]) && r[1] + 0 <= r[2] + 0
         }
-    }'
+        { for (i = 1; i <= NF; i++) if (!item($i)) exit 1 }'
 }
 
 six='' dir=. ports='' port_option=''
@@ -440,56 +439,66 @@ need "$rate"
 mkdir -p "$dir" || die "cannot make the folder $dir"
 
 # On a terminal, one line shows that nmap is still running and for how long. It is rewritten
-# in place every second and erased when nmap ends, so nothing of it stays on the screen. It
-# stops by itself when this script is gone.
+# in place every second and erased when nmap ends, so nothing of it stays on the screen. It is
+# drawn on file 3, a copy of the terminal, so it reaches the screen while nmap's stderr goes to
+# a file (also from the Ctrl-C trap, which runs while that redirection is still in place). nmap's own messages (an unresolved name, a warning) are passed on above the line as
+# soon as they come, so they never share its line. The helper stops by itself when this script
+# is gone.
 show_elapsed() {
-    # A closed terminal ends this helper too; it takes the message file with it.
+    shown=0
     trap 'rm -f "$errs"; exit 0' HUP
+    trap 'pass_messages; exit 0' TERM
     start=$(date +%s)
-    while sleep 1 && kill -0 $$ 2> /dev/null; do
+    while { sleep 1 & wait $!; } && kill -0 $$ 2> /dev/null; do
+        pass_messages
         t=$(($(date +%s 2> /dev/null) - start))
         [ "$t" -ge 0 ] || t=0
         if [ "$t" -lt 60 ]; then span="${t}s"; else span="$((t / 60))m $((t % 60))s"; fi
-        printf '\r\033[K%s: nmap is scanning, %s elapsed' "$name" "$span" >&2
+        printf '\r\033[K%s: nmap is scanning, %s elapsed' "$name" "$span" >&3
     done
     # The script was ended by a signal that is not trapped: its message file stays no longer.
     rm -f "$errs"
 }
+# pass_messages: what nmap wrote since the last call, above the status line. The count is
+# moved on before writing, so a stop request in the middle never writes a message twice.
+pass_messages() {
+    size=$(wc -c < "$errs" 2> /dev/null) || return 0
+    size=$((size + 0))
+    [ "$size" -gt "$shown" ] || return 0
+    from=$((shown + 1)) count=$((size - shown)) shown=$size
+    printf '\r\033[K' >&3
+    tail -c +"$from" "$errs" | head -c "$count" >&3
+}
 ticker=
 errs=
+# hide_elapsed: stops the helper (it passes on nmap's last messages), erases the line and
+# removes the message file.
 hide_elapsed() {
     [ -n "$ticker" ] || return 0
     kill "$ticker" 2> /dev/null
     wait "$ticker" 2> /dev/null
-    printf '\r\033[K' >&2
-    ticker=
+    printf '\r\033[K' >&3
+    rm -f "$errs"
+    ticker='' errs=''
     trap - INT
 }
-# nmap's own messages (an unresolved name, a warning) are kept while the line is shown and
-# written after it is erased, so they never end up on the same line.
-show_nmap_messages() {
-    [ -n "$errs" ] || return 0
-    cat "$errs" >&2
-    rm -f "$errs"
-    errs=
-}
 
-echo "$name: scanning $*${ports:+ on ports $ports} (only scan networks you are allowed to scan)" >&2
-if [ -t 2 ] && [ "${TERM:-}" != dumb ] && errs=$(mktemp); then
+printf '%s: scanning %s%s (only scan networks you are allowed to scan)\n' "$name" "$*" "${ports:+ on ports $ports}" >&2
+if [ -t 2 ] && [ "${TERM:-}" != dumb ] && errs=$(mktemp 2> /dev/null); then
+    exec 3>&2
     show_elapsed &
     ticker=$!
-    # Ctrl-C: erase the line, then end by the same signal, so a caller still sees an interrupt.
-    # A kill of this script is not trapped (a trap would wait for nmap to end); the helper then
-    # stops by itself within a second.
-    trap 'hide_elapsed; rm -f "$errs"; kill -INT $$' INT
+    # Ctrl-C: nmap's messages so far are shown, the line is erased, then the script ends by the
+    # same signal, so a caller still sees an interrupt. A kill of this script is not trapped (a
+    # trap would wait for nmap to end); the helper then stops by itself within a second.
+    trap 'hide_elapsed; kill -INT $$' INT
 fi
 run_nmap() {
     # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
     # shellcheck disable=SC2086
     nmap $six ${ports:+-p"$ports"} -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null
 }
-if [ -n "$errs" ]; then run_nmap "$@" 2> "$errs"; else run_nmap "$@"; fi || { hide_elapsed; show_nmap_messages; die "nmap failed; nothing was rated"; }
+if [ -n "$errs" ]; then run_nmap "$@" 2> "$errs"; else run_nmap "$@"; fi || { hide_elapsed; die "nmap failed; nothing was rated"; }
 hide_elapsed
-show_nmap_messages
 "$convert" -o "$dir/scan.cbom.json" "$dir/scan.xml" || die "the scan could not be converted; nothing was rated"
 "$rate" --target "network $*" --output "$dir/rated.cdx.json" all --path "$dir/scan.cbom.json"
