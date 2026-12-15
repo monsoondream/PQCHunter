@@ -15,6 +15,7 @@
 # Exit:   the exit code of pqchunter-cli (0 PASS, 1 FAIL, 3 INTERIM, 4 NOT RATED);
 #         2 for wrong usage, a missing program, or a failed scan or conversion.
 #         With --setup: 0 when a scan can run, 2 when something is still missing.
+# While nmap runs, a terminal shows one line with the elapsed time; a pipe or file shows nothing.
 # The programs are found on PATH; NMAP_TO_CBOM and PQCHUNTER can name them instead.
 name=${0##*/}
 usage() {
@@ -415,10 +416,37 @@ need "$convert"
 need "$rate"
 mkdir -p "$dir" || die "cannot make the folder $dir"
 
+# On a terminal, one line shows that nmap is still running and for how long. It is rewritten
+# in place every second and erased when nmap ends, so nothing of it stays on the screen. It
+# stops by itself when this script is gone.
+show_elapsed() {
+    start=$(date +%s)
+    while sleep 1 && kill -0 $$ 2> /dev/null; do
+        t=$(($(date +%s) - start))
+        printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
+    done
+}
+ticker=
+hide_elapsed() {
+    [ -n "$ticker" ] || return 0
+    kill "$ticker" 2> /dev/null
+    wait "$ticker" 2> /dev/null
+    printf '\r\033[K' >&2
+    ticker=
+    trap - INT TERM
+}
+
 echo "$name: scanning $* (only scan networks you are allowed to scan)" >&2
+if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
+    show_elapsed &
+    ticker=$!
+    trap 'hide_elapsed; exit 130' INT
+    trap 'hide_elapsed; exit 143' TERM
+fi
 # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
 # shellcheck disable=SC2086
 nmap $six -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null \
-    || die "nmap failed; nothing was rated"
+    || { hide_elapsed; die "nmap failed; nothing was rated"; }
+hide_elapsed
 "$convert" -o "$dir/scan.cbom.json" "$dir/scan.xml" || die "the scan could not be converted; nothing was rated"
 "$rate" --target "network $*" --output "$dir/rated.cdx.json" all --path "$dir/scan.cbom.json"
