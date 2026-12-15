@@ -3,10 +3,12 @@
 # It runs the three commands of docs/guides/network-scan.md, one after the other.
 # Only scan networks you are allowed to scan.
 #
-# Usage: scan.sh [-6] [-d DIR] TARGET...
+# Usage: scan.sh [-6] [-p PORTS] [-d DIR] TARGET...
 #        scan.sh --setup [--yes]
 #   TARGET   an IP address, a CIDR range, a host name or a domain (nmap's target form)
 #   -6       scan over IPv6
+#   -p PORTS scan these TCP ports instead of nmap's 1000 most common: numbers and ranges
+#            like 22,443,8000-8100, or - for all 65535 (slow)
 #   -d DIR   where the three files go (default: the current folder); made if missing
 #   --setup  checks that a scan can run: pqchunter-cli, nmap-to-cbom and nmap, each found on
 #            PATH. It installs or updates nmap-to-cbom after asking (--yes does not ask). It
@@ -15,17 +17,18 @@
 # Exit:   the exit code of pqchunter-cli (0 PASS, 1 FAIL, 3 INTERIM, 4 NOT RATED);
 #         2 for wrong usage, a missing program, or a failed scan or conversion.
 #         With --setup: 0 when a scan can run, 2 when something is still missing.
+# While nmap runs, a terminal shows one line with the elapsed time; a pipe or file shows nothing.
 # The programs are found on PATH; NMAP_TO_CBOM and PQCHUNTER can name them instead.
 name=${0##*/}
 usage() {
-    echo "usage: $name [-6] [-d DIR] TARGET...   (only scan networks you are allowed to scan)" >&2
+    echo "usage: $name [-6] [-p PORTS] [-d DIR] TARGET...   (only scan networks you are allowed to scan)" >&2
     echo "       $name --setup [--yes]" >&2
     exit 2
 }
 log() { printf '%s\n' "$*"; }
 warn() { printf '%s: warning: %s\n' "$name" "$*" >&2; }
 die() {
-    echo "$name: $1" >&2
+    printf '%s: %s\n' "$name" "$1" >&2
     exit 2
 }
 # need PROGRAM: stops when the program cannot be run.
@@ -392,16 +395,36 @@ if [ "${1:-}" = --setup ]; then
     setup "$@"
 fi
 
-six='' dir=.
-while getopts 6d: opt; do
+# valid_ports PORTS: 1 to 65535, in numbers and upward ranges separated by commas, or - for all.
+# Nothing else is accepted, so the value can go to nmap as it is. The value is read by awk as
+# input, never as a program variable, so a backslash in it is never turned into another character.
+valid_ports() {
+    case $1 in -) return 0 ;; '' | *[!0-9,-]*) return 1 ;; esac
+    printf '%s\n' "$1" | awk -F, '
+        function port(x) { return x ~ /^[0-9]+$/ && x + 0 >= 1 && x + 0 <= 65535 }
+        function item(x,    r, m) {
+            m = split(x, r, "-")
+            if (m == 1) return port(r[1])
+            return m == 2 && port(r[1]) && port(r[2]) && r[1] + 0 <= r[2] + 0
+        }
+        { for (i = 1; i <= NF; i++) if (!item($i)) exit 1 }'
+}
+
+six='' dir=. ports='' port_option=''
+while getopts 6d:p: opt; do
     case $opt in
         6) six=-6 ;;
         d) dir=$OPTARG ;;
+        p) ports=$OPTARG port_option=1 ;;
         *) usage ;;
     esac
 done
 shift $((OPTIND - 1))
 [ $# -gt 0 ] || usage
+if [ -n "$port_option" ]; then
+    valid_ports "$ports" || die "not a port list: '$ports' (use numbers and ranges from 1 to 65535, like 22,443,8000-8100, or - for all)"
+    [ "$ports" != - ] || ports=1-65535
+fi
 # A target is given to nmap as it is, so it must look like a target: letters, digits and
 # . : / , _ - only, and never start with -, which nmap would read as an option.
 for target in "$@"; do
@@ -415,10 +438,67 @@ need "$convert"
 need "$rate"
 mkdir -p "$dir" || die "cannot make the folder $dir"
 
-echo "$name: scanning $* (only scan networks you are allowed to scan)" >&2
-# The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
-# shellcheck disable=SC2086
-nmap $six -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null \
-    || die "nmap failed; nothing was rated"
+# On a terminal, one line shows that nmap is still running and for how long. It is rewritten
+# in place every second and erased when nmap ends, so nothing of it stays on the screen. It is
+# drawn on file 3, a copy of the terminal, so it reaches the screen while nmap's stderr goes to
+# a file (also from the Ctrl-C trap, which runs while that redirection is still in place). nmap's own messages (an unresolved name, a warning) are passed on above the line as
+# soon as they come, so they never share its line. The helper stops by itself when this script
+# is gone.
+show_elapsed() {
+    shown=0
+    trap 'rm -f "$errs"; exit 0' HUP
+    trap 'pass_messages; exit 0' TERM
+    start=$(date +%s)
+    while { sleep 1 & wait $!; } && kill -0 $$ 2> /dev/null; do
+        pass_messages
+        t=$(($(date +%s 2> /dev/null) - start))
+        [ "$t" -ge 0 ] || t=0
+        if [ "$t" -lt 60 ]; then span="${t}s"; else span="$((t / 60))m $((t % 60))s"; fi
+        printf '\r\033[K%s: nmap is scanning, %s elapsed' "$name" "$span" >&3
+    done
+    # The script was ended by a signal that is not trapped: its message file stays no longer.
+    rm -f "$errs"
+}
+# pass_messages: what nmap wrote since the last call, above the status line. The count is
+# moved on before writing, so a stop request in the middle never writes a message twice.
+pass_messages() {
+    size=$(wc -c < "$errs" 2> /dev/null) || return 0
+    size=$((size + 0))
+    [ "$size" -gt "$shown" ] || return 0
+    from=$((shown + 1)) count=$((size - shown)) shown=$size
+    printf '\r\033[K' >&3
+    tail -c +"$from" "$errs" | head -c "$count" >&3
+}
+ticker=
+errs=
+# hide_elapsed: stops the helper (it passes on nmap's last messages), erases the line and
+# removes the message file.
+hide_elapsed() {
+    [ -n "$ticker" ] || return 0
+    kill "$ticker" 2> /dev/null
+    wait "$ticker" 2> /dev/null
+    printf '\r\033[K' >&3
+    rm -f "$errs"
+    ticker='' errs=''
+    trap - INT
+}
+
+printf '%s: scanning %s%s (only scan networks you are allowed to scan)\n' "$name" "$*" "${ports:+ on ports $ports}" >&2
+if [ -t 2 ] && [ "${TERM:-}" != dumb ] && errs=$(mktemp 2> /dev/null); then
+    exec 3>&2
+    show_elapsed &
+    ticker=$!
+    # Ctrl-C: nmap's messages so far are shown, the line is erased, then the script ends by the
+    # same signal, so a caller still sees an interrupt. A kill of this script is not trapped (a
+    # trap would wait for nmap to end); the helper then stops by itself within a second.
+    trap 'hide_elapsed; kill -INT $$' INT
+fi
+run_nmap() {
+    # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
+    # shellcheck disable=SC2086
+    nmap $six ${ports:+-p"$ports"} -sV -n --resolve-all --script ssh2-enum-algos,ssl-enum-ciphers,ssl-cert -oX "$dir/scan.xml" "$@" > /dev/null
+}
+if [ -n "$errs" ]; then run_nmap "$@" 2> "$errs"; else run_nmap "$@"; fi || { hide_elapsed; die "nmap failed; nothing was rated"; }
+hide_elapsed
 "$convert" -o "$dir/scan.cbom.json" "$dir/scan.xml" || die "the scan could not be converted; nothing was rated"
 "$rate" --target "network $*" --output "$dir/rated.cdx.json" all --path "$dir/scan.cbom.json"

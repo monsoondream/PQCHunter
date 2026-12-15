@@ -20,6 +20,8 @@ __pycache__/
 *.cbom.json
 !/converters/*/tests/data/*.cbom.json
 !/crates/pqchunter-cdx/tests/data/*.cbom.json
+# nmap output of a scan (pqchunter-scan writes it as scan.xml): host names, addresses, certificates
+scan.xml
 
 # Release archives made by scripts/build-release.sh
 /dist/
