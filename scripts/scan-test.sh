@@ -16,8 +16,8 @@ mkdir "$tmp/bin" "$tmp/empty"
 sample="$root/converters/nmap/tests/data/ubuntu-scan-nmap7.94.xml"
 failed=0
 
-# The stub writes its arguments to $tmp/args, copies the sample to the file after -oX, and
-# exits with $STUB_EXIT.
+# The stub writes its arguments to $tmp/args, waits $STUB_SLEEP seconds, copies the sample to
+# the file after -oX, and exits with $STUB_EXIT.
 cat > "$tmp/bin/nmap" <<STUB
 #!/bin/sh
 case "\$1" in
@@ -25,6 +25,7 @@ case "\$1" in
     --script-help) [ "\${STUB_SCRIPTS:-3}" = 3 ] && printf 'ssh2-enum-algos\nssl-enum-ciphers\nssl-cert\n'; exit 0 ;;
 esac
 printf '%s\n' "\$*" > "$tmp/args"
+sleep "\${STUB_SLEEP:-0}"
 while [ \$# -gt 0 ]; do
     [ "\$1" = -oX ] && cp "$sample" "\$2"
     shift
@@ -67,6 +68,12 @@ check "an unknown option is a usage error" 2 -x 192.0.2.1
 
 # The sample holds FAIL rows, so pqchunter-cli exits 1, and scan.sh must pass that on.
 check "a scan is converted and rated" 1 -d "$tmp/o2" 192.0.2.0/24 www.example.test
+# A file (not a terminal) gets no status line: no carriage return, no escape, no "elapsed".
+# Used through expect.
+# shellcheck disable=SC2317
+no_status() { ! grep -q "$(printf '\r\033')\|elapsed" "$tmp/err" && ! grep -q "$(printf '\033')" "$tmp/err" && ! grep -q "$(printf '\r')" "$tmp/err"; }
+expect "a file gets no status line" no_status
+expect "the first message is the scanning line" grep -q "^scan.sh: scanning 192.0.2.0/24 www.example.test (only scan" "$tmp/err"
 expect "the nmap XML is kept" [ -s "$tmp/o2/scan.xml" ]
 expect "the CBOM is kept" [ -s "$tmp/o2/scan.cbom.json" ]
 expect "the rated report is kept" [ -s "$tmp/o2/rated.cdx.json" ]
@@ -85,6 +92,36 @@ rm -f "$tmp/args"
 PATH="$tmp/empty" "$root/scripts/scan.sh" -d "$tmp/o5" 192.0.2.1 > /dev/null 2> "$tmp/err"
 expect "a missing nmap is exit 2" [ $? -eq 2 ]
 expect "a missing nmap is named" grep -q "nmap" "$tmp/err"
+
+# --- The status line while nmap runs. It needs a terminal, so script(1) gives the scan one.
+# The stub nmap takes 2 seconds. ---
+if command -v script > /dev/null 2>&1; then
+    # tty_scan NAME WANTED_EXIT ENVIRONMENT: a scan on a terminal; the screen text is in $tmp/tty.
+    tty_scan() {
+        name=$1 want=$2
+        script -qec "PATH='$tmp/bin:$PATH' $3 $root/scripts/scan.sh -d $tmp/o6 192.0.2.1" /dev/null > "$tmp/tty" 2>&1
+        got=$?
+        [ "$got" -eq "$want" ] && return 0
+        echo "FAIL $name: exit $got, wanted $want" >&2
+        failed=1
+    }
+    # Used through expect.
+    # shellcheck disable=SC2317
+    on_screen() { grep -q "$1" "$tmp/tty"; }
+    # shellcheck disable=SC2317
+    helper_gone() { ! command -v pgrep > /dev/null 2>&1 || ! pgrep -f "$tmp/o6" > /dev/null; }
+
+    tty_scan "a scan on a terminal" 1 "STUB_SLEEP=2"
+    expect "the elapsed time is shown" on_screen "nmap is scanning, 0:01 elapsed"
+    expect "the line is erased after nmap" on_screen "elapsed$(printf '\r\033')\[K"
+    expect "the report still follows" on_screen "exit code 1"
+    expect "no helper is left running" helper_gone
+    tty_scan "TERM=dumb on a terminal" 1 "TERM=dumb STUB_SLEEP=2"
+    expect "no status line with TERM=dumb" [ -z "$(grep -c 'nmap is scanning' "$tmp/tty" | grep -v '^0$')" ]
+    tty_scan "a scan that fails at once" 2 "STUB_EXIT=1"
+    expect "no status line before the first second" [ -z "$(grep -c 'nmap is scanning' "$tmp/tty" | grep -v '^0$')" ]
+    expect "the failure is said as before" on_screen "nmap failed; nothing was rated"
+fi
 
 # --- --setup. Nothing is installed or downloaded: curl is a stub that always fails, so the
 # newest versions are unknown, and PATH holds only the tools the script needs (a real nmap on
