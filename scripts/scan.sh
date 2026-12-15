@@ -426,7 +426,8 @@ show_elapsed() {
     while sleep 1 && kill -0 $$ 2> /dev/null; do
         t=$(($(date +%s 2> /dev/null) - start))
         [ "$t" -ge 0 ] || t=0
-        printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
+        if [ "$t" -lt 60 ]; then span="${t}s"; else span="$((t / 60))m $((t % 60))s"; fi
+        printf '\r\033[K%s: nmap is scanning, %s elapsed' "$name" "$span" >&2
     done
     # The script was ended by a signal that is not trapped: its message file stays no longer.
     rm -f "$errs"

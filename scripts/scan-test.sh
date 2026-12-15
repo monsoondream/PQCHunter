@@ -115,7 +115,7 @@ if script -qec true /dev/null > /dev/null 2>&1; then
     helper_gone() { ! command -v pgrep > /dev/null 2>&1 || ! pgrep -f "$tmp/o6" > /dev/null; }
 
     tty_scan "a scan on a terminal" 1 "STUB_SLEEP=2"
-    expect "the elapsed time is shown" on_screen "nmap is scanning, 0:0[12] elapsed"
+    expect "the elapsed time is shown" on_screen "nmap is scanning, [12]s elapsed"
     expect "the line is erased after nmap" on_screen "elapsed$(printf '\r\033')\[K"
     expect "the report still follows" on_screen "exit code 1"
     expect "no helper is left running" helper_gone

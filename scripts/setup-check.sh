@@ -144,7 +144,7 @@ for image in ubuntu:24.04 debian:12-slim alpine:3.21 rockylinux/rockylinux:9; do
     echo "== elapsed-time line ($image)"
     scan_in "$image" -t > "$work/line.tty" 2>&1
     rc=$?
-    grep -q "nmap is scanning, 0:0[12] elapsed" "$work/line.tty" || { echo "FAIL no elapsed-time line on a terminal"; failed=1; }
+    grep -q "nmap is scanning, [12]s elapsed" "$work/line.tty" || { echo "FAIL no elapsed-time line on a terminal"; failed=1; }
     grep -q "elapsed$(printf '\r\033')\[K" "$work/line.tty" || { echo "FAIL the line was not erased"; failed=1; }
     grep -q "wrote /tmp/r/scan.cbom.json" "$work/line.tty" || { echo "FAIL the scan did not finish"; failed=1; }
     [ "$rc" -eq 0 ] || { echo "FAIL exit $rc on a terminal"; failed=1; }

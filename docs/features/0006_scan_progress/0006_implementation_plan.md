@@ -12,7 +12,7 @@ On a terminal, one line appears under the existing "scanning ..." line and is re
 
 ```
 pqchunter-scan: scanning 192.0.2.0/24 (only scan networks you are allowed to scan)
-pqchunter-scan: nmap is scanning, 2:15 elapsed
+pqchunter-scan: nmap is scanning, 2m 15s elapsed
 ```
 
 When nmap ends, that line is erased. The converter's line and the report follow, exactly as today. Nothing of the status line stays on the screen or in the scroll-back.
@@ -26,7 +26,7 @@ When nmap ends, that line is erased. The converter's line and the report follow,
 ## 3. Rules that keep it out of the way
 
 - **Only exact facts.** The line shows the elapsed time, which is always true. No percent, no time left, no spinner: the script doesn't know them, and a guess would be worse than nothing.
-- **One line, never more.** It is rewritten in place (`\r` and "erase line") and erased at the end. It is 46 characters for a scan under ten minutes, so it doesn't wrap on a normal terminal.
+- **One line, never more.** It is rewritten in place (`\r` and "erase line") and erased at the end. It is about 40 characters for a scan under ten minutes, so it doesn't wrap on a normal terminal.
 - **Only on a terminal.** The test: the messages (stderr) go to a terminal, and `TERM` isn't `dumb`. Logs and cron mail never see it.
 - **stderr only,** like every other message of the script. Whatever reads the script's files or exit code sees no change.
 - **nmap's own messages never share the line.** On a terminal, what nmap writes to stderr (an unresolved name, a warning) is kept in a temporary file while the line shows, and written right after the line is erased, in the same order as before. In a pipe or file nothing is kept: nmap writes straight to stderr as today.
@@ -49,7 +49,8 @@ show_elapsed() {
     while sleep 1 && kill -0 $$ 2> /dev/null; do
         t=$(($(date +%s 2> /dev/null) - start))
         [ "$t" -ge 0 ] || t=0
-        printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
+        if [ "$t" -lt 60 ]; then span="${t}s"; else span="$((t / 60))m $((t % 60))s"; fi
+        printf '\r\033[K%s: nmap is scanning, %s elapsed' "$name" "$span" >&2
     done
     rm -f "$errs"                          # the script was killed: its message file goes too
 }
@@ -70,7 +71,7 @@ Around the nmap call:
 Details that matter:
 - A background job of a script ignores Ctrl-C, so without the trap the helper would keep drawing after the script is gone. The trap stops it; the `kill -0 $$` check is the second safety.
 - `date +%s`, `sleep 1`, `kill -0` and `printf` work the same in dash, bash 3.2 (macOS) and BusyBox.
-- The elapsed time is read from the clock, not counted in steps, so it stays right if the terminal is paused. A clock set backwards shows `0:00`, never a negative time. The first tick can read `0:01` or `0:02`, depending on where the second boundary falls.
+- The elapsed time is read from the clock, not counted in steps, so it stays right if the terminal is paused. A clock set backwards shows `0s`, never a negative time. The first tick can read `1s` or `2s`, depending on where the second boundary falls.
 - Both functions have complexity 2 or less.
 
 ## 5. Considered and not done
@@ -106,7 +107,7 @@ It reaches users with the next PQCHunter release, because `pqchunter-scan` is in
 In `scripts/scan-test.sh` (runs in CI; a stub stands in for nmap, nothing is scanned):
 
 - **No terminal, nothing changes.** With the messages in a file: no `\r` and no escape character in them, and the first line is the "scanning ..." line as before. All current tests pass unchanged.
-- **On a terminal** (through `script`, as the colour tests do), with a stub nmap that takes 2 seconds: the output holds "nmap is scanning, 0:01 elapsed" (or 0:02), then the erase sequence, then the converter's line; the exit code is still `pqchunter-cli`'s.
+- **On a terminal** (through `script`, as the colour tests do), with a stub nmap that takes 2 seconds: the output holds "nmap is scanning, 1s elapsed" (or 2s), then the erase sequence, then the converter's line; the exit code is still `pqchunter-cli`'s.
 - **`TERM=dumb` on a terminal:** no status line.
 - **A scan that fails at once** (the stub exits 1 immediately): no status line, exit 2, "nmap failed" as today.
 - **Nothing left running:** after a scan on a terminal, no helper process of the script is left.
@@ -124,5 +125,5 @@ No Rust code changes, so the binary sizes and the workspace tests are not affect
 
 ## 9. Open points for the user
 
-- **A.** The wording: `nmap is scanning, 2:15 elapsed`.
+- **A.** The wording: `nmap is scanning, 2m 15s elapsed` (the unit is written out: `0:14` could be taken for a ratio or a distance).
 - **B.** Once a second. Every 5 seconds would be calmer but looks stuck for the first seconds.
