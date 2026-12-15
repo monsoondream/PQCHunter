@@ -3,7 +3,9 @@
 #   - nmap is installed with the command --setup shows, then --setup says "Ready";
 #   - nmap-to-cbom is installed, updated when older, left alone when newer;
 #   - no terminal and no --yes installs nothing; on a terminal "n" installs nothing, "y" does;
-#   - on Ubuntu, a real scan of a local TLS server gives a CBOM.
+#   - on Ubuntu, a real scan of a local TLS server gives a CBOM;
+#   - a scan on a terminal shows the elapsed-time line while nmap runs and erases it, and a scan
+#     that is not on a terminal shows no such line (Ubuntu, Debian, Alpine, Rocky).
 # GitHub is stood in for by a curl stub that serves a release of the converter built here, so
 # nothing is downloaded from GitHub and nothing is published. The package managers do use the
 # network. The test key of the TLS server is made inside the container and thrown away with it.
@@ -45,6 +47,19 @@ esac
 if [ "$out" = - ]; then cat "$src"; else cp "$src" "$out"; fi
 STUB
 chmod +x "$work/stubs/"*
+# For the scan in the terminal checks: a stand-in nmap that takes 2 seconds, the real converter,
+# and a stand-in pqchunter-cli.
+mkdir -p "$work/scanstubs"
+cp "$work/stage/nmap-to-cbom" "$work/stubs/pqchunter-cli" "$work/scanstubs/"
+cat > "$work/scanstubs/nmap" <<'STUB'
+#!/bin/sh
+sleep 2
+while [ $# -gt 0 ]; do
+    [ "$1" = -oX ] && cp /data/ubuntu-scan-nmap7.94.xml "$2"
+    shift
+done
+STUB
+chmod +x "$work/scanstubs/nmap"
 
 # What runs inside each container (root). NMAP_INSTALL, HINT and REAL_SCAN come from outside.
 cat > "$work/inner.sh" <<'INNER'
@@ -117,6 +132,27 @@ for answer in n y; do
 done
 grep -q "RESULT-not-installed" "$work/tty.n" || { echo "FAIL the answer n installed something"; failed=1; }
 grep -q "RESULT-installed" "$work/tty.y" || { echo "FAIL the answer y installed nothing"; sed 's/^/    /' "$work/tty.y"; failed=1; }
+
+# The elapsed-time line: on a terminal it appears and is erased; in a file or a pipe there is none.
+# scan_in IMAGE [-t]: runs a scan; with -t it is on a terminal that script(1) provides.
+scan_in() {
+    cmd="cp /fake/scanstubs/* /usr/local/bin/; sh /s/scan.sh -d /tmp/r 192.0.2.1 2>&1"
+    run="docker run --rm ${2:-} -v '$root/scripts:/s:ro' -v '$work:/fake:ro' -v '$root/converters/nmap/tests/data:/data:ro' $1 sh -c '$cmd'"
+    if [ -n "${2:-}" ]; then script -qec "$run" /dev/null; else sh -c "$run"; fi
+}
+for image in ubuntu:24.04 debian:12-slim alpine:3.21 rockylinux/rockylinux:9; do
+    echo "== elapsed-time line ($image)"
+    scan_in "$image" -t > "$work/line.tty" 2>&1
+    rc=$?
+    grep -q "nmap is scanning, 0:01 elapsed" "$work/line.tty" || { echo "FAIL no elapsed-time line on a terminal"; failed=1; }
+    grep -q "elapsed$(printf '\r\033')\[K" "$work/line.tty" || { echo "FAIL the line was not erased"; failed=1; }
+    grep -q "wrote /tmp/r/scan.cbom.json" "$work/line.tty" || { echo "FAIL the scan did not finish"; failed=1; }
+    [ "$rc" -eq 0 ] || { echo "FAIL exit $rc on a terminal"; failed=1; }
+    scan_in "$image" > "$work/line.file" 2>&1
+    ! grep -q "elapsed" "$work/line.file" || { echo "FAIL a status line in a file"; failed=1; }
+    ! grep -q "$(printf '\r')" "$work/line.file" || { echo "FAIL a carriage return in a file"; failed=1; }
+    grep -q "wrote /tmp/r/scan.cbom.json" "$work/line.file" || { echo "FAIL the scan did not finish in a file"; failed=1; }
+done
 
 [ "$failed" -eq 0 ] && echo "setup-check: all passed"
 exit "$failed"
