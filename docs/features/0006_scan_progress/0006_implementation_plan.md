@@ -27,12 +27,12 @@ When nmap ends, that line is erased. The converter's line and the report follow,
 
 - **Only exact facts.** The line shows the elapsed time, which is always true. No percent, no time left, no spinner: the script doesn't know them, and a guess would be worse than nothing.
 - **One line, never more.** It is rewritten in place (`\r` and "erase line") and erased at the end. It is 46 characters for a scan under ten minutes, so it doesn't wrap on a normal terminal.
-- **Only on a terminal.** The test is the same one the report's colour uses: the messages go to a terminal, and `TERM` isn't `dumb`. Logs and cron mail never see it.
+- **Only on a terminal.** The test: the messages (stderr) go to a terminal, and `TERM` isn't `dumb`. Logs and cron mail never see it.
 - **stderr only,** like every other message of the script. Whatever reads the script's files or exit code sees no change.
 - **The scan is not touched:** the nmap command and its flags stay as they are (still tested equal to the guide's), and so do `scan.xml`, the CBOM, the report and the exit codes.
 - **It shows only while there is something to wait for.** The first status appears after one second, so a scan that fails at once (a bad target) never flashes it. The converter and the rating take well under a second and already print their own lines, so they get no status.
-- **Ctrl-C leaves a clean screen.** The line is erased, the helper that draws it is stopped, and the exit code is 130, as today.
-- **The helper can't outlive the scan.** Every second it checks that the script is still running and stops by itself if not, even if the script was killed in a way that it can't clean up after.
+- **Ctrl-C leaves a clean screen.** The line is erased, the helper that draws it is stopped, and the script ends by the interrupt signal itself, as today (exit status 130 in a shell), so a calling script still sees an interrupt.
+- **The helper can't outlive the scan.** Every second it checks that the script is still running and stops by itself if not. A plain `kill` of the script is not trapped (a trap would wait until nmap ends, and `timeout` or a service stop would hang), so it ends at once as today; the helper stops within a second, and a stale status line may stay on the screen in that case.
 
 ## 4. How
 
@@ -40,31 +40,37 @@ About 20 lines in `scripts/scan.sh`, in the scan part only (`--setup` and the pa
 
 ```sh
 # On a terminal, one line shows that nmap is still running and for how long. It is rewritten
-# in place every second and erased when nmap ends, so nothing of it stays on the screen.
+# in place every second and erased when nmap ends, so nothing of it stays on the screen. It
+# stops by itself when this script is gone.
 show_elapsed() {
     start=$(date +%s)
     while sleep 1 && kill -0 $$ 2> /dev/null; do
-        t=$(($(date +%s) - start))
+        t=$(($(date +%s 2> /dev/null) - start))
+        [ "$t" -ge 0 ] || t=0
         printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
     done
 }
+ticker=
 hide_elapsed() {
+    [ -n "$ticker" ] || return 0
     kill "$ticker" 2> /dev/null
     wait "$ticker" 2> /dev/null
     printf '\r\033[K' >&2
+    ticker=
+    trap - INT
 }
 ```
 
 Around the nmap call:
 
-1. If the messages go to a terminal and `TERM` isn't `dumb`: start `show_elapsed` in the background, keep its process id, and set traps for Ctrl-C and `kill` that call `hide_elapsed` and exit with 130 or 143.
+1. If the messages go to a terminal and `TERM` isn't `dumb`: start `show_elapsed` in the background, keep its process id, and set a trap for Ctrl-C that calls `hide_elapsed` and then ends the script by the same signal.
 2. Run nmap exactly as today.
 3. If the helper was started: `hide_elapsed`, and remove the traps.
 
 Details that matter:
 - A background job of a script ignores Ctrl-C, so without the trap the helper would keep drawing after the script is gone. The trap stops it; the `kill -0 $$` check is the second safety.
 - `date +%s`, `sleep 1`, `kill -0` and `printf` work the same in dash, bash 3.2 (macOS) and BusyBox.
-- The elapsed time is read from the clock, not counted in steps, so it stays right if the terminal is paused.
+- The elapsed time is read from the clock, not counted in steps, so it stays right if the terminal is paused. A clock set backwards shows `0:00`, never a negative time. The first tick can read `0:01` or `0:02`, depending on where the second boundary falls.
 - Both functions have complexity 2 or less.
 
 ## 5. Considered and not done
@@ -100,10 +106,11 @@ It reaches users with the next PQCHunter release, because `pqchunter-scan` is in
 In `scripts/scan-test.sh` (runs in CI; a stub stands in for nmap, nothing is scanned):
 
 - **No terminal, nothing changes.** With the messages in a file: no `\r` and no escape character in them, and the first line is the "scanning ..." line as before. All current tests pass unchanged.
-- **On a terminal** (through `script`, as the colour tests do), with a stub nmap that takes 2 seconds: the output holds "nmap is scanning, 0:01 elapsed", then the erase sequence, then the converter's line; the exit code is still `pqchunter-cli`'s.
+- **On a terminal** (through `script`, as the colour tests do), with a stub nmap that takes 2 seconds: the output holds "nmap is scanning, 0:01 elapsed" (or 0:02), then the erase sequence, then the converter's line; the exit code is still `pqchunter-cli`'s.
 - **`TERM=dumb` on a terminal:** no status line.
 - **A scan that fails at once** (the stub exits 1 immediately): no status line, exit 2, "nmap failed" as today.
 - **Nothing left running:** after a scan on a terminal, no helper process of the script is left.
+- The terminal cases need the `script` of util-linux (`-e`, `-c`); where `script` differs (macOS), they are skipped, like the colour cases.
 
 By hand (step 6), because CI has no real terminal and no real nmap: the look of the line, Ctrl-C, and a window 50 columns wide.
 

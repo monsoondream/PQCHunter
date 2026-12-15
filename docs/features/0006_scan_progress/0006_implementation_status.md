@@ -2,20 +2,19 @@
 
 Last updated: 2026-12-15
 
-Branch: `feature/0006-scan-progress` (from `develop` 26ced34). Nothing is committed or pushed yet.
+Branch: `feature/0006-scan-progress` (from `develop` 26ced34). Committed locally, one commit per step; nothing is pushed (this machine cannot push).
 
 | # | Step | Status | Notes |
 |---|------|--------|-------|
-| 0 | Plan, status and rollback written | Done; waiting for the user's review | 2026-12-15. One fact was tested first: with nmap 7.94SVN on 60 addresses, the number of finished hosts in `scan.xml` stayed at 0 until the end of the run, so the plan shows the elapsed time only |
-| 1 | The status line in `scripts/scan.sh` | Not started | |
-| 2 | New cases in `scripts/scan-test.sh` | Not started | |
-| 3 | Docs (`network-scan.md`) | Not started | |
-| 4 | Checks (shellcheck, `install-test.sh`, `scan-test.sh`, `setup-check.sh`) | Not started | |
-| 5 | Review | Not started | |
+| 0 | Plan, status and rollback written | Done | 2026-12-15. One fact was tested first: with nmap 7.94SVN on 60 addresses, the number of finished hosts in `scan.xml` stayed at 0 until the end of the run, so the plan shows the elapsed time only |
+| 1 | The status line in `scripts/scan.sh` | Done | 2026-12-15, commit 7630bb0 |
+| 2 | New cases in `scripts/scan-test.sh` | Done | commit 6f5e95c. 9 new checks; run against the old `scan.sh`, the two terminal checks fail |
+| 3 | Docs (`network-scan.md`) | Done | commit f6b73a2 |
+| 4 | Checks | Done | commit 5d9191e adds the container check: Ubuntu 24.04 (dash), Debian 12 (dash), Alpine 3.21 (BusyBox ash) and Rocky 9 (bash) all show and erase the line on a terminal and show none in a file; the earlier `--setup` checks pass too. Workspace tests (689), clippy, the fuzz crate check and clippy, shellcheck: clean. Ctrl-C and `kill -9` tried on a pseudo terminal: no process left |
+| 5 | Review | Done | One adversarial review. Fixed: a trap for `kill` made the script wait for nmap before it ended (removed; a plain kill ends it at once, the helper stops within a second); Ctrl-C now ends by the signal itself, so a calling script sees an interrupt; the first tick can read 0:02, so the tests accept 0:01 or 0:02; the terminal tests are skipped where `script` is not the util-linux one; a clock set backwards shows 0:00; `date`'s stderr is silenced in the helper; the plan was corrected. Not changed: a stale status line may stay if the script is killed (documented) |
 | 6 | One real scan on a terminal, by hand | Not started | the user |
 | 7 | Pull request into `develop` | Not started | the user |
 
 ## Open points
 
-- A: the wording of the line.
-- B: once a second, or every 5 seconds.
+- A (the wording) and B (once a second): done as recommended.

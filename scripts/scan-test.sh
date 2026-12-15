@@ -94,8 +94,8 @@ expect "a missing nmap is exit 2" [ $? -eq 2 ]
 expect "a missing nmap is named" grep -q "nmap" "$tmp/err"
 
 # --- The status line while nmap runs. It needs a terminal, so script(1) gives the scan one.
-# The stub nmap takes 2 seconds. ---
-if command -v script > /dev/null 2>&1; then
+# The stub nmap takes 2 seconds. Only with the script(1) of util-linux (-e and -c). ---
+if script -qec true /dev/null > /dev/null 2>&1; then
     # tty_scan NAME WANTED_EXIT ENVIRONMENT: a scan on a terminal; the screen text is in $tmp/tty.
     tty_scan() {
         name=$1 want=$2
@@ -112,7 +112,7 @@ if command -v script > /dev/null 2>&1; then
     helper_gone() { ! command -v pgrep > /dev/null 2>&1 || ! pgrep -f "$tmp/o6" > /dev/null; }
 
     tty_scan "a scan on a terminal" 1 "STUB_SLEEP=2"
-    expect "the elapsed time is shown" on_screen "nmap is scanning, 0:01 elapsed"
+    expect "the elapsed time is shown" on_screen "nmap is scanning, 0:0[12] elapsed"
     expect "the line is erased after nmap" on_screen "elapsed$(printf '\r\033')\[K"
     expect "the report still follows" on_screen "exit code 1"
     expect "no helper is left running" helper_gone
@@ -192,7 +192,7 @@ expect "an unknown --setup option is exit 2" [ $? -eq 2 ]
 expect "an extra --setup argument is exit 2" [ $? -eq 2 ]
 
 # Colour: yellow around the nmap warning on a terminal, none with NO_COLOR. Needs script(1).
-if command -v script > /dev/null 2>&1; then
+if script -qec true /dev/null > /dev/null 2>&1; then
     script -qec "PATH='$tools_path' $root/scripts/scan.sh --setup" /dev/null > "$tmp/out" 2>&1
     expect "the nmap warning is yellow on a terminal" grep -q "$(printf '\033')\[33mwarning: nmap is not in PATH" "$tmp/out"
     expect "ok is green on a terminal" grep -q "$(printf '\033')\[32mok" "$tmp/out"

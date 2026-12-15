@@ -422,7 +422,8 @@ mkdir -p "$dir" || die "cannot make the folder $dir"
 show_elapsed() {
     start=$(date +%s)
     while sleep 1 && kill -0 $$ 2> /dev/null; do
-        t=$(($(date +%s) - start))
+        t=$(($(date +%s 2> /dev/null) - start))
+        [ "$t" -ge 0 ] || t=0
         printf '\r\033[K%s: nmap is scanning, %d:%02d elapsed' "$name" $((t / 60)) $((t % 60)) >&2
     done
 }
@@ -433,15 +434,17 @@ hide_elapsed() {
     wait "$ticker" 2> /dev/null
     printf '\r\033[K' >&2
     ticker=
-    trap - INT TERM
+    trap - INT
 }
 
 echo "$name: scanning $* (only scan networks you are allowed to scan)" >&2
 if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
     show_elapsed &
     ticker=$!
-    trap 'hide_elapsed; exit 130' INT
-    trap 'hide_elapsed; exit 143' TERM
+    # Ctrl-C: erase the line, then end by the same signal, so a caller still sees an interrupt.
+    # A kill of this script is not trapped (a trap would wait for nmap to end); the helper then
+    # stops by itself within a second.
+    trap 'hide_elapsed; kill -INT $$' INT
 fi
 # The nmap command of the guide. $six is empty or -6, so it is left unquoted on purpose.
 # shellcheck disable=SC2086
